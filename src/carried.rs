@@ -1,0 +1,371 @@
+//! Finding carried merges in storage and reading the facts the rule judges them on.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use radicle::cob::change::Storage as _;
+use radicle::cob::patch::{self, PatchId, RevisionId};
+use radicle::cob::store::access::ReadOnly;
+use radicle::cob::{EntryId, Op};
+use radicle::crypto::PublicKey;
+use radicle::git::Oid;
+use radicle::git::fmt::Qualified;
+use radicle::node::NodeId;
+use radicle::storage::ReadRepository as _;
+use radicle::storage::git::Repository;
+
+use crate::error::{Context as _, Error};
+use crate::rule;
+
+const PATCH_REFS: &str = "refs/cobs/xyz.radicle.patch";
+
+/// A patch Merge signed with the user's key, found in a listed carrier's namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    pub patch: PatchId,
+    pub carrier: NodeId,
+    /// The change that carries the Merge.
+    pub entry: EntryId,
+    pub revision: RevisionId,
+    pub commit: Oid,
+    pub signer: PublicKey,
+    /// The change's commit time, in seconds since the epoch.
+    pub timestamp: u64,
+}
+
+/// The patch ref a namespace holds for `patch`.
+pub fn patch_ref(namespace: &PublicKey, patch: &PatchId) -> String {
+    format!("refs/namespaces/{namespace}/{PATCH_REFS}/{patch}")
+}
+
+/// The patch refs `namespace` holds, by patch.
+fn patch_refs(repo: &Repository, namespace: &PublicKey) -> Result<Vec<(PatchId, Oid)>, Error> {
+    let glob = format!("refs/namespaces/{namespace}/{PATCH_REFS}/*");
+    let mut refs = Vec::new();
+    for reference in repo
+        .backend
+        .references_glob(&glob)
+        .context("listing patch refs")?
+    {
+        let reference = reference.context("reading a patch ref")?;
+        let (Ok(name), Some(target)) = (reference.name(), reference.target()) else {
+            continue;
+        };
+        let Some(Ok(patch)) = name.rsplit('/').next().map(str::parse::<PatchId>) else {
+            continue;
+        };
+        refs.push((patch, target.into()));
+    }
+    Ok(refs)
+}
+
+/// The changes reachable from `tip`, stopping at any in `stop`. A change that fails to load or
+/// whose signature does not verify is skipped with its history, as heartwood prunes it.
+fn walk(
+    repo: &Repository,
+    tip: Oid,
+    stop: &HashSet<Oid>,
+) -> Result<Vec<radicle::cob::Entry>, Error> {
+    let mut seen = HashSet::new();
+    let mut queue = vec![tip];
+    let mut entries = Vec::new();
+    while let Some(oid) = queue.pop() {
+        if stop.contains(&oid) || !seen.insert(oid) {
+            continue;
+        }
+        let Ok(entry) = repo.load(oid) else {
+            continue;
+        };
+        if !entry.valid_signatures() || entry.type_name() != &*patch::TYPENAME {
+            continue;
+        }
+        queue.extend(entry.parents.iter().copied());
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// The change ids reachable from `tip`, for excluding what a ref held before a write.
+pub fn reachable(repo: &Repository, tip: Option<Oid>) -> Result<HashSet<Oid>, Error> {
+    let Some(tip) = tip else {
+        return Ok(HashSet::new());
+    };
+    Ok(walk(repo, tip, &HashSet::new())?
+        .into_iter()
+        .map(|entry| *entry.id())
+        .collect())
+}
+
+/// The Merges signed by `user` among `entries`, as (entry, revision, commit, timestamp).
+fn merges_by(
+    entries: &[radicle::cob::Entry],
+    user: &PublicKey,
+) -> Vec<(EntryId, RevisionId, Oid, u64)> {
+    let mut merges = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.author() == user) {
+        let Ok(op) = Op::<patch::Action>::try_from(entry) else {
+            continue;
+        };
+        for action in op.actions.iter() {
+            if let patch::Action::Merge { revision, commit } = action {
+                merges.push((*entry.id(), *revision, *commit, entry.timestamp));
+            }
+        }
+    }
+    merges
+}
+
+/// The user's newest Merge of each patch in `carrier`'s namespace, as heartwood keeps one
+/// Merge per author. The history of every `forgotten` Grove's ref of that patch is not looked
+/// at, so a Merge a forgotten Grove published does not land through a listed one's history.
+///
+/// Also returns the Merges that only the forgotten history kept out, so a Merge the user
+/// signed on a listed Grove that a forgotten one had already seen does not drop out without a
+/// word. `stops` caches each patch's forgotten history across the carriers of one pass.
+pub fn find(
+    repo: &Repository,
+    carrier: &NodeId,
+    user: &PublicKey,
+    forgotten: &[NodeId],
+    stops: &mut HashMap<PatchId, HashSet<Oid>>,
+) -> Result<Found, Error> {
+    let mut newest: BTreeMap<PatchId, Carried> = BTreeMap::new();
+    let mut held_back = Vec::new();
+    for (patch, tip) in patch_refs(repo, carrier)? {
+        let stop = match stops.get(&patch) {
+            Some(stop) => stop,
+            None => {
+                let stop = forgotten_changes(repo, &patch, forgotten)?;
+                stops.entry(patch).or_insert(stop)
+            }
+        };
+        let entries = walk(repo, tip, stop)?;
+        let merges = merges_by(&entries, user);
+        if !stop.is_empty() {
+            let kept: HashSet<EntryId> = merges.iter().map(|merge| merge.0).collect();
+            let all = walk(repo, tip, &HashSet::new())?;
+            held_back.extend(
+                merges_by(&all, user)
+                    .into_iter()
+                    .filter(|merge| !kept.contains(&merge.0))
+                    .map(|(entry, revision, commit, timestamp)| Carried {
+                        patch,
+                        carrier: *carrier,
+                        entry,
+                        revision,
+                        commit,
+                        signer: *user,
+                        timestamp,
+                    }),
+            );
+        }
+        for (entry, revision, commit, timestamp) in merges {
+            let carried = Carried {
+                patch,
+                carrier: *carrier,
+                entry,
+                revision,
+                commit,
+                signer: *user,
+                timestamp,
+            };
+            let is_newest = match newest.get(&patch) {
+                Some(known) => is_newer(repo, &carried, known)?,
+                None => true,
+            };
+            if is_newest {
+                newest.insert(patch, carried);
+            }
+        }
+    }
+    Ok(Found {
+        merges: newest.into_values().collect(),
+        held_back,
+    })
+}
+
+/// What `find` read from one carrier's namespace.
+pub struct Found {
+    /// The newest Merge of each patch.
+    pub merges: Vec<Carried>,
+    /// Merges reachable only through a forgotten Grove's history.
+    pub held_back: Vec<Carried>,
+}
+
+/// The changes reachable from any `forgotten` Grove's ref of `patch`.
+fn forgotten_changes(
+    repo: &Repository,
+    patch: &PatchId,
+    forgotten: &[NodeId],
+) -> Result<HashSet<Oid>, Error> {
+    let mut changes = HashSet::new();
+    for nid in forgotten {
+        let tip = match repo.backend.refname_to_id(&patch_ref(nid, patch)) {
+            Ok(oid) => Some(oid.into()),
+            Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => None,
+            Err(err) => return Err(err).context("reading a forgotten Grove's patch ref"),
+        };
+        changes.extend(reachable(repo, tip)?);
+    }
+    Ok(changes)
+}
+
+/// Whether Merge `a` came after Merge `b`: `b` is in `a`'s history, or neither is in the
+/// other's and `a` sorts later by (timestamp, change id). The timestamp is unsigned, so it
+/// only orders two changes that did not see each other.
+pub fn is_newer(repo: &Repository, a: &Carried, b: &Carried) -> Result<bool, Error> {
+    if a.entry == b.entry {
+        return Ok(false);
+    }
+    if reachable(repo, Some(a.entry))?.contains(&b.entry) {
+        return Ok(true);
+    }
+    if reachable(repo, Some(b.entry))?.contains(&a.entry) {
+        return Ok(false);
+    }
+    Ok((a.timestamp, a.entry) > (b.timestamp, b.entry))
+}
+
+/// Whether the changes `user`'s patch ref gained since `before` hold a Merge by `user` of
+/// `revision` (CM-10's second check).
+pub fn wrote_merge(
+    repo: &Repository,
+    user: &PublicKey,
+    patch: &PatchId,
+    revision: &RevisionId,
+    before: &HashSet<Oid>,
+) -> Result<bool, Error> {
+    let Ok(tip) = repo.backend.refname_to_id(&patch_ref(user, patch)) else {
+        return Ok(false);
+    };
+    let gained = walk(repo, tip.into(), before)?;
+    Ok(merges_by(&gained, user)
+        .iter()
+        .any(|(_, merged, _, _)| merged == revision))
+}
+
+/// How the log names a carried merge: the patch title and the revision's number in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    pub title: String,
+    /// The signed revision's 1-based place in the patch, `None` once it is gone.
+    pub revision: Option<usize>,
+}
+
+/// The facts the rule judges a carried merge on, and how the log names it.
+pub type Judged = (rule::Facts<PublicKey, Oid>, About);
+
+/// The facts the rule judges `carried` on, or `None` when the patch no longer evaluates.
+pub fn facts(repo: &Repository, carried: &Carried) -> Result<Option<Judged>, Error> {
+    let doc = repo.identity_doc().context("reading the identity")?.doc;
+    let branch = doc
+        .default_branch()
+        .context("reading the default branch")?
+        .to_owned();
+    let patches = patch::Patches::open(repo, ReadOnly).context("opening patches")?;
+    let Some(patch) = patches.get(&carried.patch).context("reading the patch")? else {
+        return Ok(None);
+    };
+    let status = match patch.state() {
+        patch::State::Draft => rule::Status::Draft,
+        patch::State::Open { .. } => rule::Status::Open,
+        patch::State::Archived => rule::Status::Archived,
+        patch::State::Merged { .. } => rule::Status::Merged,
+    };
+    let target = if patch
+        .is_targeted_by(&doc, &branch)
+        .context("reading the patch target")?
+    {
+        rule::Target::Default
+    } else {
+        rule::Target::Other
+    };
+    // heartwood's Merge authorization: the default branch rule's allowed set, if readable
+    let allowed = doc
+        .canonical_refs()
+        .ok()
+        .and_then(|crefs| {
+            crefs
+                .rules()
+                .matches(&branch)
+                .next()
+                .map(|(_, rule)| rule.allowed().iter().map(|did| *did.as_key()).collect())
+        })
+        .unwrap_or_default();
+    let revisions = patch
+        .revisions()
+        .map(|(id, revision)| rule::Revision {
+            id: id.into_inner(),
+            author: *revision.author().id().as_key(),
+            head: revision.head(),
+            liveness: rule::Liveness::Live,
+        })
+        .collect();
+    let about = About {
+        title: patch.title().to_owned(),
+        revision: patch
+            .revisions()
+            .position(|(id, _)| id == carried.revision)
+            .map(|index| index + 1),
+    };
+    let facts = rule::Facts {
+        status,
+        target,
+        patch_author: *patch.author().id().as_key(),
+        user: carried.signer,
+        revisions,
+        merge: rule::Merge {
+            revision: carried.revision.into_inner(),
+            commit: carried.commit,
+            signer: carried.signer,
+        },
+        allowed,
+        branch_tip: branch_tip(repo, &carried.signer, &branch)?,
+        canonical_tip: repo.canonical_head().ok().map(|(_, oid)| oid),
+    };
+    Ok(Some((facts, about)))
+}
+
+/// The user's default branch, peeled to its commit as heartwood's push reads it.
+pub fn branch_tip(
+    repo: &Repository,
+    user: &PublicKey,
+    branch: &Qualified,
+) -> Result<Option<Oid>, Error> {
+    let name = format!("refs/namespaces/{user}/{branch}");
+    match repo.backend.find_reference(&name) {
+        Ok(reference) => Ok(Some(
+            reference
+                .peel_to_commit()
+                .context("peeling the user's branch")?
+                .id()
+                .into(),
+        )),
+        Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(err).context("reading the user's branch"),
+    }
+}
+
+/// Storage as the rule's object reads.
+pub struct Objects<'a>(pub &'a Repository);
+
+impl rule::Objects<Oid> for Objects<'_> {
+    type Error = Error;
+
+    fn has_commit(&self, oid: &Oid) -> Result<bool, Error> {
+        match self.0.backend.find_commit((*oid).into()) {
+            Ok(_) => Ok(true),
+            Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => Ok(false),
+            Err(err) => Err(err).context("reading a commit"),
+        }
+    }
+
+    fn is_ancestor(&self, ancestor: &Oid, head: &Oid) -> Result<bool, Error> {
+        if ancestor == head {
+            return Ok(true);
+        }
+        self.0
+            .backend
+            .graph_descendant_of((*head).into(), (*ancestor).into())
+            .context("walking the commit graph")
+    }
+}

@@ -1,0 +1,388 @@
+//! Landing a carried merge with heartwood's own push, and CM-10's checks after it.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use radicle::Profile;
+use radicle::crypto::PublicKey;
+use radicle::git::Oid;
+use radicle::git::fmt::Qualified;
+use radicle::identity::RepoId;
+use radicle::storage::git::Repository;
+use radicle::storage::{ReadRepository as _, ReadStorage as _, RemoteRepository as _};
+
+use crate::carried::{self, Carried};
+use crate::error::{Context as _, Error};
+use crate::node;
+
+/// What one landing did, judged after the push whatever the push reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landing {
+    /// main moved to the commit, signed, with a fresh Merge by the user of the revision.
+    Landed,
+    /// main moved to the commit and is signed, but the push wrote no Merge by the user.
+    LandedWithoutMerge,
+    /// main did not move. `push_error` is git's error when the push failed.
+    NotMoved { push_error: Option<String> },
+    /// main moved somewhere other than the commit and is signed there.
+    MovedElsewhere { to: Oid },
+    /// main moved unsigned and went back to its signed value.
+    Restored { push_error: Option<String> },
+    /// main moved unsigned and was left as is, for the reason given.
+    LeftUnsigned { reason: &'static str },
+}
+
+/// The refs CM-10 reads before the push and compares after it.
+struct Before {
+    branch: Option<Oid>,
+    /// What the user's signed refs say the branch is.
+    signed: Option<Oid>,
+    sigrefs: Option<Oid>,
+    patch_changes: HashSet<Oid>,
+}
+
+/// What the user's signed refs say `branch` is. A namespace with no signed refs yet signs
+/// nothing, and any other read failure is an error, because reading it as "nothing signed"
+/// would have the restore delete the branch.
+fn signed_tip(
+    repo: &Repository,
+    user: &PublicKey,
+    branch: &Qualified,
+    sigrefs: Option<Oid>,
+) -> Result<Option<Oid>, Error> {
+    match repo.remote(user) {
+        Ok(remote) => Ok(remote.refs.get(branch)),
+        Err(_) if sigrefs.is_none() => Ok(None),
+        Err(err) => Err(err).context("reading the user's signed refs"),
+    }
+}
+
+fn sigrefs_ref(user: &PublicKey) -> String {
+    format!("refs/namespaces/{user}/refs/rad/sigrefs")
+}
+
+fn branch_ref(user: &PublicKey, branch: &Qualified) -> String {
+    format!("refs/namespaces/{user}/{branch}")
+}
+
+fn ref_oid(repo: &Repository, name: &str) -> Option<Oid> {
+    repo.backend.refname_to_id(name).ok().map(Oid::from)
+}
+
+/// A bare repo of rad carry's own whose alternates point at the repo's storage, so `git push`
+/// has every object without copying one.
+fn scratch(carry_dir: &Path, rid: &RepoId, storage: &Path, branch: &str) -> Result<PathBuf, Error> {
+    let urn = rid.to_string();
+    let dir = carry_dir
+        .join("scratch")
+        .join(urn.trim_start_matches("rad:"));
+    if !dir.join("HEAD").exists() {
+        fs::create_dir_all(&dir).context("creating the scratch repo")?;
+        let status = Command::new("git")
+            .args(["init", "--bare", "--quiet", "--initial-branch", branch])
+            .arg(&dir)
+            .status()
+            .context("running git init")?;
+        if !status.success() {
+            return Err(Error::msg("creating the scratch repo", "git init failed"));
+        }
+    }
+    let alternates = dir.join("objects").join("info").join("alternates");
+    fs::create_dir_all(alternates.parent().unwrap_or(&dir)).context("creating objects/info")?;
+    fs::write(
+        &alternates,
+        format!("{}\n", storage.join("objects").display()),
+    )
+    .context("writing the scratch repo's alternates")?;
+    Ok(dir)
+}
+
+/// Whether the user's signed refs name the user's default branch where it is.
+pub fn is_branch_signed(repo: &Repository, user: &PublicKey) -> Result<bool, Error> {
+    let branch = repo
+        .default_branch()
+        .context("reading the default branch")?
+        .to_owned();
+    let tip = carried::branch_tip(repo, user, &branch)?;
+    let sigrefs = ref_oid(repo, &sigrefs_ref(user));
+    Ok(signed_tip(repo, user, &branch, sigrefs)? == tip)
+}
+
+/// Lands `carried` on the user's default branch with `git push rad`, then checks what moved.
+pub fn land(
+    profile: &Profile,
+    carry_dir: &Path,
+    rid: RepoId,
+    carried: &Carried,
+) -> Result<Landing, Error> {
+    let user = *profile.id();
+    let repo = profile
+        .storage
+        .repository(rid)
+        .context("opening the repo")?;
+    let branch = repo
+        .default_branch()
+        .context("reading the default branch")?
+        .to_owned();
+    let short = branch
+        .as_str()
+        .strip_prefix("refs/heads/")
+        .ok_or_else(|| Error::msg("reading the default branch", "not under refs/heads"))?
+        .to_owned();
+    let sigrefs = ref_oid(&repo, &sigrefs_ref(&user));
+    let before = Before {
+        branch: carried::branch_tip(&repo, &user, &branch)?,
+        signed: signed_tip(&repo, &user, &branch, sigrefs)?,
+        sigrefs,
+        patch_changes: carried::reachable(
+            &repo,
+            ref_oid(&repo, &carried::patch_ref(&user, &carried.patch)),
+        )?,
+    };
+    let scratch = scratch(carry_dir, &rid, repo.path(), &short)?;
+    let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
+    // Hooks are off, because a global pre-push hook would otherwise run unattended as the user
+    let output = Command::new("git")
+        .args(["-c", "core.hooksPath=/dev/null", "push"])
+        .arg(&url)
+        .arg(format!("{}:refs/heads/{short}", carried.commit))
+        .env("GIT_DIR", &scratch)
+        .current_dir(&scratch)
+        .stdin(Stdio::null())
+        .output()
+        .context("running git push")?;
+    let push_error = (!output.status.success()).then(|| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        last_lines(&stderr, 6)
+    });
+    drop(repo);
+
+    // Storage is opened again, so the reads see what the push wrote
+    let repo = profile
+        .storage
+        .repository(rid)
+        .context("opening the repo after the push")?;
+    let after = carried::branch_tip(&repo, &user, &branch)?;
+    if after == before.branch {
+        return Ok(Landing::NotMoved { push_error });
+    }
+    let signed = signed_tip(&repo, &user, &branch, before.sigrefs)?;
+    let Some(moved) = after else {
+        // The branch vanished, which a push never does, so it is left for the user
+        return Err(Error::msg(
+            "checking the push",
+            "the user's branch disappeared",
+        ));
+    };
+    if signed != Some(moved) {
+        // Only a move this push made, from a main that was signed, is put back. Anything else
+        // may be the user's own push that has not signed yet, or a move already unsigned
+        // before this push, and putting it back would throw that away.
+        if moved != carried.commit || before.branch != before.signed {
+            return Ok(Landing::LeftUnsigned {
+                reason: "not by this push alone from a signed main",
+            });
+        }
+        if node::running(profile).is_none() {
+            return Ok(Landing::LeftUnsigned {
+                reason: "the node stopped before it could go back",
+            });
+        }
+        let restore = restore_unsigned(
+            repo.path(),
+            &sigrefs_ref(&user),
+            before.sigrefs,
+            &branch_ref(&user, &branch),
+            moved,
+            before.signed,
+        )?;
+        return Ok(match restore {
+            Restore::Restored => Landing::Restored { push_error },
+            Restore::SigrefsMoved => Landing::LeftUnsigned {
+                reason: "something else signed since",
+            },
+        });
+    }
+    if moved != carried.commit {
+        return Ok(Landing::MovedElsewhere { to: moved });
+    }
+    if carried::wrote_merge(
+        &repo,
+        &user,
+        &carried.patch,
+        &carried.revision,
+        &before.patch_changes,
+    )? {
+        Ok(Landing::Landed)
+    } else {
+        Ok(Landing::LandedWithoutMerge)
+    }
+}
+
+fn last_lines(text: &str, count: usize) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(count)..].join("\n")
+}
+
+/// What became of a main that moved without being signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restore {
+    Restored,
+    /// `rad/sigrefs` is no longer what it was before the push, so main was left as is.
+    SigrefsMoved,
+}
+
+const ZERO: &str = "0000000000000000000000000000000000000000";
+
+/// Puts `branch` back from `moved` to its `signed` value (deleting it when nothing signed it)
+/// in one ref transaction that first verifies `sigrefs` still holds `sigrefs_before`, because
+/// a write that signed the moved branch meanwhile would be left naming a branch that is gone.
+pub fn restore_unsigned(
+    git_dir: &Path,
+    sigrefs: &str,
+    sigrefs_before: Option<Oid>,
+    branch: &str,
+    moved: Oid,
+    signed: Option<Oid>,
+) -> Result<Restore, Error> {
+    let expected = sigrefs_before.map_or(ZERO.to_owned(), |oid| oid.to_string());
+    let update = match signed {
+        Some(signed) => format!("update {branch} {signed} {moved}\n"),
+        None => format!("delete {branch} {moved}\n"),
+    };
+    let script = format!("start\nverify {sigrefs} {expected}\n{update}prepare\ncommit\n");
+    let mut child = Command::new("git")
+        .args(["update-ref", "--stdin"])
+        .env("GIT_DIR", git_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("running git update-ref")?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| Error::msg("restoring main", "no stdin for git update-ref"))?
+        .write_all(script.as_bytes())
+        .context("writing the ref transaction")?;
+    let output = child
+        .wait_with_output()
+        .context("waiting for git update-ref")?;
+    if output.status.success() {
+        return Ok(Restore::Restored);
+    }
+    let read = Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", sigrefs])
+        .env("GIT_DIR", git_dir)
+        .output()
+        .context("reading rad/sigrefs")?;
+    // `--verify --quiet` fails silently only for a missing ref, so a failure with sigrefs read
+    // before is a failed read, not a move
+    if !read.status.success() && sigrefs_before.is_some() {
+        return Err(Error::msg(
+            "restoring main",
+            format!(
+                "the transaction failed ({}) and rad/sigrefs could not be read again",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ));
+    }
+    let now = String::from_utf8_lossy(&read.stdout).trim().to_owned();
+    let before = sigrefs_before
+        .map(|oid| oid.to_string())
+        .unwrap_or_default();
+    if now != before {
+        return Ok(Restore::SigrefsMoved);
+    }
+    Err(Error::msg(
+        "restoring main",
+        String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIGREFS: &str = "refs/namespaces/u/refs/rad/sigrefs";
+    const MAIN: &str = "refs/namespaces/u/refs/heads/main";
+
+    /// Runs git in `dir` with no user or system config, so the test sees only its own repo.
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .env("GIT_DIR", dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// A bare repo with main moved from a signed commit to an unsigned one, and sigrefs set.
+    fn repo() -> (tempfile::TempDir, Oid, Oid, Oid) {
+        let scratch = tempfile::tempdir().expect("a temp dir");
+        let dir = scratch.path();
+        git(
+            dir,
+            &["init", "--bare", "--quiet", "--initial-branch", "main"],
+        );
+        let tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let signed = git(dir, &["commit-tree", tree, "-m", "signed"]);
+        let moved = git(dir, &["commit-tree", tree, "-p", &signed, "-m", "moved"]);
+        let sigrefs = git(dir, &["commit-tree", tree, "-m", "sigrefs"]);
+        git(dir, &["update-ref", MAIN, &moved]);
+        git(dir, &["update-ref", SIGREFS, &sigrefs]);
+        let oid = |hex: &str| hex.parse::<Oid>().expect("an oid");
+        (scratch, oid(&signed), oid(&moved), oid(&sigrefs))
+    }
+
+    #[test]
+    fn an_unsigned_main_goes_back_to_its_signed_value_while_sigrefs_is_unchanged() {
+        let (dir, signed, moved, sigrefs) = repo();
+        let restore = restore_unsigned(
+            dir.path(),
+            SIGREFS,
+            Some(sigrefs),
+            MAIN,
+            moved,
+            Some(signed),
+        )
+        .expect("the restore runs");
+        assert_eq!(restore, Restore::Restored);
+        assert_eq!(git(dir.path(), &["rev-parse", MAIN]), signed.to_string());
+    }
+
+    #[test]
+    fn an_unsigned_main_is_left_as_is_once_sigrefs_moved_since_the_read() {
+        let (dir, signed, moved, sigrefs) = repo();
+        let tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let resigned = git(
+            dir.path(),
+            &["commit-tree", tree, "-p", &sigrefs.to_string(), "-m", "x"],
+        );
+        git(dir.path(), &["update-ref", SIGREFS, &resigned]);
+        let restore = restore_unsigned(
+            dir.path(),
+            SIGREFS,
+            Some(sigrefs),
+            MAIN,
+            moved,
+            Some(signed),
+        )
+        .expect("the restore runs");
+        assert_eq!(restore, Restore::SigrefsMoved);
+        assert_eq!(git(dir.path(), &["rev-parse", MAIN]), moved.to_string());
+    }
+}

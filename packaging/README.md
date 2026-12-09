@@ -1,0 +1,46 @@
+# Packaging
+
+What ships, how it is built, and what is not wired up yet.
+
+Nothing here has run, because nothing of rad-carry is published. Every channel below turns on when rad-carry is first published (0.1, after multi-device leaves Labs), and the repository is not on GitHub yet, so its workflows are dormant. The pipeline is copied from radicle-backup and adapted, so the states below say what is expected to work, not what has been seen working.
+
+| Channel | State | Built by |
+|---|---|---|
+| `.deb` (amd64, arm64) | Written, never run | `just deb` locally, the `packages` job on every push to master and on a tag |
+| Signed apt repository | Written, never run. Shared with radicle-backup | `packaging/apt/publish.sh`, run by the `apt` job |
+| Tarballs (linux musl, macOS, x86_64 and aarch64) | Written, never run | the `binaries` job |
+| Signed `sha256sums.txt` | Written, never run | `packaging/release/sign.sh`, run by the `release` job |
+| Nix flake | Written, never built | `nix build`, checked twice by the `nix` job |
+| crates.io | Blocked by `publish = false` in `Cargo.toml` | the `crate` job |
+| `.rpm` | Metadata written, needs `cargo generate-rpm` in CI | `just rpm` locally |
+| Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |
+| AUR | Template only, needs an AUR account and repository | `packaging/aur/render.sh` |
+
+There is no Windows or FreeBSD build, because the service is a systemd or launchd user unit and the node is reached on a unix control socket. There is no man page or shell completions, because the command line has no subcommand that writes them. If one is added, `just generated` and the `deb`, `rpm` and `binaries` steps are where it is wired in.
+
+## The generated files
+
+`packaging/generated/` holds the Debian changelog. It is built by `just generated` and never committed.
+
+## The service unit
+
+`packaging/systemd/rad-carry.service` is the one unit, and the binary embeds it with `include_str!`, so `rad carry service install` writes the same text the package ships. The `.deb` and `.rpm` install it under `/usr/lib/systemd/user/` and leave it disabled, because a package must not start something that signs with a private key the moment it lands. There is no timer, because the service is a loop and not a job.
+
+## The apt repository
+
+A static tree in a Cloudflare R2 bucket, served at <https://apt.radicle.tools> and shared with radicle-backup. Each publish rebuilds the indexes from the whole pool, so the two packages coexist. `publish.sh` explains how it builds the indexes and why it uploads them in the order it does, and the apt section of radicle-backup's `packaging/README.md` shows how to judge a tree with apt itself.
+
+## Release signatures
+
+Every release ships `sha256sums.txt` and `sha256sums.txt.sig`, an ssh signature made by the key in `packaging/release/allowed_signers` under the namespace `radicle.tools`. It is radicle-backup's key, so the two projects share one set of trusted signers.
+
+```sh
+./packaging/release/sign.sh   <directory holding sha256sums.txt>   # RELEASE_SIGNING_KEY, or the agent
+./packaging/release/verify.sh <directory holding both files>       # what a downloader runs
+```
+
+The signing keys live as CI secrets, and neither is a Radicle identity key: both are read unattended, and a Radicle identity cannot be reissued. A release missing them still builds and publishes every artifact they do not sign or host, and the run says which it skipped.
+
+## Reproducible builds
+
+`just repro` builds twice from a clean tree and compares the hashes. CI does the same in the `reproducible` job, and the `nix` job builds the flake twice. What makes it hold is a pinned toolchain in `rust-toolchain.toml`, `codegen-units = 1` and fat LTO, `SOURCE_DATE_EPOCH` taken from the commit, and `--remap-path-prefix` for the checkout and the cargo registry. The remapping goes through `CARGO_ENCODED_RUSTFLAGS` and not `RUSTFLAGS`, because `RUSTFLAGS` splits on whitespace and a checkout path may contain a space. Linking `radicle` brings C code (libgit2, sqlite), so whether the build is byte-for-byte reproducible is unproven until `just repro` has run once.

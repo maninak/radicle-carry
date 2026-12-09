@@ -1,0 +1,80 @@
+# rad-carry
+
+[![Support maninak](https://img.shields.io/badge/Support-Donate-F6C915)](https://maninak.com/donate)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
+[![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
+
+<!-- The version, rad: and radicle.tools badges join once the repository is published. -->
+
+**Land a patch merge you signed on your phone, from the computer that runs your Radicle node. `rad carry`.**
+
+Grove on a phone can sign a merge of a patch with your key, but a phone does not move your default branch: only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees the merge your phone signed when the node fetches it, checks it, and lands it with heartwood's own `git push rad`.
+
+```sh
+rad carry add z6Mk<your phone Grove's NID> --name Pixel   # list the Grove and follow its NID
+rad carry service install                                # run it as a systemd user unit
+rad carry                                                # what landed, what waits and why
+```
+
+## Install
+
+### From source
+
+```sh
+cargo install --locked --path .
+```
+
+`rad` runs it as `rad carry`, because it runs any `rad-<name>` on `PATH` as `rad <name>`. `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to (`Cargo.toml`).
+
+<!-- Debian, Ubuntu, prebuilt binaries and Homebrew join here once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
+
+## Usage
+
+```
+rad carry add <NID> [--name <name>]   list a Grove, follow its NID, record whether it was followed already
+rad carry forget <NID>                unlist it, and unfollow it unless you followed it before add
+rad carry list                        the listed Groves
+rad carry status                      the node, the merges waiting and why, the next retry (the default)
+rad carry log                         every landing and every error, newest last
+rad carry run                         land merges until stopped (what the service runs)
+rad carry service install|uninstall   the systemd user unit
+```
+
+A bare `rad carry` prints the status and never lands anything.
+
+## What it lands
+
+A merge lands only when every one of these holds, checked in this order, on a view of the repository fetched after the merge was seen:
+
+1. The merge was signed with your key, by a Grove you listed with `rad carry add`.
+2. The patch is open or a draft, and targets the default branch.
+3. The merged revision is still there and is the newest one by the patch's author or by you.
+4. The merge names that revision's head, and your key is allowed to move the default branch.
+5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
+
+A merge whose commit has not arrived yet waits. A merge that fails any other check is refused, and `rad carry status` and `rad carry log` say why. It lands only in repositories your node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
+
+The landing is one `git push rad <commit>:refs/heads/<default>`, so the Merge in the patch, the signed refs, the canonical refs and the announcement are heartwood's own. Afterwards it checks that the signed refs name the new commit, and puts an unsigned move back to its signed value while nothing else has signed since.
+
+## When it writes
+
+Only while the Radicle CLI's node runs. With the node stopped it writes nothing, logs "Not writing: the Radicle CLI's node is not running (rad node start)", and lands what waited once the node answers again. It listens to the node's fetches, and retries a waiting merge after 30 s, 1, 2, 4 and 8 min, then every 15 min.
+
+The key is read the way the Radicle CLI reads it, from an ssh agent holding it or from `RAD_PASSPHRASE`. A user unit inherits the session's `SSH_AUTH_SOCK`, so a key added to the agent at login is enough.
+
+## A lost phone
+
+`rad carry forget <NID>` stops a Grove the moment its device is gone. A listed Grove can ask for a fast-forward of your default branch to any commit a patch's newest revision names, so forget a lost one before anything else. SECURITY.md has the rest.
+
+## Development
+
+```sh
+just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, clippy, then the tests: what CI runs, in that order
+tests/two_nodes.sh <rad-carry> <carry_sim example>   # five local nodes on 127.0.0.1, a phone's merge carried and landed
+```
+
+`just vendor-cases <grove checkout>` copies Grove's carrier merge case list into `tests/fixtures/`, and a test fails until the header's sha256 matches the bytes. CONTRIBUTING.md has the rest.
+
+## License
+
+MIT OR Apache-2.0, at your option. Bundle it, fork it, repackage it, vendor it into a distribution.

@@ -1,0 +1,153 @@
+//! The log and the status file the service writes and `rad carry status` reads.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Info,
+    Error,
+}
+
+/// Seconds since the epoch.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// `secs` since the epoch as `YYYY-MM-DD HH:MM UTC`.
+pub fn utc(secs: u64) -> String {
+    let days = secs / 86_400;
+    let rest = secs % 86_400;
+    // Howard Hinnant's civil_from_days, for days since 1970-01-01
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3600,
+        rest % 3600 / 60
+    )
+}
+
+fn log_path(dir: &Path) -> PathBuf {
+    dir.join("log")
+}
+
+/// Appends one line to the log and writes it to stderr, which the journal keeps.
+pub fn log(dir: &Path, level: Level, message: &str) {
+    let tag = match level {
+        Level::Info => "info",
+        Level::Error => "error",
+    };
+    let line = format!("{} {tag} {message}\n", utc(now()));
+    eprintln!("{tag}: {message}");
+    let append = || -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path(dir))?
+            .write_all(line.as_bytes())
+    };
+    if let Err(error) = append() {
+        eprintln!("error: cannot write {}: {error}", log_path(dir).display());
+    }
+}
+
+pub fn read_log(dir: &Path) -> io::Result<String> {
+    match fs::read_to_string(log_path(dir)) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        other => other,
+    }
+}
+
+/// One carried merge as the last pass left it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeStatus {
+    pub rid: String,
+    pub patch: String,
+    pub carrier: String,
+    /// `waiting`, `landed`, `held` or `refused`.
+    pub state: String,
+    /// The line `rad carry status` prints for it.
+    pub message: String,
+    /// When the next try runs, in seconds since the epoch.
+    #[serde(default)]
+    pub next_try: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+/// What the service last saw.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub pid: u32,
+    pub updated: u64,
+    pub is_node_running: bool,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub merges: Vec<MergeStatus>,
+}
+
+fn status_path(dir: &Path) -> PathBuf {
+    dir.join("status.json")
+}
+
+pub fn write_status(dir: &Path, status: &Status) {
+    let write = || -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let staged = dir.join("status.json.staged");
+        fs::write(
+            &staged,
+            serde_json::to_vec_pretty(status).map_err(io::Error::other)?,
+        )?;
+        fs::rename(staged, status_path(dir))
+    };
+    if let Err(error) = write() {
+        eprintln!(
+            "error: cannot write {}: {error}",
+            status_path(dir).display()
+        );
+    }
+}
+
+pub fn read_status(dir: &Path) -> Option<Status> {
+    let bytes = fs::read(status_path(dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Whether the process that wrote `status` still runs.
+pub fn is_alive(status: &Status) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &status.pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|exit| exit.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_print_in_utc_across_a_leap_day_and_a_year_end() {
+        assert_eq!(utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc(1_709_164_800 + 3_661), "2024-02-29 01:01 UTC");
+        assert_eq!(utc(1_798_761_599), "2026-12-31 23:59 UTC");
+    }
+}

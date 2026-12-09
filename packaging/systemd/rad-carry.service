@@ -1,0 +1,15 @@
+[Unit]
+Description=rad carry: land Radicle merges signed on your other devices
+# The agent units come first, because rad carry signs through whatever agent holds the key
+After=gnome-keyring-ssh.service ssh-agent.service
+
+[Service]
+# `rad carry service install` rewrites this path to the binary it runs from
+ExecStart=/usr/bin/rad-carry run
+# rad carry exits when it has no key source at all, and a restart reads the manager's
+# environment again, which picks up an agent that started later
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

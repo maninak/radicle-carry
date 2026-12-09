@@ -1,0 +1,8 @@
+# Read by the `advisories` CI job and by `cargo audit` locally
+
+[advisories]
+# Nothing is ignored yet. An entry here names the advisory, says why it does not reach this
+# program, and says what lets it be dropped, because an ignore with no reason cannot be told
+# from a fossil. The `radicle` crate and the crates under it are locked to heartwood's own
+# versions (Cargo.lock), so an advisory against one of them may be only heartwood's to fix.
+ignore = []

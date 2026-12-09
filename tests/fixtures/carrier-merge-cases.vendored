@@ -1,0 +1,354 @@
+grove-commit: uncommitted on feat/carrier-merge-p1 at dd43da1c9 (refresh once phase 1 commits)
+grove-path: packages/core/test/fixtures/carrier-merge-cases.json
+sha256: 6585e657d6bff528d9e26b4e20b259a3102dc30f1f2f8fb049ef145288cb1a87
+
+{
+  "version": 1,
+  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, so the merge counts with nothing to land), wait or refuse, with the reason a wait or a refusal names.",
+  "cases": [
+    {
+      "name": "the patch author's newest revision lands",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2" }
+        ],
+        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "canonicalTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "a newer revision by the patch author refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2" }
+        ],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a newer revision by the merging user refuses a merge of the older one",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2" }
+        ],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a merge of the merging user's newest revision on another author's patch lands",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2" }
+        ],
+        "merge": { "revision": "R2", "commit": "k2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "a newer revision by a third peer does not refuse",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "mallory", "head": "x2" }
+        ],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "x2": ["a1"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "a redacted revision refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
+        ],
+        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "withdrawn" }
+    },
+    {
+      "name": "an archived patch refuses",
+      "facts": {
+        "status": "archived",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "archived" }
+    },
+    {
+      "name": "a draft patch lands",
+      "facts": {
+        "status": "draft",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "a patch targeting another branch refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": false,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-default-target" }
+    },
+    {
+      "name": "the merging user outside the rule refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["bob"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-allowed" }
+    },
+    {
+      "name": "a merge another key signed refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "mallory" },
+        "allowed": ["maninak", "mallory"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-user" }
+    },
+    {
+      "name": "a commit other than the revision's head refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a2" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-head" }
+    },
+    {
+      "name": "a branch that moved past the patch's base refuses, as no fast-forward",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m1",
+        "canonicalTip": "m1",
+        "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-fast-forward" }
+    },
+    {
+      "name": "an absent branch with the canonical head an ancestor lands",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "canonicalTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "an absent branch with the canonical head moved past the patch refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "canonicalTip": "m1",
+        "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-fast-forward" }
+    },
+    {
+      "name": "a commit the branch already holds needs no landing",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m1",
+        "commits": { "a1": [], "m1": ["a1"] }
+      },
+      "expect": { "verdict": "held" }
+    },
+    {
+      "name": "a missing commit waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] },
+        "missing": ["a1"]
+      },
+      "expect": { "verdict": "wait", "reason": "missing-commit" }
+    },
+    {
+      "name": "a newer revision by the patch author that only the fetch before landing brings refuses",
+      "executorOnly": true,
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "fetched": { "revisions": [{ "id": "R2", "author": "alice", "head": "a2" }] },
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a fetch before landing that reaches no node waits",
+      "executorOnly": true,
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "fetched": { "reachedNode": false },
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "no-fetch" }
+    },
+    {
+      "name": "a repo the node seeds with scope followed waits",
+      "executorOnly": true,
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "scope": "followed",
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "scope-followed" }
+    },
+    {
+      "name": "a merge from a node the writing node does not list waits",
+      "executorOnly": true,
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "carrier": "unlisted",
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "unlisted-carrier" }
+    }
+  ]
+}

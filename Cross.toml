@@ -1,0 +1,4 @@
+# cross fixes the source and cargo home paths in its container and forwards no variable it is
+# not told to, so only the build time travels in
+[build.env]
+passthrough = ["SOURCE_DATE_EPOCH"]

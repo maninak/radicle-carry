@@ -1,0 +1,740 @@
+//! The service loop: a pass over storage at start, then node events and retries (CM-14).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use radicle::Profile;
+use radicle::cob::patch::PatchId;
+use radicle::crypto::PublicKey;
+use radicle::git::Oid;
+use radicle::identity::RepoId;
+use radicle::node::{Event, Handle as _, Node, NodeId};
+use radicle::storage::{ReadRepository as _, ReadStorage as _};
+
+use crate::carried::{self, Carried};
+use crate::config::{self, Carrier};
+use crate::error::Error;
+use crate::land::{self, Landing};
+use crate::node::{self, Fetched, Seeding};
+use crate::rule::{self, Fetch, Listing, Refusal, Verdict, Wait};
+use crate::state::{self, Level, MergeStatus};
+
+/// The waits before each retry of a merge that cannot land yet, the last repeating.
+const BACKOFF: [Duration; 6] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(240),
+    Duration::from_secs(480),
+    Duration::from_secs(900),
+];
+
+/// How long the listener waits for an event before it checks the socket is still there.
+const LISTEN_TIMEOUT: Duration = Duration::from_secs(60);
+
+enum Message {
+    Connected,
+    Disconnected,
+    Event(Event),
+}
+
+/// What woke a pass over a repo.
+#[derive(Debug, Clone)]
+enum Wake {
+    /// The start pass, or a reconnect to the node.
+    Start,
+    /// A fetch changed these refs.
+    Changed(BTreeSet<String>),
+    /// A retry fell due.
+    Timer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    rid: RepoId,
+    patch: PatchId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum State {
+    Waiting,
+    Landed,
+    Held,
+    Refused,
+    /// The patch is merged, so the merge needs no word in the log or the status.
+    Done,
+}
+
+struct Tracked {
+    carried: Carried,
+    state: State,
+    message: String,
+    /// The next retry, by its step in `BACKOFF`, for a merge that waits.
+    retry: Option<(usize, Instant)>,
+    last_error: Option<String>,
+}
+
+struct Service {
+    profile: Profile,
+    dir: PathBuf,
+    user: PublicKey,
+    is_node_running: bool,
+    tracked: BTreeMap<Key, Tracked>,
+}
+
+/// Runs the service until the node's event thread stops.
+pub fn run(profile: Profile) -> Result<(), Error> {
+    let dir = config::dir(profile.home.path());
+    let user = *profile.id();
+    let (sender, receiver) = mpsc::channel();
+    let socket = profile.home.socket_from_env();
+    thread::spawn(move || listen(&socket, &sender));
+    let mut service = Service {
+        profile,
+        dir,
+        user,
+        is_node_running: false,
+        tracked: BTreeMap::new(),
+    };
+    state::log(&service.dir, Level::Info, "rad carry started");
+    // The start pass runs whether or not the node answers, so a merge that arrived while rad
+    // carry was down shows as waiting, and the running check alone stops its write
+    service.pass_all();
+    service.write_status();
+    loop {
+        let timeout = service.next_due().map_or(Duration::from_secs(3600), |due| {
+            due.saturating_duration_since(Instant::now())
+        });
+        match receiver.recv_timeout(timeout) {
+            Ok(Message::Connected) => service.pass_all(),
+            Ok(Message::Disconnected) => {
+                service.is_node_running = false;
+                state::log(&service.dir, Level::Error, node::NOT_RUNNING);
+            }
+            Ok(Message::Event(Event::RefsFetched { rid, updated, .. })) => {
+                let changed: BTreeSet<String> = updated
+                    .iter()
+                    .filter(|update| !update.is_skipped())
+                    .map(|update| update.name().to_string())
+                    .collect();
+                // A fetch that changed nothing still emits the event, and wakes nothing
+                if !changed.is_empty() {
+                    service.pass_repo(rid, &Wake::Changed(changed));
+                }
+            }
+            Ok(Message::Event(_)) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                let due: BTreeSet<RepoId> = service
+                    .tracked
+                    .iter()
+                    .filter(|(_, tracked)| {
+                        tracked.retry.is_some_and(|(_, due)| due <= Instant::now())
+                    })
+                    .map(|(key, _)| key.rid)
+                    .collect();
+                for rid in due {
+                    service.pass_repo(rid, &Wake::Timer);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Error::msg(
+                    "listening to the node",
+                    "the event thread stopped",
+                ));
+            }
+        }
+        service.write_status();
+    }
+}
+
+/// Forwards the node's events, and says when the node comes and goes.
+fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
+    let mut connected = false;
+    loop {
+        let node = Node::new(socket);
+        if let Ok(events) = node.subscribe(LISTEN_TIMEOUT) {
+            if !connected && sender.send(Message::Connected).is_err() {
+                return;
+            }
+            connected = true;
+            for event in events {
+                match event {
+                    Ok(event) => {
+                        if sender.send(Message::Event(event)).is_err() {
+                            return;
+                        }
+                    }
+                    // A quiet node, or an event kind this build does not know
+                    Err(
+                        radicle::node::Error::TimedOut | radicle::node::Error::InvalidJson { .. },
+                    ) => {}
+                    Err(radicle::node::Error::Io(err))
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        // The stream ended: the node stopped, or will answer a fresh subscribe
+        if !node.is_running() {
+            if connected && sender.send(Message::Disconnected).is_err() {
+                return;
+            }
+            connected = false;
+        }
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// The repos in storage, by their directory names.
+fn repos(storage: &Path) -> Vec<RepoId> {
+    let Ok(entries) = fs::read_dir(storage) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name();
+            format!("rad:{}", name.to_str()?).parse().ok()
+        })
+        .collect()
+}
+
+impl Service {
+    fn next_due(&self) -> Option<Instant> {
+        self.tracked
+            .values()
+            .filter_map(|tracked| tracked.retry.map(|(_, due)| due))
+            .min()
+    }
+
+    /// The listed Groves and the forgotten ones. A config that fails to read lists none.
+    fn carriers(&self) -> (Vec<Carrier>, Vec<NodeId>) {
+        match config::load(&self.dir) {
+            Ok(config) => (config.carriers, config.forgotten),
+            Err(err) => {
+                state::log(&self.dir, Level::Error, &err.to_string());
+                (Vec::new(), Vec::new())
+            }
+        }
+    }
+
+    fn pass_all(&mut self) {
+        for rid in repos(self.profile.storage.path()) {
+            self.pass_repo(rid, &Wake::Start);
+        }
+    }
+
+    /// Judges again every listed carrier's merges in `rid`.
+    fn pass_repo(&mut self, rid: RepoId, wake: &Wake) {
+        self.is_node_running = node::running(&self.profile).is_some();
+        let (carriers, forgotten) = self.carriers();
+        let listed: BTreeSet<NodeId> = carriers.iter().map(|carrier| carrier.nid).collect();
+        self.tracked
+            .retain(|key, tracked| key.rid != rid || listed.contains(&tracked.carried.carrier));
+        let Ok(repo) = self.profile.storage.repository(rid) else {
+            return;
+        };
+        // One merge per patch, the newest across the listed Groves. Two Groves often hold the
+        // same Merge, as each COB change takes every tip it saw as a parent, and judging it
+        // once per Grove would restart its backoff on every pass.
+        let mut found: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
+        let mut held_back: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
+        let mut stops = HashMap::new();
+        for carrier in &carriers {
+            let read = carried::find(&repo, &carrier.nid, &self.user, &forgotten, &mut stops);
+            let read = match read {
+                Ok(read) => read,
+                Err(err) => {
+                    state::log(&self.dir, Level::Error, &format!("{rid}: {err}"));
+                    continue;
+                }
+            };
+            for merge in read.held_back {
+                held_back
+                    .entry(merge.patch)
+                    .or_insert_with(|| (merge, carrier.clone()));
+            }
+            for merge in read.merges {
+                let is_newest = match found.get(&merge.patch) {
+                    Some((known, _)) => match carried::is_newer(&repo, &merge, known) {
+                        Ok(is_newer) => is_newer,
+                        Err(err) => {
+                            state::log(&self.dir, Level::Error, &format!("{rid}: {err}"));
+                            false
+                        }
+                    },
+                    None => true,
+                };
+                if is_newest {
+                    found.insert(merge.patch, (merge, carrier.clone()));
+                }
+            }
+        }
+        let default_branch = repo
+            .default_branch()
+            .map(|branch| format!("refs/namespaces/{}/{branch}", self.user))
+            .ok();
+        drop(repo);
+        for (patch, (carried, carrier)) in held_back {
+            if found.contains_key(&patch) {
+                continue;
+            }
+            let message = format!(
+                "{}: a Merge of patch {} in {rid} is held back, because a forgotten Grove's history holds it. If you signed it on a listed Grove, sign it again there to land it.",
+                from(&carrier),
+                &patch.to_string()[..8],
+            );
+            self.record(
+                Key { rid, patch },
+                carried,
+                Outcome {
+                    state: State::Refused,
+                    level: Level::Error,
+                    message,
+                    error: None,
+                    retry: Retry::No,
+                },
+                0,
+            );
+        }
+        for (carried, carrier) in found.into_values() {
+            let key = Key {
+                rid,
+                patch: carried.patch,
+            };
+            let reset = match wake {
+                Wake::Changed(changed) => changed.iter().any(|name| {
+                    name.ends_with(&format!("/refs/cobs/xyz.radicle.patch/{}", carried.patch))
+                        || Some(name) == default_branch.as_ref()
+                        || listed
+                            .iter()
+                            .any(|nid| name.starts_with(&format!("refs/namespaces/{nid}/")))
+                }),
+                Wake::Start | Wake::Timer => false,
+            };
+            self.judge(key, carried, &carrier, reset);
+        }
+    }
+
+    /// Judges one carried merge and lands it when the rule says so. A merge waiting on its
+    /// backoff fetches nothing until the retry falls due or an event resets it (CM-14).
+    fn judge(&mut self, key: Key, carried: Carried, carrier: &Carrier, reset: bool) {
+        // A newer Merge of the same patch replaces the tracked one and starts it afresh
+        let known = self
+            .tracked
+            .get(&key)
+            .filter(|tracked| tracked.carried == carried);
+        let is_due = match known.and_then(|tracked| tracked.retry) {
+            Some((_, due)) => reset || due <= Instant::now(),
+            None => true,
+        };
+        let step = known
+            .and_then(|tracked| tracked.retry)
+            .map_or(0, |(step, _)| if reset { 0 } else { step + 1 });
+
+        // Judged from storage even while the node is stopped, so a landed or refused merge
+        // reads as such. Only the fetch and the write need the node, and they ask it.
+        let Some(outcome) = self.attempt(&key, &carried, carrier, is_due) else {
+            // A due merge that no longer evaluates, or whose repo is no longer seeded, is
+            // dropped, because a retry left in the past would fire on every turn of the loop
+            if is_due {
+                self.tracked.remove(&key);
+            }
+            return;
+        };
+        self.record(key, carried, outcome, step);
+    }
+
+    /// Keeps `outcome` as the merge's state and logs it when its message changed.
+    fn record(&mut self, key: Key, carried: Carried, outcome: Outcome, step: usize) {
+        let retry = match outcome.retry {
+            Retry::Backoff => {
+                let step = step.min(BACKOFF.len() - 1);
+                Some((step, Instant::now() + BACKOFF[step]))
+            }
+            Retry::No => None,
+        };
+        let changed = self
+            .tracked
+            .get(&key)
+            .is_none_or(|tracked| tracked.message != outcome.message);
+        if changed && outcome.state != State::Done {
+            state::log(&self.dir, outcome.level, &outcome.message);
+        }
+        self.tracked.insert(
+            key,
+            Tracked {
+                carried,
+                state: outcome.state,
+                message: outcome.message,
+                retry,
+                last_error: outcome.error,
+            },
+        );
+    }
+
+    /// The outcome of one try, `None` when the merge waits on its backoff and is not due.
+    fn attempt(
+        &self,
+        key: &Key,
+        carried: &Carried,
+        carrier: &Carrier,
+        is_due: bool,
+    ) -> Option<Outcome> {
+        let rid = key.rid;
+        let from = from(carrier);
+        let scope = match node::seeding(&self.profile, &rid) {
+            Ok(Seeding::Seeded(scope)) => scope,
+            Ok(Seeding::NotSeeded) => return None,
+            Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
+        };
+        let (facts, about) = match self.read_facts(rid, carried) {
+            Ok(Some(read)) => read,
+            Ok(None) => return None,
+            Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
+        };
+        let name = name(&about, rid, &from);
+        // Judging on the local view first spares a fetch for a merge that cannot land anyway,
+        // and lets a merged one read as done. A stale view under scope followed lacks only
+        // newer facts, so what it settles holds, and what it would land waits on the scope.
+        match self.verdict(rid, |objects| rule::judge(&facts, objects)) {
+            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit)) => {}
+            Ok(Verdict::Held) => return Some(self.held(rid, &name)),
+            Ok(verdict) => return Some(Outcome::settled(&verdict, &name)),
+            Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
+        }
+        if let Some(wait) = rule::judge_before_fetch(Listing::Listed, scope) {
+            if !is_due {
+                return None;
+            }
+            return Some(Outcome::wait(
+                format!("{name}: {}", wait_message(wait, rid, &from)),
+                None,
+                Retry::Backoff,
+            ));
+        }
+        if !is_due {
+            return None;
+        }
+        let Some(mut node) = node::running(&self.profile) else {
+            return Some(Outcome::node_stopped(&name));
+        };
+        // A fetch that reached no node leaves the storage view as it was, so the rule's
+        // `no-fetch` wait decides, and the reason it failed goes with it
+        let (fetch, fetch_error) = match node::fetch(&mut node, &self.profile, rid) {
+            Ok(Fetched::Reached) => (Fetch::Reached(Vec::new()), None),
+            Ok(Fetched::NoNode { asked, last_error }) => (
+                Fetch::NoNode,
+                Some(last_error.unwrap_or_else(|| format!("{asked} connected seeds"))),
+            ),
+            Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
+        };
+        // The fetch may have brought a newer revision, so the rule runs on a fresh read
+        let (facts, about) = match self.read_facts(rid, carried) {
+            Ok(Some(read)) => read,
+            Ok(None) => return None,
+            Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
+        };
+        let name = self::name(&about, rid, &from);
+        let verdict = self.verdict(rid, |objects| {
+            rule::judge_carried(Listing::Listed, scope, fetch, facts, objects)
+        });
+        match verdict {
+            Ok(Verdict::Land) => Some(self.land(rid, carried, &name)),
+            Ok(Verdict::Wait(wait)) => Some(Outcome::wait(
+                format!("{name}: {}", wait_message(wait, rid, &from)),
+                fetch_error,
+                Retry::Backoff,
+            )),
+            Ok(verdict) => Some(Outcome::settled(&verdict, &name)),
+            Err(err) => Some(Outcome::error(&err, Retry::Backoff)),
+        }
+    }
+
+    fn read_facts(&self, rid: RepoId, carried: &Carried) -> Result<Option<carried::Judged>, Error> {
+        let repo = self
+            .profile
+            .storage
+            .repository(rid)
+            .map_err(|err| Error::msg("opening the repo", err.to_string()))?;
+        carried::facts(&repo, carried)
+    }
+
+    fn verdict(
+        &self,
+        rid: RepoId,
+        judge: impl FnOnce(&carried::Objects) -> Result<Verdict<Oid>, Error>,
+    ) -> Result<Verdict<Oid>, Error> {
+        let repo = self
+            .profile
+            .storage
+            .repository(rid)
+            .map_err(|err| Error::msg("opening the repo", err.to_string()))?;
+        judge(&carried::Objects(&repo))
+    }
+
+    /// Main holds the commit. That is settled only if the user's signed refs say so too,
+    /// because a push stopped half way, or a restore the node's stop prevented, leaves main
+    /// moved unsigned, and the next Radicle write would sign it with nobody choosing it.
+    fn held(&self, rid: RepoId, name: &str) -> Outcome {
+        let is_signed = self
+            .profile
+            .storage
+            .repository(rid)
+            .map_err(|err| Error::msg("opening the repo", err.to_string()))
+            .and_then(|repo| land::is_branch_signed(&repo, &self.user));
+        match is_signed {
+            Ok(true) => Outcome::settled(&Verdict::Held, name),
+            Ok(false) => Outcome {
+                state: State::Waiting,
+                level: Level::Error,
+                message: format!(
+                    "{name}: main holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs main as it is."
+                ),
+                error: None,
+                retry: Retry::No,
+            },
+            Err(err) => Outcome::error(&err, Retry::Backoff),
+        }
+    }
+
+    fn land(&self, rid: RepoId, carried: &Carried, name: &str) -> Outcome {
+        if let Err(error) = self.profile.signer() {
+            return Outcome::wait(
+                "Waiting for the key. Run rad auth.".to_owned(),
+                Some(error.to_string()),
+                Retry::Backoff,
+            );
+        }
+        // The node is asked again right before the write, as the fetch may have taken a while
+        if node::running(&self.profile).is_none() {
+            return Outcome::node_stopped(name);
+        }
+        // The scope too, as `rad seed --scope followed` may have run during the fetch
+        match node::seeding(&self.profile, &rid) {
+            Ok(Seeding::Seeded(rule::Scope::All)) => {}
+            Ok(Seeding::Seeded(rule::Scope::Followed)) => {
+                return Outcome::wait(
+                    format!("{name}: {}", wait_message(Wait::ScopeFollowed, rid, "")),
+                    None,
+                    Retry::Backoff,
+                );
+            }
+            Ok(Seeding::NotSeeded) => {
+                return Outcome::wait(
+                    format!("{name}: {rid} is no longer seeded"),
+                    None,
+                    Retry::No,
+                );
+            }
+            Err(err) => return Outcome::error(&err, Retry::Backoff),
+        }
+        // Logged before the push, so a stop part way through still leaves a record of it
+        state::log(&self.dir, Level::Info, &format!("Pushing {name}"));
+        let landing = match land::land(&self.profile, &self.dir, rid, carried) {
+            Ok(landing) => landing,
+            Err(err) => return Outcome::error(&err, Retry::Backoff),
+        };
+        match landing {
+            Landing::Landed => Outcome {
+                state: State::Landed,
+                level: Level::Info,
+                message: format!("Landed {name}"),
+                error: None,
+                retry: Retry::No,
+            },
+            Landing::LandedWithoutMerge => Outcome {
+                state: State::Landed,
+                level: Level::Error,
+                message: format!(
+                    "{name}: main moved to the revision's head but no Merge by this node's key was written"
+                ),
+                error: None,
+                retry: Retry::No,
+            },
+            Landing::NotMoved { push_error } => Outcome {
+                state: State::Waiting,
+                level: Level::Error,
+                message: format!("{name}: the push did not move main"),
+                error: push_error,
+                retry: Retry::Backoff,
+            },
+            Landing::Restored { push_error } => Outcome {
+                state: State::Waiting,
+                level: Level::Error,
+                message: format!(
+                    "{name}: main moved unsigned, so it was put back to its signed value"
+                ),
+                error: push_error,
+                retry: Retry::Backoff,
+            },
+            Landing::LeftUnsigned { reason } => Outcome {
+                state: State::Waiting,
+                level: Level::Error,
+                message: format!("{name}: main moved unsigned and {reason}, left as is"),
+                error: None,
+                retry: Retry::No,
+            },
+            Landing::MovedElsewhere { to } => Outcome {
+                state: State::Waiting,
+                level: Level::Error,
+                message: format!("{name}: the push moved main to {to}, not to the merge's commit"),
+                error: None,
+                retry: Retry::No,
+            },
+        }
+    }
+
+    fn write_status(&self) {
+        let merges = self
+            .tracked
+            .iter()
+            .filter(|(_, tracked)| tracked.state != State::Done)
+            .map(|(key, tracked)| MergeStatus {
+                rid: key.rid.to_string(),
+                patch: key.patch.to_string(),
+                carrier: tracked.carried.carrier.to_string(),
+                state: match tracked.state {
+                    State::Waiting => "waiting",
+                    State::Landed => "landed",
+                    State::Held => "held",
+                    State::Refused => "refused",
+                    State::Done => "done",
+                }
+                .to_owned(),
+                message: tracked.message.clone(),
+                next_try: tracked.retry.map(|(_, due)| {
+                    state::now() + due.saturating_duration_since(Instant::now()).as_secs()
+                }),
+                last_error: tracked.last_error.clone(),
+            })
+            .collect();
+        state::write_status(
+            &self.dir,
+            &state::Status {
+                pid: std::process::id(),
+                updated: state::now(),
+                is_node_running: self.is_node_running,
+                problem: None,
+                merges,
+            },
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    Backoff,
+    No,
+}
+
+struct Outcome {
+    state: State,
+    level: Level,
+    message: String,
+    error: Option<String>,
+    retry: Retry,
+}
+
+impl Outcome {
+    fn wait(message: String, error: Option<String>, retry: Retry) -> Self {
+        Self {
+            state: State::Waiting,
+            level: Level::Info,
+            message,
+            error,
+            retry,
+        }
+    }
+
+    /// No retry, because the node coming back starts a pass over every repo.
+    fn node_stopped(name: &str) -> Self {
+        Self {
+            state: State::Waiting,
+            level: Level::Error,
+            message: format!("{name}: {}", node::NOT_RUNNING),
+            error: None,
+            retry: Retry::No,
+        }
+    }
+
+    fn error(err: &Error, retry: Retry) -> Self {
+        Self {
+            state: State::Waiting,
+            level: Level::Error,
+            message: err.to_string(),
+            error: Some(err.to_string()),
+            retry,
+        }
+    }
+
+    fn settled(verdict: &Verdict<Oid>, name: &str) -> Self {
+        let (state, message) = match verdict {
+            Verdict::Held => (State::Held, format!("{name}: main already holds it")),
+            Verdict::Refuse(Refusal::Merged) => (State::Done, format!("{name}: merged")),
+            Verdict::Refuse(refusal) => (
+                State::Refused,
+                format!(
+                    "{name}: won't land ({}), {}",
+                    refusal.name(),
+                    refusal_message(refusal)
+                ),
+            ),
+            Verdict::Land => (State::Waiting, format!("{name}: can land")),
+            Verdict::Wait(wait) => (State::Waiting, format!("{name}: {}", wait.name())),
+        };
+        Self {
+            state,
+            level: Level::Info,
+            message,
+            error: None,
+            retry: Retry::No,
+        }
+    }
+}
+
+/// How a carrier reads in the log: its `rad carry add` name and its NID's last 8 characters.
+fn from(carrier: &Carrier) -> String {
+    let nid = carrier.nid.to_string();
+    let tail = &nid[nid.len().saturating_sub(8)..];
+    format!("{} (node {tail})", carrier.name)
+}
+
+fn name(about: &carried::About, rid: RepoId, from: &str) -> String {
+    let revision = about.revision.map_or_else(
+        || "a withdrawn revision".to_owned(),
+        |number| format!("R{number}"),
+    );
+    format!("{revision} of {} in {rid} from {from}", about.title)
+}
+
+fn wait_message(wait: Wait, rid: RepoId, from: &str) -> String {
+    match wait {
+        Wait::ScopeFollowed => format!(
+            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `rad seed {rid} --scope all` to let rad carry land merges here."
+        ),
+        Wait::NoFetch => "waiting for a fetch".to_owned(),
+        Wait::MissingCommit => "waiting for the commit to arrive".to_owned(),
+        Wait::UnlistedCarrier => format!("from an unlisted node, {from}"),
+    }
+}
+
+fn refusal_message(refusal: &Refusal<Oid>) -> String {
+    match refusal {
+        Refusal::NotUser => "another key signed it".to_owned(),
+        Refusal::Archived => "the patch is archived".to_owned(),
+        Refusal::Merged => "the patch is already merged".to_owned(),
+        Refusal::NotDefaultTarget => "the patch targets another branch".to_owned(),
+        Refusal::Withdrawn => "its revision was withdrawn".to_owned(),
+        Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),
+        Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
+        Refusal::NotAllowed => "this key is not allowed to move the default branch".to_owned(),
+        Refusal::NotFastForward => "main moved past the patch's base".to_owned(),
+    }
+}

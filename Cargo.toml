@@ -1,0 +1,106 @@
+[package]
+name = "rad-carry"
+version = "0.1.0"
+edition = "2024"
+# What `radicle` 0.25.1 declares, because this crate cannot build on anything it cannot
+rust-version = "1.88"
+description = "Land a Radicle merge you signed on another device, from the computer that holds your key"
+authors = ["Konstantinos Maninakis <info@radicle.tools>"]
+license = "MIT OR Apache-2.0"
+# Nothing of rad-carry is published, and the first publication (0.1) waits until multi-device
+# leaves Labs. `publish = false` makes `cargo publish`, and so the release workflow's crate job,
+# refuse until then. Delete this line, and uncomment and fill the two below, to publish.
+publish = false
+# repository = ""
+# homepage = ""
+readme = "README.md"
+keywords = ["radicle", "git", "patch", "merge", "service"]
+categories = ["command-line-utilities"]
+# The unit file stays in the crate, because `src/service.rs` embeds it with `include_str!`
+exclude = [
+    "/.github",
+    "/ci",
+    "/packaging/apt",
+    "/packaging/aur",
+    "/packaging/debian",
+    "/packaging/homebrew",
+    "/packaging/release",
+    "/packaging/README.md",
+]
+
+# The binary must be `rad-carry`, because `rad carry` execs `rad-carry` from PATH
+[[bin]]
+name = "rad-carry"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+radicle = "=0.25.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+sha2 = "0.10.9"
+thiserror = "2.0.18"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+# Parallel codegen units are scheduled nondeterministically, so a reproducible binary needs one
+codegen-units = 1
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+
+# Debian packaging, used by `just deb` and by the release workflow alike. It turns on when
+# rad-carry is first published (0.1, after multi-device leaves Labs).
+[package.metadata.deb]
+maintainer = "Konstantinos Maninakis <info@radicle.tools>"
+copyright = "2026, Konstantinos Maninakis"
+# A hand-written DEP-5 file, because a generated one inlines the Apache text where Debian
+# wants a reference to /usr/share/common-licenses/Apache-2.0
+license-file = ["packaging/debian/copyright", "0"]
+changelog = "packaging/generated/changelog.Debian"
+section = "utils"
+priority = "optional"
+extended-description = """\
+rad-carry runs beside the Radicle CLI's node on the computer that holds your Radicle key. \
+When a Grove on another device (a browser node on your phone) signs a patch merge with that \
+key and publishes it, rad-carry sees it arrive, checks that it is a fast-forward of the newest \
+revision, from a Grove you listed, in a repository your node seeds, and then lands it with \
+heartwood's own `git push rad`. It lands nothing while the node is stopped.
+
+Installed on PATH as rad-carry, it is also reachable as `rad carry`. It needs `rad` and \
+git-remote-rad from the Radicle CLI on PATH."""
+depends = "$auto, git"
+suggests = "radicle-node"
+assets = [
+    ["target/release/rad-carry", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/rad-carry/README.md", "644"],
+    ["SECURITY.md", "usr/share/doc/rad-carry/SECURITY.md", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/rad-carry/LICENSE-APACHE", "644"],
+    # A user unit, installed and left disabled, because a package must not start something
+    # that signs with a private key the moment it lands. The `cargo-deb` systemd-units
+    # integration enables system units. The user runs `rad carry service install`, or
+    # `systemctl --user enable --now rad-carry.service`.
+    ["packaging/systemd/rad-carry.service", "usr/lib/systemd/user/", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/rad-carry", dest = "/usr/bin/rad-carry", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/rad-carry/README.md", mode = "644", doc = true },
+    { source = "SECURITY.md", dest = "/usr/share/doc/rad-carry/SECURITY.md", mode = "644", doc = true },
+    { source = "LICENSE-MIT", dest = "/usr/share/licenses/rad-carry/LICENSE-MIT", mode = "644", doc = true },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/rad-carry/LICENSE-APACHE", mode = "644", doc = true },
+    { source = "packaging/systemd/rad-carry.service", dest = "/usr/lib/systemd/user/rad-carry.service", mode = "644", config = false },
+]
+
+[package.metadata.generate-rpm.requires]
+git = "*"

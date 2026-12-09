@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# rad carry against local radicle-node processes, the carrier merge spec's test intents 5, 10
+# and 11 plus probes P1 and P2. Every node, key and repo is a throwaway under one temp dir,
+# listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
+#
+# Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
+# Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
+set -euo pipefail
+
+CARRY=$(realpath "$1")
+SIM=$(realpath "$2")
+ROOT=${3:-$(mktemp -d "${TMPDIR:-/tmp}/rad-carry-two-nodes.XXXXXX")}
+mkdir -p "$ROOT"
+ROOT=$(realpath "$ROOT")
+BASE_PORT=${BASE_PORT:-18810}
+SLEEP_SECS=${SLEEP_SECS:-150}
+
+# The run must never see the user's own key, agent, node or git config. HOME and RAD_HOME
+# point at paths that do not exist, so a call that forgets `as` fails here instead of
+# falling back to ~/.radicle.
+unset SSH_AUTH_SOCK SSH_AGENT_PID RAD_SOCKET
+export HOME="$ROOT/no-home" RAD_HOME="$ROOT/no-rad-home"
+export RAD_PASSPHRASE=throwaway-two-nodes
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$ROOT/gitconfig"
+export GIT_AUTHOR_NAME=two-nodes GIT_AUTHOR_EMAIL=two-nodes@localhost
+export GIT_COMMITTER_NAME=two-nodes GIT_COMMITTER_EMAIL=two-nodes@localhost
+printf '[user]\n\tname = two-nodes\n\temail = two-nodes@localhost\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n' >"$GIT_CONFIG_GLOBAL"
+
+NAMES=(seed laptop phone alice observer)
+declare -A PORT NID PID
+CARRY_PID=
+FAILED=0
+
+say() { printf '%s %s\n' "$(date +%T)" "$*"; }
+fail() { say "FAIL: $*"; FAILED=1; }
+as() { local name=$1; shift; RAD_HOME="$ROOT/$name" "$@"; }
+ms() { date +%s%3N; }
+
+cleanup() {
+    if [ -n "$CARRY_PID" ]; then kill "$CARRY_PID" 2>/dev/null || true; fi
+    for name in "${NAMES[@]}"; do
+        if [ -n "${PID[$name]:-}" ]; then
+            kill -CONT "${PID[$name]}" 2>/dev/null || true
+            kill "${PID[$name]}" 2>/dev/null || true
+        fi
+    done
+}
+trap cleanup EXIT
+
+# Polls `$@` every 0.2 s for up to `$1` seconds
+wait_for() {
+    local secs=$1; shift
+    local deadline=$(( $(date +%s) + secs ))
+    until "$@" >/dev/null 2>&1; do
+        [ "$(date +%s)" -ge "$deadline" ] && return 1
+        sleep 0.2
+    done
+}
+
+start_node() {
+    local name=$1
+    RAD_HOME="$ROOT/$name" setsid radicle-node >"$ROOT/$name/node.log" 2>&1 </dev/null &
+    PID[$name]=$!
+    wait_for 20 as "$name" rad node status || { fail "$name's node did not start"; exit 1; }
+}
+
+stop_node() {
+    kill "${PID[$1]}"
+    wait_for 20 bash -c "! kill -0 ${PID[$1]}"
+    PID[$1]=
+}
+
+check_isolation() {
+    local name pid peers
+    for name in "${NAMES[@]}"; do
+        pid=${PID[$name]:-}
+        [ -z "$pid" ] && continue
+        peers=$(ss -tnpH 2>/dev/null | grep "pid=$pid," | awk '{print $5}' || true)
+        if grep -v '^$' <<<"$peers" | grep -qv '^127\.0\.0\.1:'; then
+            fail "$name's node has a connection off localhost: $peers"
+            exit 1
+        fi
+    done
+}
+
+storage() { echo "$ROOT/$1/storage/${RID#rad:}"; }
+ref_of() { git --git-dir "$(storage "$1")" rev-parse --verify --quiet "$2" 2>/dev/null; }
+patch_ref() { echo "refs/namespaces/$1/refs/cobs/xyz.radicle.patch/$2"; }
+laptop_main() { ref_of laptop "refs/namespaces/${NID[laptop]}/refs/heads/master"; }
+has_ref() { [ "$(ref_of "$1" "$2")" = "$3" ]; }
+has_any_ref() { ref_of "$1" "$2" >/dev/null; }
+log_has() { grep -qF -- "$1" "$ROOT/laptop/carry/log"; }
+
+# Waits for main to reach the patch commit and for rad carry's own landing line. The line matters
+# because main moves part way through the push, and stopping rad carry there would cut the push
+# off before it announces.
+landed() {
+    local label=$1 secs=$2
+    wait_for "$secs" bash -c "[ \"\$(git --git-dir '$(storage laptop)' rev-parse refs/namespaces/${NID[laptop]}/refs/heads/master)\" = $COMMIT ]" \
+        && wait_for 30 log_has "Landed R1 of patch $label in $RID"
+}
+# Read whole before grepping, as `grep -q` closing the pipe early makes the writer fail
+follows_phone() { local out; out=$(as laptop rad follow 2>/dev/null); grep -qF -- "${NID[phone]}" <<<"$out"; }
+status_has() { local out; out=$(as laptop "$CARRY" status); grep -qF -- "$1" <<<"$out"; }
+
+# --- Throwaway identities and nodes --------------------------------------------------------
+
+port=$BASE_PORT
+for name in "${NAMES[@]}"; do
+    port=$((port + 1))
+    PORT[$name]=$port
+    as "$name" rad auth --alias "two-nodes-$name" >/dev/null
+    NID[$name]=$(as "$name" rad self --nid)
+done
+for name in "${NAMES[@]}"; do
+    config="$ROOT/$name/config.json"
+    if [ "$name" = seed ]; then
+        connect='[]' relay='"always"' policy='{"default":"allow","scope":"all"}'
+    else
+        connect="[\"${NID[seed]}@127.0.0.1:${PORT[seed]}\"]" relay='"never"' policy='{"default":"block"}'
+    fi
+    jq --arg listen "127.0.0.1:${PORT[$name]}" --argjson connect "$connect" \
+        --argjson relay "$relay" --argjson policy "$policy" \
+        '.preferredSeeds = [] | .node.network = "test" | .node.listen = [$listen]
+         | .node.externalAddresses = [] | .node.peers = {"type": "static"}
+         | .node.connect = $connect | .node.relay = $relay | .node.seedingPolicy = $policy' \
+        "$config" >"$config.tmp" && mv "$config.tmp" "$config"
+done
+for name in "${NAMES[@]}"; do start_node "$name"; done
+sleep 2
+check_isolation
+say "nodes up on 127.0.0.1:$((BASE_PORT + 1))-$port, isolation checked"
+
+# --- One repo, founded by the laptop (the user), cloned by the others ----------------------
+
+mkdir -p "$ROOT/work/laptop"
+git -C "$ROOT/work/laptop" init --quiet --initial-branch master
+echo base >"$ROOT/work/laptop/README"
+git -C "$ROOT/work/laptop" add README
+git -C "$ROOT/work/laptop" commit --quiet -m base
+(cd "$ROOT/work/laptop" && as laptop rad init --name two-nodes --description test \
+    --default-branch master --public --no-confirm >/dev/null)
+RID=$(cd "$ROOT/work/laptop" && as laptop rad .)
+wait_for 30 test -d "$(storage seed)" || { fail "the seed never got $RID"; exit 1; }
+as alice rad clone "$RID" "$ROOT/work/alice" >/dev/null
+as phone rad clone "$RID" --scope all "$ROOT/work/phone" >/dev/null
+as observer rad clone "$RID" "$ROOT/work/observer" >/dev/null
+say "repo $RID cloned by alice, phone (scope all) and observer (scope followed)"
+
+# Opens a patch by alice on the user's current main and waits for the phone to hold it.
+# Sets PATCH and COMMIT.
+open_patch() {
+    local label=$1 main out
+    main=$(laptop_main)
+    wait_for 30 has_ref alice "refs/namespaces/${NID[laptop]}/refs/heads/master" "$main" \
+        || { fail "alice never got the laptop's main before patch $label"; exit 1; }
+    as alice git -C "$ROOT/work/alice" fetch --quiet rad
+    git -C "$ROOT/work/alice" checkout --quiet -B "p-$label" "$main"
+    echo "$label" >"$ROOT/work/alice/$label"
+    git -C "$ROOT/work/alice" add "$label"
+    git -C "$ROOT/work/alice" commit --quiet -m "patch $label"
+    COMMIT=$(git -C "$ROOT/work/alice" rev-parse HEAD)
+    out=$(cd "$ROOT/work/alice" && as alice git push rad "HEAD:refs/patches" 2>&1)
+    PATCH=$(grep -oE 'Patch [0-9a-f]{40}' <<<"$out" | head -1 | cut -d' ' -f2)
+    [ -n "$PATCH" ] || { fail "no patch id in: $out"; exit 1; }
+    wait_for 30 has_any_ref phone "$(patch_ref "${NID[alice]}" "$PATCH")" \
+        || { fail "the phone never got patch $label"; exit 1; }
+}
+
+# Signs a Merge of the patch's first revision with the user's key and publishes it in the
+# phone's namespace, as phone Grove does. Sets TIP.
+carry_merge() {
+    local label=$1 scratch="$ROOT/sim/$1"
+    mkdir -p "$scratch"
+    cp -a "$(storage phone)" "$scratch/"
+    TIP=$(as laptop "$SIM" sign "$RID" "$PATCH" "$PATCH" "$COMMIT" "$scratch")
+    as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
+}
+
+laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[phone]}" "$PATCH")" "$TIP"; }
+
+start_carry() {
+    RAD_HOME="$ROOT/laptop" "$CARRY" run >>"$ROOT/carry.out" 2>&1 &
+    CARRY_PID=$!
+}
+
+stop_carry() {
+    kill "$CARRY_PID"
+    wait "$CARRY_PID" 2>/dev/null || true
+    CARRY_PID=
+}
+
+# --- add ------------------------------------------------------------------------------------
+
+as laptop "$CARRY" add "${NID[phone]}" --name phone >/dev/null
+follows_phone || fail "add did not follow the phone"
+jq -e '.carriers[0].followedBefore == false' "$ROOT/laptop/carry/config.json" >/dev/null \
+    || fail "add did not record followedBefore false"
+start_carry
+
+# --- A: a carried merge lands (intent 5, P1, P2) ---------------------------------------------
+
+open_patch a
+t0=$(ms)
+carry_merge a
+if wait_for 60 bash -c "[ \"\$(git --git-dir '$(storage laptop)' rev-parse refs/namespaces/${NID[laptop]}/refs/heads/master)\" = $COMMIT ]"; then
+    t1=$(ms)
+    say "A: landed on the laptop $((t1 - t0)) ms after the phone published"
+else
+    fail "A: the carried merge did not land"
+fi
+wait_for 30 log_has "Landed R1 of patch a in $RID from phone (node ${NID[phone]: -8})" || fail "A: no landing line in the log"
+log_has "no Merge by this node's key" && fail "A: the push wrote no Merge"
+if wait_for 60 bash -c "RAD_HOME='$ROOT/observer' rad patch show $PATCH --repo $RID 2>/dev/null | grep -qi merged"; then
+    say "A: the scope-followed observer reads merged $(( $(ms) - t0 )) ms after the phone published"
+else
+    fail "A: the observer's rad patch show never read merged"
+fi
+wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observer's canonical main did not move"
+say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
+
+# --- B: a newer revision only the fetch before landing brings refuses (intent 5, CM-6) --------
+
+stop_carry
+open_patch b
+carry_merge b
+wait_for 30 laptop_has_merge || { fail "B: the laptop never got the phone's merge"; exit 1; }
+before_r2=$(ref_of laptop "$(patch_ref "${NID[alice]}" "$PATCH")")
+echo b2 >"$ROOT/work/alice/b"
+git -C "$ROOT/work/alice" commit --quiet -am "patch b, revision 2"
+(cd "$ROOT/work/alice" && as alice git push --quiet -o no-sync -o patch.message="revision 2" \
+    -f rad "HEAD:refs/heads/patches/$PATCH")
+# R2 reaches the seed's storage by a plain git fetch, so no node announces it and the laptop's
+# node hears nothing. Only rad carry's own fetch before landing can bring it to the laptop.
+git --git-dir "$(storage seed)" fetch --quiet "$(storage alice)" \
+    "+refs/namespaces/${NID[alice]}/*:refs/namespaces/${NID[alice]}/*"
+main_b=$(laptop_main)
+sleep 3
+if [ "$(ref_of seed "$(patch_ref "${NID[alice]}" "$PATCH")")" = "$before_r2" ]; then
+    fail "B: the seed did not get R2, so the case is not set up"
+    start_carry
+elif [ "$(ref_of laptop "$(patch_ref "${NID[alice]}" "$PATCH")")" != "$before_r2" ]; then
+    fail "B: the laptop got R2 before rad carry ran, so the fetch before landing is not what refuses"
+    start_carry
+else
+    start_carry
+    wait_for 60 log_has "R1 of patch b in $RID from phone (node ${NID[phone]: -8}): won't land (newer-revision)" \
+        || fail "B: rad carry did not refuse the merge of R1 after its fetch brought R2"
+    [ "$(laptop_main)" = "$main_b" ] || fail "B: main moved to the older revision"
+    say "B: the fetch before landing brought R2 and R1's merge was refused"
+fi
+
+# --- C: scope followed waits, and the backoff lands it once scope is all (CM-6, CM-14) --------
+
+as laptop rad seed "$RID" --scope followed >/dev/null
+open_patch c
+main_c=$(laptop_main)
+carry_merge c
+wait_for 60 log_has "R1 of patch c in $RID from phone (node ${NID[phone]: -8}): This node seeds" \
+    || fail "C: no scope message in the log"
+[ "$(laptop_main)" = "$main_c" ] || fail "C: a merge landed in a scope-followed repo"
+status_has "rad seed $RID --scope all" || fail "C: status does not name rad seed"
+as laptop rad seed "$RID" --scope all >/dev/null
+t0=$(ms)
+if landed c 150; then
+    say "C: waited in scope followed, landed $(( $(ms) - t0 )) ms after scope all"
+else
+    fail "C: the merge did not land once the scope was all"
+fi
+
+# --- D: nothing is written while the node is stopped (intent 10, CM-9) ------------------------
+
+stop_carry
+open_patch d
+carry_merge d
+wait_for 30 laptop_has_merge || { fail "D: the laptop never got the phone's merge"; exit 1; }
+main_d=$(laptop_main)
+stop_node laptop
+start_carry
+wait_for 30 bash -c "grep -c 'Not writing: the Radicle CLI' '$ROOT/laptop/carry/log' | grep -qv '^0$'" \
+    || fail "D: no error line with the node stopped"
+sleep 5
+[ "$(laptop_main)" = "$main_d" ] || fail "D: main moved while the node was stopped"
+status_has "Not writing" || fail "D: status does not say the node is not running"
+start_node laptop
+check_isolation
+# A restarted node can take minutes to reconnect, as the seed resets its connection until the
+# old session times out, and heartwood retries on its own growing backoff
+t0=$(ms)
+if landed d 300; then
+    say "D: wrote nothing while the node was stopped, landed $(( $(ms) - t0 )) ms after it started"
+else
+    fail "D: the merge did not land once the node ran again"
+fi
+
+# --- P1b: the laptop sleeps through the merge and lands it on waking --------------------------
+
+open_patch w
+kill -STOP "${PID[laptop]}" "$CARRY_PID"
+carry_merge w
+sleep "$SLEEP_SECS"
+kill -CONT "${PID[laptop]}" "$CARRY_PID"
+t0=$(ms)
+if landed w 300; then
+    say "P1b: after ${SLEEP_SECS} s asleep, landed $(( $(ms) - t0 )) ms after waking"
+else
+    fail "P1b: the merge signed during the sleep did not land after waking"
+fi
+
+# --- E: a forgotten Grove's merge never lands (intent 11, CM-12) ------------------------------
+
+as laptop "$CARRY" forget "${NID[phone]}" >/dev/null
+follows_phone && fail "E: forget left the follow add made"
+open_patch e
+main_e=$(laptop_main)
+carry_merge e
+wait_for 60 laptop_has_merge || fail "E: the laptop never got the phone's merge, so the case is not set up"
+sleep 10
+[ "$(laptop_main)" = "$main_e" ] || fail "E: a forgotten Grove's merge landed"
+log_has "patch e" && fail "E: rad carry judged a forgotten Grove's merge"
+
+check_isolation
+stop_carry
+if [ "$FAILED" -ne 0 ]; then
+    say "two_nodes: FAILED (scratch kept at $ROOT)"
+    exit 1
+fi
+say "two_nodes: all passed (scratch at $ROOT)"

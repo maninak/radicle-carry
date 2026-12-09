@@ -1,0 +1,73 @@
+# Contributing
+
+<!-- TODO: rad-carry has no public repository yet. When it gets one, say here where it lives, how to clone it, and where issues go (radicle-backup takes issues on Radicle only). -->
+
+rad-carry is not published, and its repository is private until it is. This file is what a contributor needs once it is.
+
+## Before you start
+
+Open an issue for anything that changes behaviour, adds a command or touches the rule that decides what lands. Small fixes need no ceremony.
+
+## The bar
+
+```sh
+just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, clippy, then the tests: what CI runs, in that order
+```
+
+CI runs those on Linux, the shell checks among them out of `ci/` so that the recipe and the workflow cannot drift apart, and the formatting, clippy and test steps also on macOS, plus an MSRV check, a two-pass reproducibility check, `nix build --rebuild`, a Debian package built and linted, and the advisory, action-pin and dependency-age checks. There is no Windows or non-unix build, because the program is unix-only. Builds of the cross-compiled release targets run on every push to master and on a tag, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
+
+The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
+
+**Every bug fix gets a test that would have caught the bug.** Prove it is not vacuous: flip what it asserts, watch it go red, put it back.
+
+## Code
+
+The code follows a consistent set of habits. Match them rather than your own:
+
+- `thiserror` and a single `Error` enum. Never `anyhow`, because a caller that cannot tell one failure from another cannot act on either.
+- No `unwrap`. `expect` carries a justification that reads as a proof: `expect("the vector parses")`, not `expect("should work")`.
+- Enums over booleans and bare strings. A function taking `Scope` cannot be called with the wrong word.
+- Wire formats parse tolerantly. An unknown field in the config file or in an event is ignored, not a failed read.
+- Pure functions are separated from the ones that read the environment, so the logic is testable without a process to configure. The rule in `src/rule.rs` is the clearest case, and takes nothing from outside.
+- Deterministic output. Sorted collections, no iteration order leaking into a file or a log line.
+- Dependencies are added reluctantly and justified in the pull request, and nothing is adopted in its first week. `.github/check-lockfile-age.py` fails CI on a crate version younger than that, and `.github/check-action-pins.sh` does the same for a GitHub Action, which must also be pinned to a commit SHA rather than a tag anybody can move. `just deps` lists the actions that are behind, then refuses any crate under a week old. Pin a refused one back with `cargo update -p <crate> --precise <older version>` and rerun `./.github/check-lockfile-age.py --base HEAD`. A security fix skips the week. The weekly `advisories` job in CI flags the advisory.
+- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so that the crates under it match the ones it was built and tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. Move the pin with a Radicle release, in its own commit, and copy that release's lock in.
+- Test names are sentences about behaviour, in snake_case, with no `test_` prefix: `a_merge_by_a_grove_nobody_listed_is_refused`.
+- Comments say *why*. What the code does is already written down, in the code.
+
+Every constraint states its reason. If you meet one whose reason no longer holds, say so and propose the change, because a rule nobody may question is a rule nobody can fix.
+
+## The shared rule cases
+
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove, and the header with it.
+
+## Messages and docs
+
+Anything a user reads, in the terminal, the README or the changelog, is written for someone who has never read the code:
+
+- Short sentences, one idea each, separated by full stops.
+- When a message points at something, say which thing specifically. Write "the repository", "your node" or the path.
+- Avoid internal words such as signed refs, canonical refs or sigrefs. Prefer the words `rad` itself shows users.
+- Say whether the user must act, and how.
+- Keep every message true in every branch that prints it.
+- Docs do not copy the code's cases (each refusal, each message). They state the rule and leave the details to the output.
+
+## Commits
+
+Conventional commits, lowercase subject in the imperative mood, under 72 characters, no body unless the reason is genuinely not derivable from the diff:
+
+```
+fix: refuse a merge whose revision is no longer the newest
+feat: wait for a fresh fetch before judging a merge
+docs: say why the unit is not enabled at install
+```
+
+## Releasing
+
+Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. All of that is dormant until the repository is on GitHub, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
+
+A released changelog carries no empty `## [Unreleased]` heading. The first change to land after a release opens one, in the same commit that adds the first entry under it.
+
+## Security
+
+Do not open a public issue or pull request for a vulnerability. `SECURITY.md` says where to send it.
