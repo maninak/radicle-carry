@@ -208,33 +208,20 @@ pub fn land(
         ));
     };
     if signed != Some(moved) {
-        // Only a move this push made, from a main that was signed, is put back. Anything else
-        // may be the user's own push that has not signed yet, or a move already unsigned
-        // before this push, and putting it back would throw that away.
-        if moved != carried.commit || before.branch != before.signed {
-            return Ok(Landing::LeftUnsigned {
-                reason: "not by this push alone from a signed main",
-            });
-        }
-        if node::running(profile).is_none() {
-            return Ok(Landing::LeftUnsigned {
-                reason: "the node stopped before it could go back",
-            });
-        }
-        let restore = restore_unsigned(
+        return settle_unsigned(
             repo.path(),
-            &sigrefs_ref(&user),
-            before.sigrefs,
-            &branch_ref(&user, &branch),
-            moved,
-            before.signed,
-        )?;
-        return Ok(match restore {
-            Restore::Restored => Landing::Restored { push_error },
-            Restore::SigrefsMoved => Landing::LeftUnsigned {
-                reason: "something else signed since",
+            &Refs {
+                sigrefs: sigrefs_ref(&user),
+                branch: branch_ref(&user, &branch),
             },
-        });
+            &before,
+            Moved {
+                to: moved,
+                commit: carried.commit,
+                push_error,
+            },
+            || node::running(profile).is_some(),
+        );
     }
     if moved != carried.commit {
         return Ok(Landing::MovedElsewhere { to: moved });
@@ -250,6 +237,58 @@ pub fn land(
     } else {
         Ok(Landing::LandedWithoutMerge)
     }
+}
+
+/// The user's refs CM-10 reads and restores, by full name.
+struct Refs {
+    sigrefs: String,
+    branch: String,
+}
+
+/// Where an unsigned push left main, and what it was asked to move it to.
+struct Moved {
+    to: Oid,
+    commit: Oid,
+    push_error: Option<String>,
+}
+
+/// Decides what to do with a main the push moved without signing it, and does it.
+fn settle_unsigned(
+    git_dir: &Path,
+    refs: &Refs,
+    before: &Before,
+    moved: Moved,
+    is_node_running: impl FnOnce() -> bool,
+) -> Result<Landing, Error> {
+    // Only a move this push made, from a main that was signed, is put back. Anything else may
+    // be the user's own push that has not signed yet, or a move already unsigned before this
+    // push, and putting it back would throw that away.
+    if moved.to != moved.commit || before.branch != before.signed {
+        return Ok(Landing::LeftUnsigned {
+            reason: "not by this push alone from a signed main",
+        });
+    }
+    if !is_node_running() {
+        return Ok(Landing::LeftUnsigned {
+            reason: "the node stopped before it could go back",
+        });
+    }
+    let restore = restore_unsigned(
+        git_dir,
+        &refs.sigrefs,
+        before.sigrefs,
+        &refs.branch,
+        moved.to,
+        before.signed,
+    )?;
+    Ok(match restore {
+        Restore::Restored => Landing::Restored {
+            push_error: moved.push_error,
+        },
+        Restore::SigrefsMoved => Landing::LeftUnsigned {
+            reason: "something else signed since",
+        },
+    })
 }
 
 fn last_lines(text: &str, count: usize) -> String {
@@ -379,20 +418,74 @@ mod tests {
         (scratch, oid(&signed), oid(&moved), oid(&sigrefs))
     }
 
+    fn refs() -> Refs {
+        Refs {
+            sigrefs: SIGREFS.to_owned(),
+            branch: MAIN.to_owned(),
+        }
+    }
+
+    /// What CM-10 read before a push that moved main from `branch`, signed as `signed`.
+    fn before(branch: Oid, signed: Oid, sigrefs: Oid) -> Before {
+        Before {
+            branch: Some(branch),
+            signed: Some(signed),
+            sigrefs: Some(sigrefs),
+            patch_changes: HashSet::new(),
+        }
+    }
+
     #[test]
-    fn an_unsigned_main_goes_back_to_its_signed_value_while_sigrefs_is_unchanged() {
+    fn a_main_this_push_alone_moved_unsigned_goes_back_to_its_signed_value() {
         let (dir, signed, moved, sigrefs) = repo();
-        let restore = restore_unsigned(
+        let landing = settle_unsigned(
             dir.path(),
-            SIGREFS,
-            Some(sigrefs),
-            MAIN,
-            moved,
-            Some(signed),
+            &refs(),
+            &before(signed, signed, sigrefs),
+            Moved {
+                to: moved,
+                commit: moved,
+                push_error: None,
+            },
+            || true,
         )
         .expect("the restore runs");
-        assert_eq!(restore, Restore::Restored);
+        assert_eq!(landing, Landing::Restored { push_error: None });
         assert_eq!(git(dir.path(), &["rev-parse", MAIN]), signed.to_string());
+    }
+
+    #[test]
+    fn a_main_this_push_did_not_alone_move_from_signed_or_with_the_node_stopped_is_left_as_is() {
+        for case in ["main was unsigned before", "moved elsewhere", "the node stopped"] {
+            let (dir, signed, moved, sigrefs) = repo();
+            // The sigrefs commit stands in for any commit other than the two
+            let (branch, commit, is_running) = match case {
+                "main was unsigned before" => (sigrefs, moved, true),
+                "moved elsewhere" => (signed, sigrefs, true),
+                _ => (signed, moved, false),
+            };
+            let landing = settle_unsigned(
+                dir.path(),
+                &refs(),
+                &before(branch, signed, sigrefs),
+                Moved {
+                    to: moved,
+                    commit,
+                    push_error: None,
+                },
+                || is_running,
+            )
+            .expect("the decision runs");
+            assert!(
+                matches!(landing, Landing::LeftUnsigned { .. }),
+                "{case}: {landing:?}"
+            );
+            assert_eq!(
+                git(dir.path(), &["rev-parse", MAIN]),
+                moved.to_string(),
+                "{case}"
+            );
+        }
     }
 
     #[test]
