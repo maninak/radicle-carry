@@ -85,6 +85,9 @@ jobs:
     name: publish the release
     needs: [version, artifacts]
     runs-on: ubuntu-latest
+    # Skipped on a fork. TODO: the repository name is not decided, so this never matches and
+    # a pushed v* tag publishes nothing. Write the real owner/name when the repository exists.
+    if: ${{ github.repository == 'REPOSITORY-NOT-SET' }}
     timeout-minutes: 20
     permissions:
       contents: write

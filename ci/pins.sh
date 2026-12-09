@@ -39,24 +39,18 @@ if ! echo "$radicle" | grep -Eq '^radicle = "=[0-9]+\.[0-9]+\.[0-9]+"$'; then
 fi
 
 # The sentence describing `just check`, which README and CONTRIBUTING each carry.
-# TODO: README.md is written by hand and does not exist yet. Until it does this compares
-# nothing, and says so, so that the day it lands carrying the line is the day it is held.
 pins=$((pins + 1))
-if [ -f README.md ]; then
-	recipe=$(found 'just check +# [^|]*' README.md)
-	if [ -z "$recipe" ]; then
-		echo "README.md no longer shows the 'just check' line this check reads" | complain
-		exit 1
-	fi
-	# Both are read out the same way, because a search for one sentence inside the other passes
-	# when a clause is added only to its end
-	if [ "$(found 'just check +# [^|]*' CONTRIBUTING.md)" != "$recipe" ]; then
-		echo "README.md and CONTRIBUTING.md describe 'just check' differently, so one of them is" \
-			"telling a contributor the run covers something other than what it covers" | complain
-		wrong=1
-	fi
-else
-	echo "README.md is not there yet, so its 'just check' line was not held to CONTRIBUTING.md" >&2
+recipe=$(found 'just check +# [^|]*' README.md)
+if [ -z "$recipe" ]; then
+	echo "README.md no longer shows the 'just check' line this check reads" | complain
+	exit 1
+fi
+# Both are read out the same way, because a search for one sentence inside the other passes
+# when a clause is added only to its end
+if [ "$(found 'just check +# [^|]*' CONTRIBUTING.md)" != "$recipe" ]; then
+	echo "README.md and CONTRIBUTING.md describe 'just check' differently, so one of them is" \
+		"telling a contributor the run covers something other than what it covers" | complain
+	wrong=1
 fi
 
 # The checks, in the order the `check` recipe and the workflow's test job each run them. A check

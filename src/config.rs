@@ -130,7 +130,13 @@ mod tests {
 
     #[test]
     fn a_config_from_a_newer_rad_carry_is_refused_not_rewritten() {
+        let dir = tempfile::tempdir().expect("a temp dir");
         let newer = br#"{"version":2,"carriers":[{"shape":"unknown to this build"}]}"#;
-        assert!(matches!(parse(newer), Err(ParseError::Newer)));
+        fs::write(path(dir.path()), newer).expect("the config is written");
+        assert!(matches!(load(dir.path()), Err(Error::Newer { .. })));
+        assert_eq!(
+            fs::read(path(dir.path())).expect("the config is still there"),
+            newer
+        );
     }
 }

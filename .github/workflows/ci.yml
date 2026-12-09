@@ -43,9 +43,10 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # TODO: `tests/two_nodes.rs` starts real radicle-node processes, so the runner needs
-      # `rad`, `radicle-node` and `git-remote-rad` on PATH at the release `radicle` is pinned
-      # to (rad 1.10.3 for radicle 0.25.1). Add the install step here once that test exists.
+      # TODO: `just integration` (tests/two_nodes.sh) starts real radicle-node processes, so it
+      # needs `rad`, `radicle-node` and `git-remote-rad` on PATH at the release `radicle` is
+      # pinned to (rad 1.10.3 for radicle 0.25.1), plus `jq` and `ss`. Add that install step and
+      # a `just integration` step here on the first real run. Until then it runs by hand.
       - name: Formatting
         run: cargo fmt --check
       # The justfile runs these same `ci/` scripts. Each reads only tracked text, so one
@@ -69,8 +70,8 @@ jobs:
       # pull a crate the dependency-age check never sees as added.
       - name: Lints
         run: cargo clippy --all-targets --locked
-      # The integration suite drives real nodes and a real git. Linux and macOS are the two
-      # platforms the service units cover, and there is no non-unix build to check.
+      # The unit tests drive a real git over bare repos. Linux and macOS are the two platforms
+      # the service units cover, and there is no non-unix build to check.
       - name: Tests
         run: cargo test --locked
 

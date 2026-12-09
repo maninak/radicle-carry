@@ -87,8 +87,9 @@ assets = [
     ["LICENSE-APACHE", "usr/share/doc/rad-carry/LICENSE-APACHE", "644"],
     # A user unit, installed and left disabled, because a package must not start something
     # that signs with a private key the moment it lands. The `cargo-deb` systemd-units
-    # integration enables system units. The user runs `rad carry service install`, or
-    # `systemctl --user enable --now rad-carry.service`.
+    # integration enables system units. The user runs `rad carry service install`, which writes
+    # a copy pinning PATH and RAD_HOME. Enabling this packaged copy directly starts it without
+    # them, so git-remote-rad in ~/.radicle/bin is not found and nothing lands.
     ["packaging/systemd/rad-carry.service", "usr/lib/systemd/user/", "644"],
 ]
 
