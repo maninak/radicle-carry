@@ -68,6 +68,19 @@ fn branch_ref(user: &PublicKey, branch: &Qualified) -> String {
     format!("refs/namespaces/{user}/{branch}")
 }
 
+/// git with every inherited `GIT_*` variable removed, because one such as `GIT_NAMESPACE` or
+/// `GIT_OBJECT_DIRECTORY` would point the write somewhere this code never checks. Callers set
+/// the ones they mean.
+fn git() -> Command {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
+}
+
 fn ref_oid(repo: &Repository, name: &str) -> Option<Oid> {
     repo.backend.refname_to_id(name).ok().map(Oid::from)
 }
@@ -81,7 +94,7 @@ fn scratch(carry_dir: &Path, rid: &RepoId, storage: &Path, branch: &str) -> Resu
         .join(urn.trim_start_matches("rad:"));
     if !dir.join("HEAD").exists() {
         fs::create_dir_all(&dir).context("creating the scratch repo")?;
-        let status = Command::new("git")
+        let status = git()
             .args(["init", "--bare", "--quiet", "--initial-branch", branch])
             .arg(&dir)
             .status()
@@ -144,9 +157,16 @@ pub fn land(
     };
     let scratch = scratch(carry_dir, &rid, repo.path(), &short)?;
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
-    // Hooks are off, because a global pre-push hook would otherwise run unattended as the user
-    let output = Command::new("git")
-        .args(["-c", "core.hooksPath=/dev/null", "push"])
+    // Hooks and push signing are off, because a global pre-push hook or a gpg prompt would
+    // otherwise run unattended as the user
+    let output = git()
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "push.gpgSign=false",
+            "push",
+        ])
         .arg(&url)
         .arg(format!("{}:refs/heads/{short}", carried.commit))
         .env("GIT_DIR", &scratch)
@@ -257,8 +277,9 @@ pub fn restore_unsigned(
         None => format!("delete {branch} {moved}\n"),
     };
     let script = format!("start\nverify {sigrefs} {expected}\n{update}prepare\ncommit\n");
-    let mut child = Command::new("git")
-        .args(["update-ref", "--stdin"])
+    // Hooks are off, as for the push, because a reference-transaction hook would run here too
+    let mut child = git()
+        .args(["-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"])
         .env("GIT_DIR", git_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -277,7 +298,7 @@ pub fn restore_unsigned(
     if output.status.success() {
         return Ok(Restore::Restored);
     }
-    let read = Command::new("git")
+    let read = git()
         .args(["rev-parse", "--verify", "--quiet", sigrefs])
         .env("GIT_DIR", git_dir)
         .output()
