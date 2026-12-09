@@ -21,7 +21,7 @@ use crate::error::Error;
 use crate::land::{self, Landing};
 use crate::node::{self, Fetched, Seeding};
 use crate::rule::{self, Fetch, Listing, Refusal, Verdict, Wait};
-use crate::state::{self, Level, MergeStatus};
+use crate::state::{self, Level, MergeStatus, Problem};
 
 /// The waits before each retry of a merge that cannot land yet, the last repeating.
 const BACKOFF: [Duration; 6] = [
@@ -84,6 +84,12 @@ struct Service {
     user: PublicKey,
     is_node_running: bool,
     tracked: BTreeMap<Key, Tracked>,
+    /// The status line of each merge only an unlisted node carries, never landed (CM-12).
+    unlisted: BTreeMap<Key, (NodeId, String)>,
+    unlisted_memo: HashMap<RepoId, carried::UnlistedMemo>,
+    /// Landings that went wrong, kept until a later landing in that repo is clean, and across
+    /// restarts through the status file.
+    problems: Vec<Problem>,
 }
 
 /// Runs the service until the node's event thread stops.
@@ -93,12 +99,18 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     let (sender, receiver) = mpsc::channel();
     let socket = profile.home.socket_from_env();
     thread::spawn(move || listen(&socket, &sender));
+    let problems = state::read_status(&dir)
+        .map(|status| status.problems)
+        .unwrap_or_default();
     let mut service = Service {
         profile,
         dir,
         user,
         is_node_running: false,
         tracked: BTreeMap::new(),
+        unlisted: BTreeMap::new(),
+        unlisted_memo: HashMap::new(),
+        problems,
     };
     state::log(&service.dir, Level::Info, "rad carry started");
     // The start pass runs whether or not the node answers, so a merge that arrived while rad
@@ -106,8 +118,11 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     service.pass_all();
     service.write_status();
     loop {
-        let timeout = service.next_due().map_or(Duration::from_secs(3600), |due| {
+        // The heartbeat bounds the wait, so the status file's age tells `rad carry status`
+        // whether the service still runs
+        let timeout = service.next_due().map_or(state::HEARTBEAT, |due| {
             due.saturating_duration_since(Instant::now())
+                .min(state::HEARTBEAT)
         });
         match receiver.recv_timeout(timeout) {
             Ok(Message::Connected) => service.pass_all(),
@@ -276,11 +291,41 @@ impl Service {
                 }
             }
         }
+        let known: BTreeSet<NodeId> = listed.iter().chain(&forgotten).copied().collect();
+        let memo = self.unlisted_memo.entry(rid).or_default();
+        let unlisted = match carried::find_unlisted(&repo, &self.user, &known, &forgotten, memo) {
+            Ok(unlisted) => unlisted,
+            Err(err) => {
+                state::log(&self.dir, Level::Error, &format!("{rid}: {err}"));
+                Vec::new()
+            }
+        };
         let default_branch = repo
             .default_branch()
             .map(|branch| format!("refs/namespaces/{}/{branch}", self.user))
             .ok();
         drop(repo);
+        let lines: BTreeMap<Key, (NodeId, String)> = unlisted
+            .into_iter()
+            .filter(|carried| !found.contains_key(&carried.patch))
+            .filter_map(|carried| {
+                let line = self.unlisted_line(rid, &carried)?;
+                let key = Key {
+                    rid,
+                    patch: carried.patch,
+                };
+                Some((key, (carried.carrier, line)))
+            })
+            .collect();
+        self.unlisted.retain(|key, (_, line)| {
+            key.rid != rid || lines.get(key).is_some_and(|(_, new)| new == line)
+        });
+        for (key, (carrier, line)) in lines {
+            if !self.unlisted.contains_key(&key) {
+                state::log(&self.dir, Level::Info, &line);
+                self.unlisted.insert(key, (carrier, line));
+            }
+        }
         for (patch, (carried, carrier)) in held_back {
             if found.contains_key(&patch) {
                 continue;
@@ -299,6 +344,7 @@ impl Service {
                     message,
                     error: None,
                     retry: Retry::No,
+                    landing: Mark::None,
                 },
                 0,
             );
@@ -367,6 +413,20 @@ impl Service {
         if changed && outcome.state != State::Done {
             state::log(&self.dir, outcome.level, &outcome.message);
         }
+        let rid = key.rid.to_string();
+        match outcome.landing {
+            Mark::Clean => self.problems.retain(|problem| problem.rid != rid),
+            Mark::Problem => {
+                let problem = Problem {
+                    rid,
+                    message: outcome.message.clone(),
+                };
+                if !self.problems.contains(&problem) {
+                    self.problems.push(problem);
+                }
+            }
+            Mark::None => {}
+        }
         self.tracked.insert(
             key,
             Tracked {
@@ -414,7 +474,7 @@ impl Service {
                 return None;
             }
             return Some(Outcome::wait(
-                format!("{name}: {}", wait_message(wait, rid, &from)),
+                format!("{name}: {}", wait_message(wait, rid)),
                 None,
                 Retry::Backoff,
             ));
@@ -448,13 +508,44 @@ impl Service {
         match verdict {
             Ok(Verdict::Land) => Some(self.land(rid, carried, &name)),
             Ok(Verdict::Wait(wait)) => Some(Outcome::wait(
-                format!("{name}: {}", wait_message(wait, rid, &from)),
+                format!("{name}: {}", wait_message(wait, rid)),
                 fetch_error,
                 Retry::Backoff,
             )),
             Ok(verdict) => Some(Outcome::settled(&verdict, &name)),
             Err(err) => Some(Outcome::error(&err, Retry::Backoff)),
         }
+    }
+
+    /// The status line of a merge only an unlisted node carries, `None` when it would not land
+    /// from a listed one either. It reads storage only: no fetch, no write.
+    fn unlisted_line(&self, rid: RepoId, carried: &Carried) -> Option<String> {
+        let nid = carried.carrier.to_string();
+        let from = format!(
+            "an unlisted node (node {})",
+            &nid[nid.len().saturating_sub(8)..]
+        );
+        let scope = match node::seeding(&self.profile, &rid) {
+            Ok(Seeding::Seeded(scope)) => scope,
+            Ok(Seeding::NotSeeded) => return None,
+            Err(err) => return Some(format!("{rid}: {err}")),
+        };
+        let (facts, about) = match self.read_facts(rid, carried) {
+            Ok(Some(read)) => read,
+            Ok(None) => return None,
+            Err(err) => return Some(format!("{rid}: {err}")),
+        };
+        match self.verdict(rid, |objects| rule::judge(&facts, objects)) {
+            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit)) => {}
+            Ok(_) => return None,
+            Err(err) => return Some(format!("{rid}: {err}")),
+        }
+        let wait = rule::judge_before_fetch(Listing::Unlisted, scope)?;
+        Some(format!(
+            "{}: {}",
+            name(&about, rid, &from),
+            wait_message(wait, rid)
+        ))
     }
 
     fn read_facts(&self, rid: RepoId, carried: &Carried) -> Result<Option<carried::Judged>, Error> {
@@ -499,6 +590,7 @@ impl Service {
                 ),
                 error: None,
                 retry: Retry::No,
+                landing: Mark::None,
             },
             Err(err) => Outcome::error(&err, Retry::Backoff),
         }
@@ -507,7 +599,7 @@ impl Service {
     fn land(&self, rid: RepoId, carried: &Carried, name: &str) -> Outcome {
         if let Err(error) = self.profile.signer() {
             return Outcome::wait(
-                "Waiting for the key. Run rad auth.".to_owned(),
+                format!("{name}: waiting for the key. Run rad auth."),
                 Some(error.to_string()),
                 Retry::Backoff,
             );
@@ -521,7 +613,7 @@ impl Service {
             Ok(Seeding::Seeded(rule::Scope::All)) => {}
             Ok(Seeding::Seeded(rule::Scope::Followed)) => {
                 return Outcome::wait(
-                    format!("{name}: {}", wait_message(Wait::ScopeFollowed, rid, "")),
+                    format!("{name}: {}", wait_message(Wait::ScopeFollowed, rid)),
                     None,
                     Retry::Backoff,
                 );
@@ -548,6 +640,7 @@ impl Service {
                 message: format!("Landed {name}"),
                 error: None,
                 retry: Retry::No,
+                landing: Mark::Clean,
             },
             Landing::LandedWithoutMerge => Outcome {
                 state: State::Landed,
@@ -557,6 +650,7 @@ impl Service {
                 ),
                 error: None,
                 retry: Retry::No,
+                landing: Mark::Problem,
             },
             Landing::NotMoved { push_error } => Outcome {
                 state: State::Waiting,
@@ -564,6 +658,7 @@ impl Service {
                 message: format!("{name}: the push did not move main"),
                 error: push_error,
                 retry: Retry::Backoff,
+                landing: Mark::None,
             },
             Landing::Restored { push_error } => Outcome {
                 state: State::Waiting,
@@ -573,6 +668,7 @@ impl Service {
                 ),
                 error: push_error,
                 retry: Retry::Backoff,
+                landing: Mark::None,
             },
             Landing::LeftUnsigned { reason } => Outcome {
                 state: State::Waiting,
@@ -580,6 +676,7 @@ impl Service {
                 message: format!("{name}: main moved unsigned and {reason}, left as is"),
                 error: None,
                 retry: Retry::No,
+                landing: Mark::Problem,
             },
             Landing::MovedElsewhere { to } => Outcome {
                 state: State::Waiting,
@@ -587,11 +684,24 @@ impl Service {
                 message: format!("{name}: the push moved main to {to}, not to the merge's commit"),
                 error: None,
                 retry: Retry::No,
+                landing: Mark::None,
             },
         }
     }
 
     fn write_status(&self) {
+        let unlisted = self
+            .unlisted
+            .iter()
+            .map(|(key, (carrier, line))| MergeStatus {
+                rid: key.rid.to_string(),
+                patch: key.patch.to_string(),
+                carrier: carrier.to_string(),
+                state: "waiting".to_owned(),
+                message: line.clone(),
+                next_try: None,
+                last_error: None,
+            });
         let merges = self
             .tracked
             .iter()
@@ -614,14 +724,14 @@ impl Service {
                 }),
                 last_error: tracked.last_error.clone(),
             })
+            .chain(unlisted)
             .collect();
         state::write_status(
             &self.dir,
             &state::Status {
-                pid: std::process::id(),
                 updated: state::now(),
                 is_node_running: self.is_node_running,
-                problem: None,
+                problems: self.problems.clone(),
                 merges,
             },
         );
@@ -634,12 +744,23 @@ enum Retry {
     No,
 }
 
+/// What a landing leaves in the status beyond its own merge's line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    /// A clean landing, which clears the repo's problems.
+    Clean,
+    /// A landing that went wrong, which stays until a clean one in the same repo.
+    Problem,
+}
+
 struct Outcome {
     state: State,
     level: Level,
     message: String,
     error: Option<String>,
     retry: Retry,
+    landing: Mark,
 }
 
 impl Outcome {
@@ -650,6 +771,7 @@ impl Outcome {
             message,
             error,
             retry,
+            landing: Mark::None,
         }
     }
 
@@ -661,6 +783,7 @@ impl Outcome {
             message: format!("{name}: {}", node::NOT_RUNNING),
             error: None,
             retry: Retry::No,
+            landing: Mark::None,
         }
     }
 
@@ -671,6 +794,7 @@ impl Outcome {
             message: err.to_string(),
             error: Some(err.to_string()),
             retry,
+            landing: Mark::None,
         }
     }
 
@@ -695,6 +819,7 @@ impl Outcome {
             message,
             error: None,
             retry: Retry::No,
+            landing: Mark::None,
         }
     }
 }
@@ -711,17 +836,22 @@ fn name(about: &carried::About, rid: RepoId, from: &str) -> String {
         || "a withdrawn revision".to_owned(),
         |number| format!("R{number}"),
     );
-    format!("{revision} of {} in {rid} from {from}", about.title)
+    format!(
+        "{revision} of {} in {rid} from {from}",
+        state::printable(&about.title)
+    )
 }
 
-fn wait_message(wait: Wait, rid: RepoId, from: &str) -> String {
+fn wait_message(wait: Wait, rid: RepoId) -> String {
     match wait {
         Wait::ScopeFollowed => format!(
             "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `rad seed {rid} --scope all` to let rad carry land merges here."
         ),
         Wait::NoFetch => "waiting for a fetch".to_owned(),
         Wait::MissingCommit => "waiting for the commit to arrive".to_owned(),
-        Wait::UnlistedCarrier => format!("from an unlisted node, {from}"),
+        Wait::UnlistedCarrier => {
+            "it lands only from a Grove listed with `rad carry add <NID>`".to_owned()
+        }
     }
 }
 

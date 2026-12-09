@@ -76,7 +76,9 @@ pub fn fetch(node: &mut Node, profile: &Profile, rid: RepoId) -> Result<Fetched,
     for nid in connected {
         match node.fetch(rid, nid, FETCH_TIMEOUT, None) {
             Ok(FetchResult::Success { .. }) => answered += 1,
-            Ok(FetchResult::Failed { reason }) => last_error = Some(format!("{nid}: {reason}")),
+            Ok(FetchResult::Failed { reason }) => {
+                last_error = Some(format!("{nid}: {}", crate::state::printable(&reason)));
+            }
             Err(err) => last_error = Some(format!("{nid}: {err}")),
         }
     }

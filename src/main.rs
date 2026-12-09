@@ -257,8 +257,12 @@ fn status() -> Result<(), Failure> {
     if node::running(&profile).is_none() {
         println!("{}", node::NOT_RUNNING);
     }
+    // This shell's environment, not the service's, which may differ: the service's own key
+    // wait shows on each merge's line below
     if profile.signer().is_err() {
-        println!("Waiting for the key. Run rad auth.");
+        println!(
+            "Your key is not reachable from this shell (rad auth). The service checks its own environment, and its lines below say if it waits for the key."
+        );
     }
     if config.carriers.is_empty() {
         println!("No Groves listed. Run `rad carry add <NID>`.");
@@ -267,11 +271,17 @@ fn status() -> Result<(), Failure> {
         println!("rad carry has not run yet. Run `rad carry service install`.");
         return Ok(());
     };
-    if !state::is_alive(&status) {
+    if status.is_stale(state::now()) {
         println!(
             "rad carry is not running (last seen {}). Run `rad carry service install`.",
             state::utc(status.updated)
         );
+    }
+    if !status.problems.is_empty() {
+        println!("Landings that went wrong, until the next clean landing in that repository:");
+        for problem in &status.problems {
+            println!("  {}", problem.message);
+        }
     }
     let waiting: Vec<_> = status
         .merges

@@ -154,10 +154,7 @@ pub fn land(
     )?;
     patch_changes.extend(carried::reachable(
         &repo,
-        ref_oid(
-            &repo,
-            &carried::patch_ref(&carried.carrier, &carried.patch),
-        ),
+        ref_oid(&repo, &carried::patch_ref(&carried.carrier, &carried.patch)),
     )?);
     let before = Before {
         branch: carried::branch_tip(&repo, &user, &branch)?,
@@ -456,7 +453,11 @@ mod tests {
 
     #[test]
     fn a_main_this_push_did_not_alone_move_from_signed_or_with_the_node_stopped_is_left_as_is() {
-        for case in ["main was unsigned before", "moved elsewhere", "the node stopped"] {
+        for case in [
+            "main was unsigned before",
+            "moved elsewhere",
+            "the node stopped",
+        ] {
             let (dir, signed, moved, sigrefs) = repo();
             // The sigrefs commit stands in for any commit other than the two
             let (branch, commit, is_running) = match case {

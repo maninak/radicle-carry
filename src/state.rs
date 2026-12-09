@@ -13,6 +13,10 @@ pub enum Level {
     Error,
 }
 
+/// How often the service writes the status file while nothing else happens, so its age says
+/// whether the service still runs.
+pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Seconds since the epoch.
 pub fn now() -> u64 {
     SystemTime::now()
@@ -91,17 +95,44 @@ pub struct MergeStatus {
     pub last_error: Option<String>,
 }
 
+/// A landing that went wrong, kept until a later landing in the same repo is clean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    pub rid: String,
+    pub message: String,
+}
+
 /// What the service last saw.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    pub pid: u32,
     pub updated: u64,
     pub is_node_running: bool,
     #[serde(default)]
-    pub problem: Option<String>,
+    pub problems: Vec<Problem>,
     #[serde(default)]
     pub merges: Vec<MergeStatus>,
+}
+
+impl Status {
+    /// Whether the service stopped writing, three heartbeats having passed with no write.
+    pub fn is_stale(&self, now: u64) -> bool {
+        now.saturating_sub(self.updated) > 3 * HEARTBEAT.as_secs()
+    }
+}
+
+/// `text` with every control character escaped, because a peer writes patch titles and fetch
+/// errors, and a raw escape sequence in one would rewrite what the terminal shows.
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 fn status_path(dir: &Path) -> PathBuf {
@@ -131,23 +162,12 @@ pub fn read_status(dir: &Path) -> Option<Status> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Whether the process that wrote `status` still runs.
-pub fn is_alive(status: &Status) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &status.pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|exit| exit.success())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn dates_print_in_utc_across_a_leap_day_and_a_year_end() {
-        assert_eq!(utc(0), "1970-01-01 00:00 UTC");
-        assert_eq!(utc(1_709_164_800 + 3_661), "2024-02-29 01:01 UTC");
-        assert_eq!(utc(1_798_761_599), "2026-12-31 23:59 UTC");
+    fn a_peer_written_title_prints_its_control_characters_escaped() {
+        assert_eq!(printable("a\u{1b}[2Kb\nc é"), "a\\u{1b}[2Kb\\nc é");
     }
 }

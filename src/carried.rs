@@ -1,6 +1,6 @@
 //! Finding carried merges in storage and reading the facts the rule judges them on.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use radicle::cob::change::Storage as _;
 use radicle::cob::patch::{self, PatchId, RevisionId};
@@ -65,7 +65,16 @@ fn walk(
     tip: Oid,
     stop: &HashSet<Oid>,
 ) -> Result<Vec<radicle::cob::Entry>, Error> {
-    let mut seen = HashSet::new();
+    Ok(walk_unseen(repo, tip, stop, &mut HashSet::new()))
+}
+
+/// `walk`, also skipping every change in `seen` and adding the ones it visits to it.
+fn walk_unseen(
+    repo: &Repository,
+    tip: Oid,
+    stop: &HashSet<Oid>,
+    seen: &mut HashSet<Oid>,
+) -> Vec<radicle::cob::Entry> {
     let mut queue = vec![tip];
     let mut entries = Vec::new();
     while let Some(oid) = queue.pop() {
@@ -81,7 +90,7 @@ fn walk(
         queue.extend(entry.parents.iter().copied());
         entries.push(entry);
     }
-    Ok(entries)
+    entries
 }
 
 /// The change ids reachable from `tip`, for excluding what a ref held before a write.
@@ -189,6 +198,131 @@ pub struct Found {
     pub merges: Vec<Carried>,
     /// Merges reachable only through a forgotten Grove's history.
     pub held_back: Vec<Carried>,
+}
+
+/// Every namespace's patch refs in the repo, by patch.
+fn every_patch_ref(repo: &Repository) -> Result<BTreeMap<PatchId, Vec<(NodeId, Oid)>>, Error> {
+    let mut refs: BTreeMap<PatchId, Vec<(NodeId, Oid)>> = BTreeMap::new();
+    for reference in repo
+        .backend
+        .references_glob(&format!("refs/namespaces/*/{PATCH_REFS}/*"))
+        .context("listing patch refs")?
+    {
+        let reference = reference.context("reading a patch ref")?;
+        let (Ok(name), Some(target)) = (reference.name(), reference.target()) else {
+            continue;
+        };
+        let mut parts = name.trim_start_matches("refs/namespaces/").splitn(2, '/');
+        let (Some(Ok(namespace)), Some(Ok(patch))) = (
+            parts.next().map(str::parse::<NodeId>),
+            name.rsplit('/').next().map(str::parse::<PatchId>),
+        ) else {
+            continue;
+        };
+        refs.entry(patch)
+            .or_default()
+            .push((namespace, target.into()));
+    }
+    Ok(refs)
+}
+
+/// What `find_unlisted` read last time, so a patch whose refs did not move is not walked again
+/// on every pass.
+#[derive(Default)]
+pub struct UnlistedMemo {
+    known: BTreeSet<NodeId>,
+    patches: HashMap<PatchId, Read>,
+}
+
+/// One patch's refs as read, and the unlisted Merge found behind them.
+type Read = (Vec<(NodeId, Oid)>, Option<Carried>);
+
+/// The user's newest Merge of each patch that only namespaces in no list hold, never landed and
+/// read only for `rad carry status` (CM-12). `known` is every listed and forgotten Grove. The
+/// history the user's own patch ref or a forgotten Grove's holds is not looked at.
+///
+/// A Merge's `carrier` is a namespace holding it: one whose patch ref points at the Merge
+/// itself when there is one, as that is the node that published it, else the first that
+/// reaches it, since every later change takes it as a parent wherever it was written.
+pub fn find_unlisted(
+    repo: &Repository,
+    user: &PublicKey,
+    known: &BTreeSet<NodeId>,
+    forgotten: &[NodeId],
+    memo: &mut UnlistedMemo,
+) -> Result<Vec<Carried>, Error> {
+    if memo.known != *known {
+        memo.known = known.clone();
+        memo.patches.clear();
+    }
+    let mut patches = HashMap::new();
+    for (patch, tips) in every_patch_ref(repo)? {
+        let merge = match memo.patches.remove(&patch) {
+            Some((read, merge)) if read == tips => merge,
+            _ => unlisted_merge(repo, user, &patch, &tips, known, forgotten)?,
+        };
+        patches.insert(patch, (tips, merge));
+    }
+    memo.patches = patches;
+    Ok(memo
+        .patches
+        .values()
+        .filter_map(|(_, merge)| merge.clone())
+        .collect())
+}
+
+fn unlisted_merge(
+    repo: &Repository,
+    user: &PublicKey,
+    patch: &PatchId,
+    tips: &[(NodeId, Oid)],
+    known: &BTreeSet<NodeId>,
+    forgotten: &[NodeId],
+) -> Result<Option<Carried>, Error> {
+    let mut carriers: Vec<(NodeId, Oid)> = tips
+        .iter()
+        .filter(|(nid, _)| nid != user && !known.contains(nid))
+        .copied()
+        .collect();
+    if carriers.is_empty() {
+        return Ok(None);
+    }
+    let own = tips
+        .iter()
+        .find(|(nid, _)| nid == user)
+        .map(|(_, tip)| *tip);
+    let mut stop = reachable(repo, own)?;
+    stop.extend(forgotten_changes(repo, patch, forgotten)?);
+    // A namespace whose tip is the user's Merge published it, so it walks first and is named
+    let publishes = |tip: Oid| {
+        repo.load(tip)
+            .is_ok_and(|entry| !merges_by(std::slice::from_ref(&entry), user).is_empty())
+    };
+    carriers.sort_by_cached_key(|(nid, tip)| (!publishes(*tip), *nid));
+    let mut seen = HashSet::new();
+    let mut newest: Option<Carried> = None;
+    for (nid, tip) in carriers {
+        let entries = walk_unseen(repo, tip, &stop, &mut seen);
+        for (entry, revision, commit, timestamp) in merges_by(&entries, user) {
+            let carried = Carried {
+                patch: *patch,
+                carrier: nid,
+                entry,
+                revision,
+                commit,
+                signer: *user,
+                timestamp,
+            };
+            let is_newest = match &newest {
+                Some(known) => is_newer(repo, &carried, known)?,
+                None => true,
+            };
+            if is_newest {
+                newest = Some(carried);
+            }
+        }
+    }
+    Ok(newest)
 }
 
 /// The changes reachable from any `forgotten` Grove's ref of `patch`.
