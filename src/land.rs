@@ -146,14 +146,24 @@ pub fn land(
         .ok_or_else(|| Error::msg("reading the default branch", "not under refs/heads"))?
         .to_owned();
     let sigrefs = ref_oid(&repo, &sigrefs_ref(&user));
+    // The carrier's history counts as seen, because the push's own Merge takes the carrier's tip
+    // as a parent, and the carrier's Merge it then reaches is not one this push wrote
+    let mut patch_changes = carried::reachable(
+        &repo,
+        ref_oid(&repo, &carried::patch_ref(&user, &carried.patch)),
+    )?;
+    patch_changes.extend(carried::reachable(
+        &repo,
+        ref_oid(
+            &repo,
+            &carried::patch_ref(&carried.carrier, &carried.patch),
+        ),
+    )?);
     let before = Before {
         branch: carried::branch_tip(&repo, &user, &branch)?,
         signed: signed_tip(&repo, &user, &branch, sigrefs)?,
         sigrefs,
-        patch_changes: carried::reachable(
-            &repo,
-            ref_oid(&repo, &carried::patch_ref(&user, &carried.patch)),
-        )?,
+        patch_changes,
     };
     let scratch = scratch(carry_dir, &rid, repo.path(), &short)?;
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
