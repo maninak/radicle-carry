@@ -11,24 +11,48 @@ const UNIT: &str = include_str!("../packaging/systemd/rad-carry.service");
 const UNIT_NAME: &str = "rad-carry.service";
 
 /// The unit with `ExecStart` pointing at `exe`, and the environment the service needs pinned.
+/// `path` is pinned as given, so pass it through `absolute_path` first.
 pub fn unit(exe: &Path, path: &str, rad_home: Option<&Path>) -> String {
     let mut text = String::new();
     for line in UNIT.lines() {
         if line.starts_with("ExecStart=") {
-            text.push_str(&format!("ExecStart=\"{}\" run\n", exe.display()));
+            // `$` is expanded in ExecStart and nowhere else
+            let exe = quoted(&exe.display().to_string()).replace('$', "$$");
+            text.push_str(&format!("ExecStart=\"{exe}\" run\n"));
         } else {
             text.push_str(line);
             text.push('\n');
         }
         if line == "[Service]" {
             // The user manager's PATH often lacks ~/.radicle/bin, where git-remote-rad lives
-            text.push_str(&format!("Environment=\"PATH={path}\"\n"));
+            text.push_str(&format!("Environment=\"PATH={}\"\n", quoted(path)));
             if let Some(home) = rad_home {
-                text.push_str(&format!("Environment=\"RAD_HOME={}\"\n", home.display()));
+                let home = quoted(&home.display().to_string());
+                text.push_str(&format!("Environment=\"RAD_HOME={home}\"\n"));
             }
         }
     }
     text
+}
+
+/// `value` escaped for a double-quoted systemd value, where `%` starts a specifier.
+fn quoted(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%")
+}
+
+/// `path` with every entry that is not absolute dropped, because the service would resolve one
+/// against its own working directory and could run a `git` planted there.
+pub fn absolute_path(path: &str) -> String {
+    let dirs: Vec<PathBuf> = env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .collect();
+    env::join_paths(dirs)
+        .expect("entries split on the separator hold none, so they join back")
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn unit_dir_from_env() -> Result<PathBuf, Error> {
@@ -72,7 +96,7 @@ pub fn install_from_env() -> Result<PathBuf, Error> {
             "only systemd is supported. Run `rad carry run` from your own service manager",
         ));
     }
-    let path = env::var("PATH").context("reading PATH")?;
+    let path = absolute_path(&env::var("PATH").context("reading PATH")?);
     for needed in ["git", "git-remote-rad"] {
         if !on_path(needed, &path) {
             return Err(Error::msg(
@@ -100,4 +124,23 @@ pub fn uninstall_from_env() -> Result<(), Error> {
         fs::remove_file(&file).context("removing the unit")?;
     }
     systemctl(&["daemon-reload"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unit_pins_only_absolute_path_entries_and_escapes_what_systemd_expands() {
+        let path = absolute_path("/usr/bin:bin::.:/home/u/100%/.radicle/bin");
+        assert_eq!(path, "/usr/bin:/home/u/100%/.radicle/bin");
+        let text = unit(
+            Path::new("/home/u/$x \"q\"/rad-carry"),
+            &path,
+            Some(Path::new("/home/u/100%/.radicle")),
+        );
+        assert!(text.contains("ExecStart=\"/home/u/$$x \\\"q\\\"/rad-carry\" run\n"));
+        assert!(text.contains("Environment=\"PATH=/usr/bin:/home/u/100%%/.radicle/bin\"\n"));
+        assert!(text.contains("Environment=\"RAD_HOME=/home/u/100%%/.radicle\"\n"));
+    }
 }

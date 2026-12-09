@@ -10,6 +10,10 @@ ExecStart=/usr/bin/rad-carry run
 # environment again, which picks up an agent that started later
 Restart=on-failure
 RestartSec=30
+# Nothing it runs gains privileges, and its /tmp is its own. An ssh-agent socket under /tmp is
+# hidden by that, so an agent whose SSH_AUTH_SOCK lives there needs RAD_PASSPHRASE instead.
+NoNewPrivileges=yes
+PrivateTmp=yes
 
 [Install]
 WantedBy=default.target
