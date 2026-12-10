@@ -10,7 +10,7 @@ pub const VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("This config was written by a newer rad carry. Update it. ({path})")]
+    #[error("{path} was written by a newer rad carry, so update rad carry")]
     Newer { path: PathBuf },
     #[error("cannot read {path}: {source}")]
     Read { path: PathBuf, source: io::Error },

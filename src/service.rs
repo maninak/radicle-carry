@@ -133,14 +133,51 @@ fn node_unit_from_env() -> Result<NodeUnit, Error> {
     })
 }
 
-/// Whether the installed unit starts and stops with radicle-node.service. Reads the unit file
-/// install wrote, so a missing or unreadable file reads as not tied.
-pub fn is_tied_from_env() -> bool {
+/// What the installed unit file says about how the service starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// No unit file, so `install` has not run, or `uninstall` removed it.
+    Missing,
+    /// It starts and stops with radicle-node.service.
+    TiedToNode,
+    /// It starts at every login and waits for the node.
+    AtLogin,
+}
+
+/// The unit file's text read as a `Unit`.
+fn unit_of(text: Option<&str>) -> Unit {
     let wanted_by = format!("WantedBy={NODE_UNIT}");
-    unit_dir_from_env()
+    match text {
+        None => Unit::Missing,
+        Some(text) if text.lines().any(|line| line == wanted_by) => Unit::TiedToNode,
+        Some(_) => Unit::AtLogin,
+    }
+}
+
+/// The unit file `install` wrote, read afresh. A missing or unreadable file reads as missing.
+pub fn unit_from_env() -> Unit {
+    let text = unit_dir_from_env()
         .ok()
-        .and_then(|dir| fs::read_to_string(dir.join(UNIT_NAME)).ok())
-        .is_some_and(|text| text.lines().any(|line| line == wanted_by))
+        .and_then(|dir| fs::read_to_string(dir.join(UNIT_NAME)).ok());
+    unit_of(text.as_deref())
+}
+
+/// Whether the systemd user manager's environment, which the service starts with, holds a way
+/// to the key. `None` when `systemctl` cannot say. It only reads, never imports anything.
+pub fn has_key_source_from_env() -> Option<bool> {
+    let output = Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    Some(has_key_source(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Whether `show-environment`'s output names an ssh agent socket or a passphrase.
+fn has_key_source(environment: &str) -> bool {
+    environment
+        .lines()
+        .any(|line| line.starts_with("SSH_AUTH_SOCK=") || line.starts_with("RAD_PASSPHRASE="))
 }
 
 /// How `install` set the service up.
@@ -148,6 +185,8 @@ pub struct Installed {
     pub file: PathBuf,
     /// How the node ran at install. Only `Running` ties rad carry to it.
     pub node_unit: NodeUnit,
+    /// Whether the user manager can hand the service a key source, `None` when unknown.
+    pub has_key_source: Option<bool>,
 }
 
 /// Writes the user unit and starts it. Beside an enabled and running `radicle-node.service` it
@@ -185,7 +224,11 @@ pub fn install_from_env() -> Result<Installed, Error> {
     // runs the unit just written even when an older one is running
     systemctl(&["reenable", UNIT_NAME])?;
     systemctl(&["restart", UNIT_NAME])?;
-    Ok(Installed { file, node_unit })
+    Ok(Installed {
+        file,
+        node_unit,
+        has_key_source: has_key_source_from_env(),
+    })
 }
 
 /// Stops the service and removes the unit `install` wrote.
@@ -201,6 +244,24 @@ pub fn uninstall_from_env() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_unit_file_says_whether_the_service_is_missing_tied_or_started_at_login() {
+        assert_eq!(unit_of(None), Unit::Missing);
+        let at_login = unit(Path::new("/usr/bin/rad-carry"), "/usr/bin", None, false);
+        assert_eq!(unit_of(Some(&at_login)), Unit::AtLogin);
+        let tied = unit(Path::new("/usr/bin/rad-carry"), "/usr/bin", None, true);
+        assert_eq!(unit_of(Some(&tied)), Unit::TiedToNode);
+    }
+
+    #[test]
+    fn the_user_manager_has_a_key_source_when_it_holds_an_agent_socket_or_a_passphrase() {
+        assert!(has_key_source(
+            "HOME=/h\nSSH_AUTH_SOCK=/run/user/1000/agent\n"
+        ));
+        assert!(has_key_source("RAD_PASSPHRASE=x\n"));
+        assert!(!has_key_source("HOME=/h\nXSSH_AUTH_SOCK=/x\nPATH=/bin\n"));
+    }
 
     #[test]
     fn the_unit_pins_only_absolute_path_entries_and_escapes_what_systemd_expands() {

@@ -381,6 +381,8 @@ pub fn wrote_merge(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
     pub title: String,
+    /// The repository's name, `None` when its identity carries none.
+    pub repo: Option<String>,
     /// The signed revision's 1-based place in the patch, `None` once it is gone.
     pub revision: Option<usize>,
     /// Why the repo's canonical head could not be computed, when it could not.
@@ -443,6 +445,7 @@ pub fn facts(repo: &Repository, carried: &Carried) -> Result<Option<Judged>, Err
     let about = About {
         canonical_error,
         title: patch.title().to_owned(),
+        repo: doc.project().ok().map(|project| project.name().to_owned()),
         revision: patch
             .revisions()
             .position(|(id, _)| id == carried.revision)

@@ -319,7 +319,7 @@ wait_for 30 bash -c "grep -c 'Not writing: the Radicle CLI' '$ROOT/laptop/carry/
     || fail "D: no error line with the node stopped"
 sleep 5
 [ "$(laptop_main)" = "$main_d" ] || fail "D: main moved while the node was stopped"
-status_has "Not writing" || fail "D: status does not say the node is not running"
+status_has "Your node is stopped" || fail "D: status does not say the node is not running"
 start_node laptop
 check_isolation
 # A restarted node can take minutes to reconnect, as the seed resets its connection until the
@@ -382,7 +382,7 @@ wait_for 60 log_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): 
     || fail "G: no error for a landing that wrote no Merge"
 stop_carry
 start_carry
-wait_for 30 status_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): main moved" \
+wait_for 30 status_has "R1 \"patch g\" from phone. Main moved" \
     || fail "G: status dropped the landing problem after a restart"
 
 # --- E0: a never-listed node's merge waits, and lands once a listed carrier writes on top --------
@@ -393,10 +393,10 @@ open_patch f
 main_f=$(laptop_main)
 carry_merge f tablet
 wait_for 60 laptop_has_merge tablet || { fail "E0: the laptop never got the tablet's merge"; exit 1; }
-wait_for 30 status_has "R1 of patch f in $RID from an unlisted node (node ${NID[tablet]: -8})" \
+wait_for 30 status_has "R1 \"patch f\" from a node you have not listed" \
     || fail "E0: status does not show the merge from an unlisted node"
 [ "$(laptop_main)" = "$main_f" ] || fail "E0: a never-listed node's merge landed on its own"
-status_has "R1 of patch g" || fail "E0: status dropped G's problem before a clean landing"
+status_has "R1 \"patch g\"" || fail "E0: status dropped G's problem before a clean landing"
 wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$PATCH")" "$TIP" \
     || { fail "E0: the phone never got the tablet's merge"; exit 1; }
 scratch="$ROOT/sim/f-comment"
@@ -405,7 +405,7 @@ cp -a "$(storage phone)" "$scratch/"
 TIP=$(as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
 as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 landed f 120 || fail "E0: the merge did not land once the listed phone wrote on top of it"
-wait_for 30 status_lacks "R1 of patch g" || fail "E0: a clean landing did not clear G's problem"
+wait_for 30 status_lacks "R1 \"patch g\"" || fail "E0: a clean landing did not clear G's problem"
 
 # --- E: a forgotten carrier's merge never lands (intent 11, CM-12) ------------------------------
 

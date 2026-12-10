@@ -33,14 +33,16 @@ cargo install --locked --path .
 ```
 rad carry add <NID> [--name <name>]   list a carrier, follow its NID, record whether it was followed already
 rad carry forget <NID>                unlist it, and unfollow it unless you followed it before add
-rad carry list                        the listed carriers
-rad carry status                      the node, the merges waiting and why, the next retry (the default)
+rad carry list                        the listed carriers, when each was added
+rad carry status                      the service and node, then the merges waiting, won't land, went wrong and done (the default)
 rad carry log                         every landing and every error, newest last
 rad carry run                         land merges until stopped (what the service runs)
 rad carry service install|uninstall   the systemd user unit
 ```
 
 A bare `rad carry` prints the status and never lands anything.
+
+Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when `rad carry status` marks anything with `!` or `✗`, or when `rad carry service install` finishes but the service cannot reach your ssh-agent. The first line of the report carries the worst mark of everything below it. A first line marked `✓` exits 0, even when rows below it are marked `·`. A landing that went wrong keeps the exit at 3 until the next clean landing in that repository. Storage read errors show in the status only while the service is not running. While it runs they are in `rad carry log`. A script can test for the exit code.
 
 ## What it lands
 

@@ -9,17 +9,20 @@ mod rule;
 mod run;
 mod service;
 mod state;
+mod term;
+mod view;
 
 use std::env;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use radicle::Profile;
-use radicle::node::{Handle as _, NodeId};
+use radicle::node::{AliasStore as _, Handle as _, NodeId};
 
 use crate::config::Carrier;
 use crate::error::{Context as _, Error};
 use crate::state::Level;
+use crate::term::Style;
 
 // Set as `about`, since clap drops a doc comment's final full stop.
 #[derive(Parser)]
@@ -38,24 +41,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List a carrier node whose signed changes rad carry may push, and follow it
+    /// List a carrier node, so rad carry pushes the changes it signs, and follow it
     Add {
+        /// The carrier node's Node ID
         nid: NodeId,
-        /// What the log calls it
-        #[arg(long, default_value = "carrier")]
-        name: String,
+        /// What status and log call it. Defaults to the node's alias, else "carrier"
+        #[arg(long, value_parser = parse_name)]
+        name: Option<String>,
     },
-    /// Stop pushing a carrier node's changes, and unfollow it unless you followed it before `add`
-    Forget { nid: NodeId },
-    /// Print the listed carrier nodes
+    /// Unlist a carrier node, and unfollow it unless you followed it before `add`
+    Forget {
+        /// The carrier node's Node ID
+        nid: NodeId,
+    },
+    /// Show the listed carrier nodes
     List,
-    /// Print what waits and why (the default)
+    /// Show whether all is well, what waits and why (the default)
     Status,
-    /// Print every landing and error so far
+    /// Show every push and error so far, newest last
     Log,
-    /// Watch the node and push carried changes, as the service does
+    /// Push carried changes until stopped. The service runs this
     Run,
-    /// Manage the systemd user unit
+    /// Run rad carry as a systemd user service
     Service {
         #[command(subcommand)]
         action: ServiceAction,
@@ -70,9 +77,44 @@ enum ServiceAction {
     Uninstall,
 }
 
-/// A command's failure: rad carry's own refusal, printed as is, or an error.
+/// What `status` exits with when something in it needs the user to act.
+const EXIT_NEEDS_USER: u8 = 3;
+
+/// The longest name a carrier gets, in characters.
+const NAME_LIMIT: usize = 64;
+
+/// A refusal rad carry makes on its own, with what to read and run next.
+struct Refusal {
+    message: String,
+    /// Lines under the message that explain it.
+    notes: Vec<String>,
+    /// A command that fixes it.
+    command: Option<String>,
+}
+
+impl Refusal {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            notes: Vec::new(),
+            command: None,
+        }
+    }
+
+    fn run(mut self, command: impl Into<String>) -> Self {
+        self.command = Some(command.into());
+        self
+    }
+
+    fn note(mut self, note: impl Into<String>) -> Self {
+        self.notes.push(note.into());
+        self
+    }
+}
+
+/// A command's failure: rad carry's own refusal, or an error.
 enum Failure {
-    Refused(String),
+    Refused(Refusal),
     Error(Error),
 }
 
@@ -82,57 +124,172 @@ impl From<Error> for Failure {
     }
 }
 
+fn refused(message: impl Into<String>) -> Failure {
+    Failure::Refused(Refusal::new(message))
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let outcome = match cli.command.unwrap_or(Command::Status) {
-        Command::Add { nid, name } => add(nid, name),
-        Command::Forget { nid } => forget(nid),
-        Command::List => list(),
+    let command = cli.command.unwrap_or(Command::Status);
+    let is_run = matches!(command, Command::Run);
+    let outcome = match command {
+        Command::Add { nid, name } => add(nid, name).map(|()| ExitCode::SUCCESS),
+        Command::Forget { nid } => forget(nid).map(|()| ExitCode::SUCCESS),
+        Command::List => list().map(|()| ExitCode::SUCCESS),
         Command::Status => status(),
-        Command::Log => log(),
-        Command::Run => run(),
+        Command::Log => log().map(|()| ExitCode::SUCCESS),
+        Command::Run => run().map(|()| ExitCode::SUCCESS),
         Command::Service { action } => match action {
             ServiceAction::Install => service::install_from_env()
-                .map(|installed| {
-                    println!("Installed and started {}", installed.file.display());
+                .map(|installed| print_installed(&installed, is_key_unencrypted()))
+                .map_err(Failure::from)
+                .map(|is_needing_user| {
+                    if is_needing_user {
+                        ExitCode::from(EXIT_NEEDS_USER)
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }),
+            ServiceAction::Uninstall => service::uninstall_from_env()
+                .map(|()| {
+                    let style = Style::for_stdout_from_env();
                     println!(
-                        "{}",
-                        match installed.node_unit {
-                            service::NodeUnit::Running => {
-                                "It starts and stops with radicle-node.service."
-                            }
-                            service::NodeUnit::EnabledStopped => {
-                                "It starts at every login and waits whenever the node is not running. \
-                                 radicle-node.service is enabled but not running, so rad carry is not tied to it. \
-                                 If radicle-node.service runs your node, install again while it runs."
-                            }
-                            service::NodeUnit::Absent => {
-                                "It starts at every login and waits whenever the node is not running."
-                            }
-                        }
+                        "{} Stopped and removed the rad carry service.",
+                        style.ok_mark()
                     );
                 })
-                .map_err(Failure::from),
-            ServiceAction::Uninstall => service::uninstall_from_env()
-                .map(|()| println!("Stopped and removed the rad carry service"))
-                .map_err(Failure::from),
+                .map_err(Failure::from)
+                .map(|()| ExitCode::SUCCESS),
         },
     };
     match outcome {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(Failure::Refused(message)) => {
-            eprintln!("{message}");
-            ExitCode::FAILURE
-        }
-        Err(Failure::Error(err)) => {
-            eprintln!("error: {err}");
+        Ok(code) => code,
+        Err(failure) => {
+            // `run` is the service's own process, so it never colours.
+            let style = if is_run {
+                Style::PLAIN
+            } else {
+                Style::for_stderr_from_env()
+            };
+            print_failure(style, &failure);
             ExitCode::FAILURE
         }
     }
 }
 
-fn profile() -> Result<Profile, Error> {
-    Profile::load().context("loading the Radicle profile (run rad auth)")
+/// Prints a failure to stderr as a mark and a sentence, with what to run under it.
+fn print_failure(style: Style, failure: &Failure) {
+    let refusal = match failure {
+        Failure::Refused(refusal) => refusal,
+        Failure::Error(err) => &Refusal::new(format!("Failed while {err}")),
+    };
+    let message = term::sentence(&refusal.message);
+    let mut message_lines = message.lines();
+    eprintln!(
+        "{} {}",
+        style.fail_mark(),
+        style.bold(&state::printable(message_lines.next().unwrap_or_default()))
+    );
+    for line in message_lines {
+        eprintln!("  {}", style.dim(&state::printable(line)));
+    }
+    for note in &refusal.notes {
+        eprintln!("  {}", style.dim(&state::printable(note)));
+    }
+    if let Some(command) = &refusal.command {
+        eprintln!("    {}", style.command(command));
+    }
+}
+
+/// Whether the key needs no agent and no passphrase, so the service can sign without either.
+fn is_key_unencrypted() -> bool {
+    Profile::load().is_ok_and(|profile| matches!(profile.keystore.is_encrypted(), Ok(false)))
+}
+
+/// Whether the shell that runs `rad carry` has an ssh-agent to hand on.
+fn has_agent_in_shell_from_env() -> bool {
+    env::var_os("SSH_AUTH_SOCK").is_some()
+}
+
+/// What `service install` prints. It returns whether the service cannot start until the user
+/// gives it a key, which makes the exit code 3.
+fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
+    let style = Style::for_stdout_from_env();
+    let (how, later) = match installed.node_unit {
+        service::NodeUnit::Running => (
+            "It starts and stops with your node.",
+            "Once it can, it starts and stops with your node.",
+        ),
+        service::NodeUnit::EnabledStopped | service::NodeUnit::Absent => (
+            "It starts at login and waits while your node is stopped.",
+            "Once it can, it starts at login and waits while your node is stopped.",
+        ),
+    };
+    let is_agent_missing = installed.has_key_source == Some(false) && !is_key_plain;
+    if is_agent_missing {
+        if has_agent_in_shell_from_env() {
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(
+                    "rad carry is installed, but it cannot start until the service can reach your ssh-agent. To pass the agent in, run:"
+                )
+            );
+            println!(
+                "    {}",
+                style.command("systemctl --user import-environment SSH_AUTH_SOCK")
+            );
+            println!(
+                "  {}",
+                style.dim(
+                    "Add it to a login script too, because the user manager forgets it at logout."
+                )
+            );
+        } else {
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(
+                    "rad carry is installed, but it cannot start until it can reach your key. Start an ssh-agent that holds your key, or run:"
+                )
+            );
+            println!("    {}", style.command("rad auth"));
+        }
+        println!("  {}", style.dim(later));
+    } else {
+        println!(
+            "{} {}",
+            style.ok_mark(),
+            style.bold(&format!("rad carry runs as a service. {how}"))
+        );
+    }
+    println!("  {}", style.dim(&installed.file.display().to_string()));
+    match installed.node_unit {
+        service::NodeUnit::Running => {}
+        service::NodeUnit::EnabledStopped => println!(
+            "  {}",
+            style.dim(
+                "radicle-node.service is enabled but not running, so rad carry is not tied to it. If radicle-node.service runs your node, install again while it runs."
+            )
+        ),
+        service::NodeUnit::Absent => println!(
+            "  {}",
+            style.dim(
+                "To start and stop it with your node, enable radicle-node.service and install again."
+            )
+        ),
+    }
+    is_agent_missing
+}
+
+fn profile() -> Result<Profile, Failure> {
+    Profile::load().map_err(|err| {
+        Failure::Refused(
+            Refusal::new("Cannot load your Radicle profile")
+                .note(err.to_string())
+                .run("rad auth"),
+        )
+    })
 }
 
 fn short(nid: &NodeId) -> String {
@@ -140,28 +297,104 @@ fn short(nid: &NodeId) -> String {
     nid[nid.len().saturating_sub(8)..].to_owned()
 }
 
-fn add(nid: NodeId, name: String) -> Result<(), Failure> {
+/// Whether `name` can go on a line of output: not empty, no control character that could
+/// move the cursor or rewrite the screen, and not longer than `NAME_LIMIT`.
+fn is_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !name.chars().any(char::is_control)
+        && name.chars().count() <= NAME_LIMIT
+}
+
+/// The `--name` a user typed, refused when it could not be printed safely.
+fn parse_name(name: &str) -> Result<String, String> {
+    if is_name(name) {
+        Ok(name.trim().to_owned())
+    } else {
+        Err(format!(
+            "a name is 1 to {NAME_LIMIT} characters with no control characters"
+        ))
+    }
+}
+
+/// The name a carrier gets when `--name` is left out: the node's alias when it has one that
+/// passes the name check, else `carrier`. The alias comes from a peer's announcement.
+fn carrier_name(alias: Option<&str>) -> String {
+    alias
+        .filter(|alias| is_name(alias))
+        .map_or_else(|| "carrier".to_owned(), |alias| alias.trim().to_owned())
+}
+
+/// What a command that touches the service says when the service is not running, so the user
+/// knows how to start it.
+fn is_service_running(dir: &std::path::Path) -> bool {
+    let status = state::read_status(dir);
+    view::service_of(status.as_ref(), state::now()) == view::Service::Running
+}
+
+fn print_service_hint(style: Style, dir: &std::path::Path) {
+    let status = state::read_status(dir);
+    let (service, unit) = (
+        view::service_of(status.as_ref(), state::now()),
+        service::unit_from_env(),
+    );
+    let how = match service {
+        view::Service::Running => return,
+        view::Service::NeverRan => "rad carry is not running yet. To start it, run:",
+        view::Service::Stopped { .. } => "rad carry is not running. To start it, run:",
+    };
+    println!("  {}", style.dim(how));
+    println!(
+        "    {}",
+        style.command(view::service_fix(unit, false).command)
+    );
+}
+
+fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
     let mut config = config::load(&dir).context("reading the carrier list")?;
+    let name = name.unwrap_or_else(|| {
+        carrier_name(
+            profile
+                .alias(&nid)
+                .as_ref()
+                .map(radicle::node::Alias::as_str),
+        )
+    });
+    let style = Style::for_stdout_from_env();
     if nid == *profile.id() {
-        return Err(Failure::Refused("That is this node's own NID.".to_owned()));
+        return Err(refused(
+            "That is this node's own NID, which rad carry never lists",
+        ));
     }
-    if config.carrier(&nid).is_some() {
-        println!("{nid} is already listed.");
+    if let Some(listed) = config.carrier(&nid) {
+        println!(
+            "{} {} is already listed.",
+            style.dot_mark(),
+            style.bold(&state::printable(&listed.name))
+        );
         return Ok(());
     }
     let Some(mut node) = node::running(&profile) else {
-        return Err(Failure::Refused(node::NOT_RUNNING.to_owned()));
+        return Err(Failure::Refused(
+            Refusal::new(format!(
+                "Your node is not running, so rad carry cannot follow {}. Start it and run this again",
+                state::printable(&name)
+            ))
+            .run(view::node_fix(service::unit_from_env())),
+        ));
     };
     let policies = profile.policies().context("opening the policy database")?;
     if policies
         .is_blocked(&nid)
         .context("reading the follow policy")?
     {
-        return Err(Failure::Refused(format!(
-            "This node blocks {nid}, so rad carry won't list it. If this carrier node is yours, run `rad unblock {nid}` first."
-        )));
+        return Err(Failure::Refused(
+            Refusal::new(format!(
+                "This node blocks {nid}, so rad carry won't list it. If this carrier node is yours, unblock it first"
+            ))
+            .run(format!("rad unblock {nid}")),
+        ));
     }
     let was_followed_before = policies
         .is_following(&nid)
@@ -169,9 +402,6 @@ fn add(nid: NodeId, name: String) -> Result<(), Failure> {
     drop(policies);
     // The list is written before the follow, so a follow never happens without its record
     let was_forgotten = config.forgotten.contains(&nid);
-    if was_forgotten {
-        println!("{nid} was forgotten. Merges it signed meanwhile can land again.");
-    }
     config.forgotten.retain(|forgotten| *forgotten != nid);
     config.carriers.push(Carrier {
         nid,
@@ -191,12 +421,38 @@ fn add(nid: NodeId, name: String) -> Result<(), Failure> {
             err.to_string(),
         )));
     }
-    state::log(
+    state::record(
         &dir,
         Level::Info,
         &format!("Listed {name} (node {})", short(&nid)),
     );
-    println!("Listed {name} ({nid}). rad carry lands the merges it carries from now on.");
+    let shown = state::printable(&name);
+    // Said once, and only while it is true: a stopped service pushes nothing yet
+    let outlook = if is_service_running(&dir) {
+        " rad carry pushes the merges it carries from now on."
+    } else {
+        ""
+    };
+    println!(
+        "{} {}{outlook}",
+        style.ok_mark(),
+        style.bold(&format!("Listed {shown}."))
+    );
+    if !was_followed_before {
+        println!(
+            "  {}",
+            style.dim(&format!(
+                "Followed {nid} so your node fetches what it signs."
+            ))
+        );
+    }
+    if was_forgotten {
+        println!(
+            "  {}",
+            style.dim("Merges it signed while it was forgotten can land again.")
+        );
+    }
+    print_service_hint(style, &dir);
     Ok(())
 }
 
@@ -205,7 +461,10 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     let dir = config::dir(profile.home.path());
     let mut config = config::load(&dir).context("reading the carrier list")?;
     let Some(carrier) = config.carrier(&nid).cloned() else {
-        return Err(Failure::Refused(format!("{nid} is not listed.")));
+        return Err(Failure::Refused(
+            Refusal::new(format!("No carrier with the node ID {nid} is listed"))
+                .run("rad carry list"),
+        ));
     };
     // Unlisting comes first and needs no node, because it is what stops a lost carrier's merges
     config.carriers.retain(|listed| listed.nid != nid);
@@ -213,31 +472,45 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
         config.forgotten.push(nid);
     }
     config::save(&dir, &config).context("writing the carrier list")?;
-    state::log(
+    state::record(
         &dir,
         Level::Info,
         &format!("Forgot {} (node {})", carrier.name, short(&nid)),
     );
-    println!(
-        "Unlisted {} ({nid}). rad carry lands none of its merges now.",
-        carrier.name
-    );
+    let style = Style::for_stdout_from_env();
+    let shown = state::printable(&carrier.name);
+    let unlisted = |style: Style| {
+        println!(
+            "{} {} rad carry no longer pushes merges from its node.",
+            style.ok_mark(),
+            style.bold(&format!("Unlisted {shown}."))
+        );
+    };
     if carrier.was_followed_before {
+        unlisted(style);
         return Ok(());
     }
+    // The unlisting is what matters for a lost carrier and it is done, so a node that is down
+    // leaves the unfollow to the user and is no failure. The `!` only informs.
     let Some(mut node) = node::running(&profile) else {
-        return Err(Failure::Refused(format!(
-            "{}\nIt stays followed. Run `rad unfollow {nid}` once the node runs, if you want that.",
-            node::NOT_RUNNING
-        )));
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!(
+                "Unlisted {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
+            ))
+        );
+        println!("    {}", style.command(&format!("rad unfollow {nid}")));
+        return Ok(());
     };
+    unlisted(style);
     let policies = profile.policies().context("opening the policy database")?;
     // Node::unfollow deletes the policy row whatever it holds, so a Block the user set stays
     if policies
         .is_blocked(&nid)
         .context("reading the follow policy")?
     {
-        println!("It stays blocked, as you set.");
+        println!("  {}", style.dim("It stays blocked, as you set."));
         return Ok(());
     }
     if policies
@@ -247,7 +520,12 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
         drop(policies);
         node.unfollow(nid)
             .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
-        println!("Unfollowed it, as rad carry followed it at `add`.");
+        println!(
+            "  {}",
+            style.dim(&format!(
+                "Unfollowed {nid}, as rad carry followed it at `add`."
+            ))
+        );
     }
     Ok(())
 }
@@ -256,182 +534,70 @@ fn list() -> Result<(), Failure> {
     let profile = profile()?;
     let config =
         config::load(&config::dir(profile.home.path())).context("reading the carrier list")?;
-    if config.carriers.is_empty() {
-        println!("No carriers listed. Run `rad carry add <NID>`.");
-    }
-    for carrier in &config.carriers {
-        println!(
-            "{}\t{}\tadded {}",
-            carrier.name,
-            carrier.nid,
-            state::utc(carrier.added)
-        );
+    let carriers: Vec<view::Listed<'_>> = config
+        .carriers
+        .iter()
+        .map(|carrier| view::Listed {
+            name: &carrier.name,
+            nid: carrier.nid.to_string(),
+            added: carrier.added,
+        })
+        .collect();
+    for line in view::list(Style::for_stdout_from_env(), &carriers, state::now()) {
+        println!("{line}");
     }
     Ok(())
 }
 
-/// The minutes from now until `at`, at least 1.
-fn minutes_until(at: u64) -> u64 {
-    at.saturating_sub(state::now()).div_ceil(60).max(1)
-}
-
-/// The node line when the service starts with radicle-node.service: `rad node start` runs the
-/// node outside that unit, so rad carry would stay stopped.
-const NOT_RUNNING_TIED: &str = "Not writing: the Radicle CLI's node is not running. rad carry starts with radicle-node.service (systemctl --user start radicle-node)";
-
-fn status() -> Result<(), Failure> {
+fn status() -> Result<ExitCode, Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
     let config = config::load(&dir).context("reading the carrier list")?;
-    // A service tied to the node stops with it, so only starting the node's unit brings it back
-    let is_node_down = node::running(&profile).is_none();
-    let is_stopped_with_node = is_node_down && service::is_tied_from_env();
-    if is_stopped_with_node {
-        println!("{NOT_RUNNING_TIED}");
-    } else if is_node_down {
-        println!("{}", node::NOT_RUNNING);
-    }
-    // This shell's environment, not the service's, which may differ: the service's own key
-    // wait shows on each merge's line below
-    if profile.signer().is_err() {
-        println!(
-            "Your key is not reachable from this shell (rad auth). The service checks its own environment, and its lines below say if it waits for the key."
-        );
-    }
-    if config.carriers.is_empty() {
-        println!("No carriers listed. Run `rad carry add <NID>`.");
-    }
     let status = state::read_status(&dir);
     let now = state::now();
     // The service's own record carries its retry times, but it only reflects what the service
     // last judged. With none running, storage is read afresh with the service's judgement.
     let mut errors = Vec::new();
-    let stored = if status.as_ref().is_some_and(|status| !status.is_stale(now)) {
+    let stored = if view::service_of(status.as_ref(), now) == view::Service::Running {
         Vec::new()
     } else {
         run::stored_merges(&profile, &mut errors)
     };
-    let lines = report(status.as_ref(), now, &stored, is_stopped_with_node);
-    // After the header the report opens with, so a read failure reads as part of it
-    let header = lines.len().min(1);
-    for line in &lines[..header] {
-        println!("{line}");
-    }
-    for error in errors {
-        println!("{error}");
-    }
-    for line in &lines[header..] {
-        println!("{line}");
-    }
-    Ok(())
-}
-
-/// The lines `rad carry status` prints below the node and key checks. `stored` is what storage
-/// holds, used when the service is not running and so not keeping `status` current.
-fn report(
-    status: Option<&state::Status>,
-    now: u64,
-    stored: &[state::MergeStatus],
-    is_stopped_with_node: bool,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    // Every line that advises reinstalling takes this one suffix. A service tied to the node
-    // stops with it, and the node line above says to start the node's unit, while reinstalling
-    // then would untie it.
-    let install = if is_stopped_with_node {
-        ""
-    } else {
-        " Run `rad carry service install`."
-    };
-    // Each merge with the label of its last error, which differs when it comes from the
-    // service's record and not from this read
-    let merges: Vec<(&state::MergeStatus, Option<(&str, &str)>)> = match status {
-        None => {
-            lines.push(format!("rad carry has not run yet.{install}"));
-            stored
-                .iter()
-                .map(|merge| (merge, own_error(merge)))
-                .collect()
-        }
-        Some(status) if status.is_stale(now) => {
-            lines.push(format!(
-                "rad carry is not running (last seen {}).{install}",
-                state::utc(status.updated)
-            ));
-            // The fresh judgement stands, but the last diagnosis the service recorded for the
-            // same merge (a failed push, a failed fetch) is what the user needs to see
-            stored
-                .iter()
-                .map(|merge| {
-                    let recorded = status
-                        .merges
-                        .iter()
-                        .find(|old| {
-                            (&old.rid, &old.patch, &old.carrier)
-                                == (&merge.rid, &merge.patch, &merge.carrier)
-                                && old.entry.is_some()
-                                && old.entry == merge.entry
-                        })
-                        .and_then(|old| old.last_error.as_deref());
-                    let error = own_error(merge)
-                        .or(recorded.map(|error| ("last error (when rad carry last ran)", error)));
-                    (merge, error)
-                })
-                .collect()
-        }
-        Some(status) => status
-            .merges
-            .iter()
-            .map(|merge| (merge, own_error(merge)))
-            .collect(),
-    };
-    if let Some(status) = status
-        && !status.problems.is_empty()
-    {
-        lines.push(
-            "Landings that went wrong, until the next clean landing in that repository:".to_owned(),
-        );
-        for problem in &status.problems {
-            lines.push(format!("  {}", problem.message));
-        }
-    }
-    let waiting: Vec<_> = merges
+    let carriers: Vec<String> = config
+        .carriers
         .iter()
-        .filter(|(merge, _)| merge.state == "waiting")
+        .map(|carrier| carrier.name.clone())
         .collect();
-    lines.push(match waiting.len() {
-        0 => "No merges waiting to land.".to_owned(),
-        1 => "1 merge waiting:".to_owned(),
-        count => format!("{count} merges waiting:"),
-    });
-    for (merge, error) in &waiting {
-        let next = merge
-            .next_try
-            .map(|at| format!(", next try in {} min", minutes_until(at)))
-            .unwrap_or_default();
-        lines.push(format!("  {}{next}", merge.message));
-        if let Some((label, error)) = error {
-            lines.push(format!("    {label}: {}", error.replace('\n', "\n    ")));
-        }
+    let report = view::status(
+        Style::for_stdout_from_env(),
+        &view::StatusInput {
+            status: status.as_ref(),
+            now,
+            stored: &stored,
+            carriers: &carriers,
+            unit: service::unit_from_env(),
+            is_node_down: node::running(&profile).is_none(),
+            has_key: profile.signer().is_ok(),
+            errors: &errors,
+        },
+    );
+    for line in &report.lines {
+        println!("{line}");
     }
-    for (merge, _) in merges.iter().filter(|(merge, _)| merge.state != "waiting") {
-        lines.push(format!("  {}", merge.message));
-    }
-    lines
-}
-
-/// The merge's own last error, labelled for a line that reflects the latest read.
-fn own_error(merge: &state::MergeStatus) -> Option<(&str, &str)> {
-    merge
-        .last_error
-        .as_deref()
-        .map(|error| ("last error", error))
+    Ok(if report.needs_user {
+        ExitCode::from(EXIT_NEEDS_USER)
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn log() -> Result<(), Failure> {
     let profile = profile()?;
     let log = state::read_log(&config::dir(profile.home.path())).context("reading the log")?;
-    print!("{log}");
+    let style = Style::for_stdout_from_env();
+    for line in log.lines() {
+        println!("{}", view::log_line(style, line));
+    }
     Ok(())
 }
 
@@ -448,10 +614,12 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         && env::var_os("SSH_AUTH_SOCK").is_none()
         && env::var_os("RAD_PASSPHRASE").is_none()
     {
-        return Err(Failure::Error(Error::msg(
-            "Waiting for the key. Run rad auth, or start an ssh-agent",
-            error.to_string(),
-        )));
+        return Err(Failure::Refused(
+            Refusal::new(
+                "There is no key to sign with. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth",
+            )
+            .note(error.to_string()),
+        ));
     }
     Ok(())
 }
@@ -460,59 +628,17 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
-    fn merge(message: &str) -> state::MergeStatus {
-        state::MergeStatus {
-            rid: "rad:z".to_owned(),
-            patch: "p".to_owned(),
-            carrier: "n".to_owned(),
-            entry: Some("e1".to_owned()),
-            state: "waiting".to_owned(),
-            message: message.to_owned(),
-            next_try: None,
-            last_error: None,
-        }
-    }
-
     #[test]
-    fn report_over_a_stale_status_shows_stored_merges_with_the_last_recorded_error() {
-        let mut recorded = merge("R1 of patch x: waiting for a fetch");
-        recorded.last_error = Some("push refused".to_owned());
-        let mut gone = merge("R1 of patch y: waiting for a fetch");
-        gone.patch = "q".to_owned();
-        gone.last_error = Some("gone error".to_owned());
-        let mut replaced = merge("R1 of patch z: waiting for a fetch");
-        replaced.patch = "z".to_owned();
-        replaced.last_error = Some("old merge error".to_owned());
-        let mut newer = merge("R2 of patch z: ready");
-        newer.patch = "z".to_owned();
-        newer.entry = Some("e2".to_owned());
-        let status = state::Status {
-            updated: 1_000,
-            is_node_running: true,
-            problems: Vec::new(),
-            merges: vec![recorded, gone, replaced],
-        };
-        let now = 1_000 + 4 * state::HEARTBEAT.as_secs();
-        let lines = report(
-            Some(&status),
-            now,
-            &[merge("R1 of patch x: ready"), newer.clone()],
-            false,
-        );
-        assert!(lines[0].starts_with("rad carry is not running"));
-        assert!(lines.contains(&"2 merges waiting:".to_owned()));
-        assert!(lines.contains(&"  R1 of patch x: ready".to_owned()));
-        assert!(
-            lines.contains(&"    last error (when rad carry last ran): push refused".to_owned())
-        );
-        assert!(!lines.iter().any(|line| line.contains("gone error")));
-        assert!(!lines.iter().any(|line| line.contains("old merge error")));
-        assert!(lines[0].contains("service install"));
-        // A service tied to the node stops with it, so reinstalling is no fix then
-        let lines = report(Some(&status), now, &[], true);
-        assert!(lines[0].starts_with("rad carry is not running"));
-        assert!(!lines[0].contains("service install"));
-        let lines = report(None, now, &[], true);
-        assert_eq!(lines[0], "rad carry has not run yet.");
+    fn a_name_with_a_control_character_or_no_text_is_refused_and_an_alias_falls_back() {
+        assert_eq!(parse_name(" Pixel "), Ok("Pixel".to_owned()));
+        assert!(parse_name("").is_err());
+        assert!(parse_name("   ").is_err());
+        assert!(parse_name("a\u{1b}[2Jb").is_err());
+        assert!(parse_name("two\nlines").is_err());
+        assert!(parse_name(&"x".repeat(NAME_LIMIT + 1)).is_err());
+        assert_eq!(carrier_name(Some("Pixel")), "Pixel");
+        assert_eq!(carrier_name(Some("a\u{1b}]0;owned\u{7}")), "carrier");
+        assert_eq!(carrier_name(Some("evil\nname")), "carrier");
+        assert_eq!(carrier_name(None), "carrier");
     }
 }

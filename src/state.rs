@@ -49,14 +49,16 @@ fn log_path(dir: &Path) -> PathBuf {
     dir.join("log")
 }
 
-/// Appends one line to the log and writes it to stderr, which the journal keeps.
+/// Appends one line to the log and writes it to stderr, which the journal keeps. Only `run`
+/// uses this, because a command a user types would print the line twice.
 pub fn log(dir: &Path, level: Level, message: &str) {
-    let tag = match level {
-        Level::Info => "info",
-        Level::Error => "error",
-    };
-    let line = format!("{} {tag} {message}\n", utc(now()));
-    eprintln!("{tag}: {message}");
+    eprintln!("{}: {}", tag(level), printable(message));
+    record(dir, level, message);
+}
+
+/// Appends one line to the log file alone.
+pub fn record(dir: &Path, level: Level, message: &str) {
+    let line = format!("{} {} {}\n", utc(now()), tag(level), printable(message));
     let append = || -> io::Result<()> {
         fs::create_dir_all(dir)?;
         OpenOptions::new()
@@ -70,11 +72,40 @@ pub fn log(dir: &Path, level: Level, message: &str) {
     }
 }
 
+fn tag(level: Level) -> &'static str {
+    match level {
+        Level::Info => "info",
+        Level::Error => "error",
+    }
+}
+
 pub fn read_log(dir: &Path) -> io::Result<String> {
     match fs::read_to_string(log_path(dir)) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         other => other,
     }
+}
+
+/// How `rad carry status` says one thing, kept apart from the log's plain line for it so
+/// the status can set its parts out. Every part is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    /// The repository's name, as its identity says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_name: Option<String>,
+    /// Which change it is about, such as `R1 "Add README" from Pixel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// What there is to say of it, one clause with no full stop at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// A command that fixes it, for the user to copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// Whether only the user can clear it, which makes `rad carry status` exit 3.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_user_needed: bool,
 }
 
 /// One carried merge as the last pass left it.
@@ -97,6 +128,8 @@ pub struct MergeStatus {
     pub next_try: Option<u64>,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(flatten)]
+    pub said: Said,
 }
 
 /// A landing that went wrong, kept until a later landing in the same repo is clean.
@@ -104,6 +137,8 @@ pub struct MergeStatus {
 pub struct Problem {
     pub rid: String,
     pub message: String,
+    #[serde(flatten)]
+    pub said: Said,
 }
 
 /// What the service last saw.
@@ -125,12 +160,17 @@ impl Status {
     }
 }
 
+/// The marks that reorder the text around them, such as a right-to-left override.
+fn is_bidi_format(c: char) -> bool {
+    matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// `text` with every control character escaped, because a peer writes patch titles and fetch
 /// errors, and a raw escape sequence in one would rewrite what the terminal shows.
 pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() {
+            if c.is_control() || is_bidi_format(c) {
                 c.escape_default().to_string()
             } else {
                 c.to_string()
@@ -173,5 +213,6 @@ mod tests {
     #[test]
     fn a_peer_written_title_prints_its_control_characters_escaped() {
         assert_eq!(printable("a\u{1b}[2Kb\nc é"), "a\\u{1b}[2Kb\\nc é");
+        assert_eq!(printable("a\u{202e}b\u{2066}"), "a\\u{202e}b\\u{2066}");
     }
 }
