@@ -514,7 +514,7 @@ mod case_list {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert_eq!(
             list.cases.len(),
-            28,
+            33,
             "a case was added or lost: check the run above"
         );
     }

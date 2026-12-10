@@ -17,6 +17,7 @@ use radicle::storage::{ReadRepository as _, ReadStorage as _, RemoteRepository a
 use crate::carried::{self, Carried};
 use crate::error::{Context as _, Error};
 use crate::node;
+use crate::rule::Objects as _;
 
 /// What one landing did, judged after the push whatever the push reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,9 @@ struct Before {
     signed: Option<Oid>,
     sigrefs: Option<Oid>,
     patch_changes: HashSet<Oid>,
+    /// The user had no branch and the canonical head already held the commit, so the push's
+    /// range is empty and it writes no Merge.
+    is_held_by_canonical: bool,
 }
 
 /// What the user's signed refs say `branch` is. A namespace with no signed refs yet signs
@@ -156,11 +160,19 @@ pub fn land(
         &repo,
         ref_oid(&repo, &carried::patch_ref(&carried.carrier, &carried.patch)),
     )?);
+    let branch_before = carried::branch_tip(&repo, &user, &branch)?;
+    let is_held_by_canonical = match (branch_before, repo.canonical_head()) {
+        (None, Ok((_, canonical))) => {
+            carried::Objects(&repo).is_ancestor(&carried.commit, &canonical)?
+        }
+        _ => false,
+    };
     let before = Before {
-        branch: carried::branch_tip(&repo, &user, &branch)?,
+        branch: branch_before,
         signed: signed_tip(&repo, &user, &branch, sigrefs)?,
         sigrefs,
         patch_changes,
+        is_held_by_canonical,
     };
     let scratch = scratch(carry_dir, &rid, repo.path(), &short)?;
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
@@ -223,16 +235,24 @@ pub fn land(
     if moved != carried.commit {
         return Ok(Landing::MovedElsewhere { to: moved });
     }
-    if carried::wrote_merge(
+    let wrote_merge = carried::wrote_merge(
         &repo,
         &user,
         &carried.patch,
         &carried.revision,
         &before.patch_changes,
-    )? {
-        Ok(Landing::Landed)
+    )?;
+    Ok(signed_landing(wrote_merge, &before))
+}
+
+/// Names a push that moved main to the commit, signed.
+fn signed_landing(wrote_merge: bool, before: &Before) -> Landing {
+    // A push onto a canonical head that already holds the commit has an empty range, so it
+    // writes no Merge, and the carrier's own Merge counts once main holds the commit
+    if wrote_merge || before.is_held_by_canonical {
+        Landing::Landed
     } else {
-        Ok(Landing::LandedWithoutMerge)
+        Landing::LandedWithoutMerge
     }
 }
 
@@ -429,7 +449,28 @@ mod tests {
             signed: Some(signed),
             sigrefs: Some(sigrefs),
             patch_changes: HashSet::new(),
+            is_held_by_canonical: false,
         }
+    }
+
+    #[test]
+    fn a_push_onto_a_canonical_head_holding_the_commit_lands_on_the_carrier_merge() {
+        let (_dir, signed, _moved, sigrefs) = repo();
+        let no_branch = Before {
+            branch: None,
+            signed: None,
+            sigrefs: Some(sigrefs),
+            patch_changes: HashSet::new(),
+            is_held_by_canonical: true,
+        };
+        // A branch the push moved but wrote no Merge on stays a problem
+        assert_eq!(
+            [
+                signed_landing(false, &no_branch),
+                signed_landing(false, &before(signed, signed, sigrefs)),
+            ],
+            [Landing::Landed, Landing::LandedWithoutMerge]
+        );
     }
 
     #[test]

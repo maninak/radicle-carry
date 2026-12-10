@@ -1,6 +1,6 @@
-grove-commit: uncommitted fix round 1 on feat/carrier-merge-p1 atop 4f5f2763c, not yet on master (refresh once it commits)
+grove-commit: fix rounds on feat/carrier-merge-p1, not yet on master (fixups atop 4f5f2763c up to cda16ede4, refresh once it lands)
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: ca69c54533ac294cc1f703b3fc2058eec7b5d9cb4491ea1fc7fa45c690542a73
+sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
 
 {
   "version": 1,
@@ -332,6 +332,84 @@ sha256: ca69c54533ac294cc1f703b3fc2058eec7b5d9cb4491ea1fc7fa45c690542a73
         "commits": { "m0": [], "a1": ["m0"] }
       },
       "expect": { "verdict": "refuse", "reason": "not-default-target" }
+    },
+    {
+      "name": "a merge another key signed on an archived patch refuses as not the user's",
+      "facts": {
+        "status": "archived",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "bob" },
+        "allowed": ["maninak", "bob"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-user" }
+    },
+    {
+      "name": "an archived patch targeting another branch refuses as archived",
+      "facts": {
+        "status": "archived",
+        "isDefaultTarget": false,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "archived" }
+    },
+    {
+      "name": "a patch targeting another branch whose signed revision was withdrawn refuses as not the default target",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": false,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
+        ],
+        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-default-target" }
+    },
+    {
+      "name": "a commit other than the revision's head the user may not merge refuses as not the head",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a2" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["bob"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-head" }
+    },
+    {
+      "name": "a missing commit with no branch and no canonical head waits on the commit",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "commits": { "m0": [], "a1": ["m0"] },
+        "missing": ["a1"]
+      },
+      "expect": { "verdict": "wait", "reason": "missing-commit" }
     },
     {
       "name": "a commit the branch already holds needs no landing",
