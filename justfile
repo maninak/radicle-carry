@@ -54,6 +54,34 @@ vendor-cases grove:
     mv "$out.tmp" "$out"
     echo "vendored $src at $commit"
 
+# The test only holds the vendored bytes to their own header, so this is the one check that the
+# copy here is still Grove's. Run it on every case list bump and every radicle pin bump.
+
+# Fail unless Grove's case list at the checkout's HEAD has the sha256 the vendored header names
+cases-drift grove:
+    #!/usr/bin/env sh
+    set -eu
+    src=packages/core/test/fixtures/carrier-merge-cases.json
+    want=$(sed -n 's/^sha256: //p' tests/fixtures/carrier-merge-cases.vendored)
+    if ! git -C "{{grove}}" cat-file -e "HEAD:$src" 2>/dev/null; then
+        echo "{{grove}} has no $src at HEAD, so nothing committed can match" >&2
+        exit 1
+    fi
+    have=$(git -C "{{grove}}" show "HEAD:$src" | sha256sum | cut -d' ' -f1)
+    if [ "$have" != "$want" ]; then
+        echo "drift: Grove's HEAD has $have, the vendored header names $want. Re-vendor with 'just vendor-cases {{grove}}'." >&2
+        exit 1
+    fi
+    echo "the vendored case list is Grove's at $(git -C "{{grove}}" rev-parse --short HEAD)"
+
+# Needs rad, radicle-node and git-remote-rad at the pinned release, jq, ss and sqlite3. A
+# scratch dir keeps the run's nodes and logs there. About ten minutes.
+
+# Run tests/two_nodes.sh, six local nodes on 127.0.0.1 (spec intents 5, 10, 11)
+integration scratch="":
+    cargo build --locked --bin rad-carry --example carry_sim
+    tests/two_nodes.sh target/debug/rad-carry target/debug/examples/carry_sim {{ if scratch == "" { "" } else { quote(scratch) } }}
+
 # A blanket `cargo update` is not here, because Cargo.lock was seeded from heartwood's own lock
 # so that the crates under `radicle` match the ones it was built and tested with, and a free
 # bump breaks it (indexmap 2.14 does). Move one crate at a time, with
