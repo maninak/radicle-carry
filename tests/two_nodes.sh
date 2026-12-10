@@ -375,7 +375,8 @@ open_patch g
 carry_merge g
 wait_for 30 laptop_has_merge || { fail "G: the laptop never got the phone's merge"; exit 1; }
 # The push marks merged only the patches heartwood's cache lists as open
-sqlite3 "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
+# The node may hold the cache's write lock for a moment, so wait it out
+sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
 start_carry
 wait_for 60 log_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): main moved to the revision's head but no Merge" \
     || fail "G: no error for a landing that wrote no Merge"
