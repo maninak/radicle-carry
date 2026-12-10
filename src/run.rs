@@ -20,7 +20,9 @@ use crate::error::Error;
 use crate::land::{self, Landing};
 use crate::node::{self, Fetched, Seeding};
 use crate::rule::{self, Fetch, Listing, Refusal, Verdict, Wait};
+use crate::service::{self, Unit};
 use crate::state::{self, Level, MergeStatus, Problem, Said};
+use crate::view;
 
 /// The waits before each retry of a merge that cannot land yet, the last repeating.
 const BACKOFF: [Duration; 6] = [
@@ -98,6 +100,8 @@ type Unlisted = (NodeId, String, Said);
 struct Service {
     profile: Profile,
     dir: PathBuf,
+    /// How this service runs, which decides the commands its messages name.
+    unit: Unit,
     is_node_running: bool,
     tracked: BTreeMap<Key, Tracked>,
     /// The status line of each merge only an unlisted node carries, never landed (CM-12).
@@ -120,6 +124,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     let mut service = Service {
         profile,
         dir,
+        unit: service::unit_from_env(),
         is_node_running: false,
         tracked: BTreeMap::new(),
         unlisted: BTreeMap::new(),
@@ -142,7 +147,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             Ok(Message::Connected) => service.pass_all(),
             Ok(Message::Disconnected) => {
                 service.is_node_running = false;
-                state::log(&service.dir, Level::Error, node::NOT_RUNNING);
+                state::log(&service.dir, Level::Error, &node::not_running(service.unit));
             }
             Ok(Message::Event(Event::RefsFetched { rid, updated, .. })) => {
                 let changed: BTreeSet<String> = updated
@@ -285,7 +290,7 @@ impl Service {
             .into_iter()
             .filter(|carried| !found.contains_key(&carried.patch))
             .filter_map(|carried| {
-                let (line, said) = unlisted_line(&self.profile, rid, &carried)?;
+                let (line, said) = unlisted_line(&self.profile, self.unit, rid, &carried)?;
                 let key = Key {
                     rid,
                     patch: carried.patch,
@@ -423,7 +428,7 @@ impl Service {
     ) -> Option<Outcome> {
         let rid = key.rid;
         let who = who(carrier);
-        let (scope, name) = match judge_local(&self.profile, rid, carried, &who) {
+        let (scope, name) = match judge_local(&self.profile, self.unit, rid, carried, &who) {
             Local::Drop => return None,
             Local::Settled(outcome) => return Some(outcome),
             Local::Open { scope, name, .. } => (scope, name),
@@ -433,7 +438,7 @@ impl Service {
                 return None;
             }
             return Some(Outcome::wait(
-                format!("{name}: {}", wait_message(wait, rid)),
+                format!("{name}: {}", wait_message(&name, wait, rid)),
                 wait_said(&name, wait, rid, &carried.carrier),
                 None,
                 Retry::Backoff,
@@ -461,7 +466,7 @@ impl Service {
             Ok(None) => return None,
             Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
         };
-        let name = self::name(&about, rid, &who);
+        let name = self::name(&about, self.unit, rid, &who);
         let verdict = verdict(&self.profile, rid, |objects| {
             rule::judge_carried(Listing::Listed, scope, fetch, facts, objects)
         });
@@ -482,12 +487,20 @@ impl Service {
 
     fn land(&self, rid: RepoId, carried: &Carried, name: &Name) -> Outcome {
         if let Err(error) = self.profile.signer() {
-            return Outcome::wait(
-                format!("{name}: waiting for the key. Run rad auth."),
-                said(name, "Waiting for the key", Some("rad auth")),
-                Some(error.to_string()),
-                Retry::Backoff,
-            );
+            let (line, said) = match view::key_fix(self.unit) {
+                view::KeyFix::Command(command) => (
+                    format!("{name}: waiting for the key. Run {command}."),
+                    said(name, "Waiting for the key", Some(command)),
+                ),
+                view::KeyFix::Instruction(step) => (
+                    format!("{name}: waiting for the key. {step}."),
+                    Said {
+                        is_user_needed: true,
+                        ..said(name, &format!("Waiting for the key. {step}"), None)
+                    },
+                ),
+            };
+            return Outcome::wait(line, said, Some(error.to_string()), Retry::Backoff);
         }
         // The node is asked again right before the write, as the fetch may have taken a while
         if node::running(&self.profile).is_none() {
@@ -498,7 +511,7 @@ impl Service {
             Ok(Seeding::Seeded(rule::Scope::All)) => {}
             Ok(Seeding::Seeded(rule::Scope::Followed)) => {
                 return Outcome::wait(
-                    format!("{name}: {}", wait_message(Wait::ScopeFollowed, rid)),
+                    format!("{name}: {}", wait_message(name, Wait::ScopeFollowed, rid)),
                     wait_said(name, Wait::ScopeFollowed, rid, &carried.carrier),
                     None,
                     Retry::Backoff,
@@ -741,9 +754,9 @@ fn wait_outcome(
         // The read failure is the reason, so it goes into the line itself
         (Some(error), Wait::NoBase) => {
             said.detail = said.detail.map(|detail| format!("{detail} ({error})"));
-            format!("{name}: {} ({error})", wait_message(wait, rid))
+            format!("{name}: {} ({error})", wait_message(name, wait, rid))
         }
-        _ => format!("{name}: {}", wait_message(wait, rid)),
+        _ => format!("{name}: {}", wait_message(name, wait, rid)),
     };
     let level = match wait {
         Wait::NoBase => Level::Error,
@@ -807,7 +820,7 @@ enum Local {
 }
 
 /// The first half of a try, which reads storage only: no fetch, no write.
-fn judge_local(profile: &Profile, rid: RepoId, carried: &Carried, who: &Who) -> Local {
+fn judge_local(profile: &Profile, unit: Unit, rid: RepoId, carried: &Carried, who: &Who) -> Local {
     let scope = match node::seeding(profile, &rid) {
         Ok(Seeding::Seeded(scope)) => scope,
         Ok(Seeding::NotSeeded) => return Local::Drop,
@@ -818,7 +831,7 @@ fn judge_local(profile: &Profile, rid: RepoId, carried: &Carried, who: &Who) -> 
         Ok(None) => return Local::Drop,
         Err(err) => return Local::Settled(Outcome::error(None, &err, Retry::Backoff)),
     };
-    let name = name(&about, rid, who);
+    let name = name(&about, unit, rid, who);
     // Judging on the local view first spares a fetch for a merge that cannot land anyway,
     // and lets a merged one read as done. A stale view under scope followed lacks only
     // newer facts, so what it settles holds, and what it would land waits on the scope.
@@ -841,7 +854,7 @@ fn judge_local(profile: &Profile, rid: RepoId, carried: &Carried, who: &Who) -> 
 /// The status of every merge storage holds, as `rad carry status` shows them while the service
 /// is down. It judges with `judge_local` as the service does, so no second rule decides, and
 /// reads the carrier list as it is now.
-pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeStatus> {
+pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) -> Vec<MergeStatus> {
     let dir = config::dir(profile.home.path());
     let (carriers, forgotten) = match config::load(&dir) {
         Ok(config) => (config.carriers, config.forgotten),
@@ -876,7 +889,7 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
         }
         for (carried, carrier) in found.found.values() {
             let who = who(carrier);
-            let outcome = match judge_local(profile, rid, carried, &who) {
+            let outcome = match judge_local(profile, unit, rid, carried, &who) {
                 Local::Drop => continue,
                 Local::Settled(outcome) => outcome,
                 Local::Open {
@@ -886,7 +899,7 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
                     canonical_error,
                 } => match (rule::judge_before_fetch(Listing::Listed, scope), verdict) {
                     (Some(wait), _) => Outcome::wait(
-                        format!("{name}: {}", wait_message(wait, rid)),
+                        format!("{name}: {}", wait_message(&name, wait, rid)),
                         wait_said(&name, wait, rid, &carried.carrier),
                         None,
                         Retry::Backoff,
@@ -917,7 +930,7 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
             if found.found.contains_key(&carried.patch) {
                 continue;
             }
-            if let Some((line, said)) = unlisted_line(profile, rid, carried) {
+            if let Some((line, said)) = unlisted_line(profile, unit, rid, carried) {
                 let outcome = Outcome::wait(line, said, None, Retry::No);
                 merges.push(status(carried, &outcome));
             }
@@ -928,7 +941,12 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
 
 /// The log line and the status's words for a merge only an unlisted node carries, `None` when
 /// it would not land from a listed one either. It reads storage only: no fetch, no write.
-fn unlisted_line(profile: &Profile, rid: RepoId, carried: &Carried) -> Option<(String, Said)> {
+fn unlisted_line(
+    profile: &Profile,
+    unit: Unit,
+    rid: RepoId,
+    carried: &Carried,
+) -> Option<(String, Said)> {
     let nid = carried.carrier.to_string();
     let tail = &nid[nid.len().saturating_sub(8)..];
     let who = Who {
@@ -962,9 +980,9 @@ fn unlisted_line(profile: &Profile, rid: RepoId, carried: &Carried) -> Option<(S
         Err(err) => return failed(&err),
     }
     let wait = rule::judge_before_fetch(Listing::Unlisted, scope)?;
-    let name = name(&about, rid, &who);
+    let name = name(&about, unit, rid, &who);
     Some((
-        format!("{name}: {}", wait_message(wait, rid)),
+        format!("{name}: {}", wait_message(&name, wait, rid)),
         wait_said(&name, wait, rid, &carried.carrier),
     ))
 }
@@ -1069,7 +1087,7 @@ impl Outcome {
         Self {
             state: State::Waiting,
             level: Level::Error,
-            message: format!("{name}: {}", node::NOT_RUNNING),
+            message: format!("{name}: {}", node::not_running(name.unit)),
             said: said(name, "Waiting for your node, which is stopped", None),
             error: None,
             retry: Retry::No,
@@ -1160,6 +1178,7 @@ fn who(carrier: &Carrier) -> Who {
 
 /// A carried merge as the log and the status each name it.
 struct Name {
+    unit: Unit,
     log: String,
     /// `R1 "title" from Pixel`, for the status.
     row: String,
@@ -1172,13 +1191,14 @@ impl std::fmt::Display for Name {
     }
 }
 
-fn name(about: &carried::About, rid: RepoId, who: &Who) -> Name {
+fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
     let revision = about.revision.map_or_else(
         || "a withdrawn revision".to_owned(),
         |number| format!("R{number}"),
     );
     let title = state::printable(&about.title);
     Name {
+        unit,
         log: format!("{revision} of {title} in {rid} from {}", who.log),
         row: format!("{revision} \"{title}\" from {}", who.short),
         repo: about.repo.as_deref().map(state::printable),
@@ -1222,7 +1242,10 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, carrier: &NodeId) -> Said {
         Wait::ScopeFollowed => said(
             name,
             "Your node seeds this repository with scope followed, so it may not see the patch author's newest revision",
-            Some(&format!("rad seed {rid} --scope all")),
+            Some(&view::rad_command(
+                name.unit,
+                &format!("seed {rid} --scope all"),
+            )),
         ),
         Wait::NoFetch => said(name, "Waiting for a fetch", None),
         Wait::MissingCommit => said(name, "Waiting for the commit to arrive", None),
@@ -1239,16 +1262,17 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, carrier: &NodeId) -> Said {
                 &format!(
                     "It lands only from a carrier you listed. If node {carrier} is your carrier, list it"
                 ),
-                Some("rad carry add <NID> --name <name>"),
+                Some(&view::carry_command(name.unit, "add <NID> --name <name>")),
             )
         },
     }
 }
 
-fn wait_message(wait: Wait, rid: RepoId) -> String {
+fn wait_message(name: &Name, wait: Wait, rid: RepoId) -> String {
     match wait {
         Wait::ScopeFollowed => format!(
-            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `rad seed {rid} --scope all` to let rad carry land merges here."
+            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `{}` to let rad carry land merges here.",
+            view::rad_command(name.unit, &format!("seed {rid} --scope all"))
         ),
         Wait::NoFetch => "waiting for a fetch".to_owned(),
         Wait::MissingCommit => "waiting for the commit to arrive".to_owned(),
@@ -1256,7 +1280,10 @@ fn wait_message(wait: Wait, rid: RepoId) -> String {
             "waiting, as you have no default branch in {rid} and its canonical head cannot be computed, so there is nothing to fast-forward"
         ),
         Wait::UnlistedCarrier => {
-            "it lands only from a carrier listed with `rad carry add <NID>`".to_owned()
+            format!(
+                "it lands only from a carrier listed with `{}`",
+                view::carry_command(name.unit, "add <NID>")
+            )
         }
     }
 }
@@ -1285,5 +1312,28 @@ fn refusal_message(refusal: &Refusal<Oid>) -> String {
         Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
         Refusal::NotAllowed => "this key is not allowed to move the default branch".to_owned(),
         Refusal::NotFastForward => "main moved past the patch's base".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn under_the_nixos_module_a_wait_names_the_nixos_commands() {
+        let rid: RepoId = "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ"
+            .parse()
+            .expect("a valid repository id");
+        let name = Name {
+            unit: Unit::System,
+            log: "log".to_owned(),
+            row: "row".to_owned(),
+            repo: None,
+        };
+        let seed = wait_message(&name, Wait::ScopeFollowed, rid);
+        assert!(seed.contains("`sudo rad-system seed "), "{seed}");
+        let list = wait_message(&name, Wait::UnlistedCarrier, rid);
+        assert!(list.contains("`sudo rad-carry-system add <NID>`"), "{list}");
+        assert!(node::not_running(Unit::System).contains("sudo systemctl start radicle-node"));
     }
 }

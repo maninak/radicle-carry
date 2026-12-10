@@ -142,6 +142,17 @@ pub enum Unit {
     TiedToNode,
     /// It starts at every login and waits for the node.
     AtLogin,
+    /// The NixOS module's system unit, which the module manages and starts and stops with
+    /// radicle-node.service. This program wrote no file for it, so the environment says so.
+    System,
+}
+
+/// The variable the NixOS module sets on `rad-carry.service` and in `rad-carry-system`.
+const SYSTEM_UNIT_VARIABLE: &str = "RAD_CARRY_SYSTEM_UNIT";
+
+/// Whether this process runs as, or through, the NixOS module's system unit.
+pub fn is_system_unit_from_env() -> bool {
+    env::var_os(SYSTEM_UNIT_VARIABLE).is_some_and(|value| !value.is_empty())
 }
 
 /// The unit file's text read as a `Unit`.
@@ -155,7 +166,11 @@ fn unit_of(text: Option<&str>) -> Unit {
 }
 
 /// The unit file `install` wrote, read afresh. A missing or unreadable file reads as missing.
+/// The NixOS module's system unit wins, because no user unit file describes it.
 pub fn unit_from_env() -> Unit {
+    if is_system_unit_from_env() {
+        return Unit::System;
+    }
     let text = unit_dir_from_env()
         .ok()
         .and_then(|dir| fs::read_to_string(dir.join(UNIT_NAME)).ok());

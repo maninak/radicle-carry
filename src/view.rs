@@ -30,6 +30,14 @@ pub fn service_fix(unit: Unit, is_node_down: bool) -> Fix {
             command: "systemctl --user start radicle-node",
             why_stopped: None,
         },
+        (Unit::System, true) => Fix {
+            command: "sudo systemctl start radicle-node",
+            why_stopped: None,
+        },
+        (Unit::System, false) => Fix {
+            command: "sudo systemctl restart rad-carry",
+            why_stopped: Some("journalctl -u rad-carry"),
+        },
         (Unit::TiedToNode | Unit::AtLogin, _) => Fix {
             command: "systemctl --user restart rad-carry",
             why_stopped: Some("journalctl --user -u rad-carry"),
@@ -42,8 +50,45 @@ pub fn service_fix(unit: Unit, is_node_down: bool) -> Fix {
 pub fn node_fix(unit: Unit) -> &'static str {
     match unit {
         Unit::TiedToNode => "systemctl --user start radicle-node",
+        Unit::System => "sudo systemctl start radicle-node",
         Unit::Missing | Unit::AtLogin => "rad node start",
     }
+}
+
+/// `rad carry <args>` as the user types it. Under the NixOS module it is `rad-carry-system`,
+/// because the carrier list lives where only that command reaches.
+pub fn carry_command(unit: Unit, args: &str) -> String {
+    match unit {
+        Unit::System => format!("sudo rad-carry-system {args}"),
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => format!("rad carry {args}"),
+    }
+}
+
+/// `rad <args>` as the user types it, which under the NixOS module is nixpkgs' `rad-system`,
+/// because the node's profile is only reachable from inside its unit.
+pub fn rad_command(unit: Unit, args: &str) -> String {
+    match unit {
+        Unit::System => format!("sudo rad-system {args}"),
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => format!("rad {args}"),
+    }
+}
+
+/// What to do when there is no key to sign with. `rad auth` makes a key for a user's own
+/// profile, but under the NixOS module the node takes its key from `services.radicle`.
+pub fn key_fix(unit: Unit) -> KeyFix {
+    match unit {
+        Unit::System => {
+            KeyFix::Instruction("Set services.radicle's privateKeyFile to your key and rebuild")
+        }
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => KeyFix::Command("rad auth"),
+    }
+}
+
+/// The fix for a missing key: a command to copy, or a step that is no command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyFix {
+    Command(&'static str),
+    Instruction(&'static str),
 }
 
 /// How the service stands, from the status file the service writes.
@@ -498,7 +543,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     let is_first_run = service == Service::NeverRan && input.unit == Unit::Missing;
     let has_carriers = !input.carriers.is_empty();
     // A service tied to a stopped node starts with it, so one block and one command say both.
-    let is_one_block = input.is_node_down && input.unit == Unit::TiedToNode;
+    let is_one_block = input.is_node_down && matches!(input.unit, Unit::TiedToNode | Unit::System);
     let is_service_down = matches!(service, Service::Stopped { .. } | Service::NeverRan);
     let who = if has_carriers {
         format!(" for {}", names(input.carriers))
@@ -522,11 +567,18 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     // This shell's environment, not the service's, which may differ. A running service says
     // on each merge's line when it waits for the key.
     if service != Service::Running && !input.has_key {
+        let (notes, commands) = match key_fix(input.unit) {
+            KeyFix::Command(command) => (
+                vec!["The service checks its own environment.".to_owned()],
+                vec![command.to_owned()],
+            ),
+            KeyFix::Instruction(step) => (vec![format!("{step}.")], Vec::new()),
+        };
         blocks.push(Block {
             mark: Mark::Warn,
             text: "Your key is not reachable from this shell.".to_owned(),
-            notes: vec!["The service checks its own environment.".to_owned()],
-            commands: vec!["rad auth".to_owned()],
+            notes,
+            commands,
         });
     }
     if !has_carriers && !is_first_run {
@@ -534,7 +586,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             mark: Mark::Warn,
             text: "No carrier node is listed, so nothing lands.".to_owned(),
             notes: Vec::new(),
-            commands: vec!["rad carry add <NID> --name <name>".to_owned()],
+            commands: vec![carry_command(input.unit, "add <NID> --name <name>")],
         });
     }
     let rows = [
@@ -585,7 +637,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             ));
             lines.push(format!(
                 "       {}",
-                style.command("rad carry add <NID> --name <name>")
+                style.command(&carry_command(input.unit, "add <NID> --name <name>"))
             ));
         }
         step += 1;
@@ -655,11 +707,14 @@ pub struct Listed<'a> {
 }
 
 /// The lines of `list`. The node ID comes last and alone, so a script can take the last field.
-pub fn list(style: Style, carriers: &[Listed<'_>], now: u64) -> Vec<String> {
+pub fn list(style: Style, unit: Unit, carriers: &[Listed<'_>], now: u64) -> Vec<String> {
     if carriers.is_empty() {
         return vec![
             "No carrier node is listed yet. To list one, run:".to_owned(),
-            format!("    {}", style.command("rad carry add <NID> --name <name>")),
+            format!(
+                "    {}",
+                style.command(&carry_command(unit, "add <NID> --name <name>"))
+            ),
         ];
     }
     let names: Vec<String> = carriers
@@ -881,6 +936,39 @@ mod tests {
     }
 
     #[test]
+    fn under_the_nixos_module_every_hint_names_a_nixos_command_and_none_a_user_setup_one() {
+        let mut down = input(None, &[], &[]);
+        down.unit = Unit::System;
+        down.is_node_down = true;
+        down.has_key = false;
+        let report = status_of(&down);
+        let text = report.lines.join("\n");
+        assert!(report.needs_user, "{text}");
+        assert!(text.starts_with("✗ Your node is stopped"), "{text}");
+        assert_eq!(
+            text.matches("sudo systemctl start radicle-node").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("services.radicle's privateKeyFile"), "{text}");
+        assert!(text.contains("sudo rad-carry-system add <NID> --name <name>"));
+        for user_setup in [
+            "systemctl --user",
+            "rad auth",
+            "rad node start",
+            "service install",
+            "rad carry add",
+        ] {
+            assert!(!text.contains(user_setup), "{user_setup} in {text}");
+        }
+        down.is_node_down = false;
+        let text = status_of(&down).lines.join("\n");
+        assert!(text.contains("sudo systemctl restart rad-carry"), "{text}");
+        assert!(text.contains("journalctl -u rad-carry"), "{text}");
+        assert!(!text.contains("--user"), "{text}");
+    }
+
+    #[test]
     fn a_stopped_service_names_the_fix_for_how_it_is_installed() {
         let status = Status {
             updated: 1_000,
@@ -1048,6 +1136,7 @@ mod tests {
     fn list_puts_the_node_id_last_and_log_swaps_the_level_word_for_a_mark() {
         let rows = list(
             Style::PLAIN,
+            Unit::AtLogin,
             &[
                 Listed {
                     name: "Pixel",

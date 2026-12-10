@@ -251,6 +251,9 @@ fn main() -> ExitCode {
         Command::Status => status(),
         Command::Log => log().map(|()| ExitCode::SUCCESS),
         Command::Run => run().map(|()| ExitCode::SUCCESS),
+        Command::Service { .. } if service::is_system_unit_from_env() => Err(refused(
+            "The NixOS module manages the rad carry service, so change services.radicle.carry in your configuration",
+        )),
         Command::Service { action } => match action {
             ServiceAction::Install => service::install_from_env()
                 .map(|installed| print_installed(&installed, is_key_unencrypted()))
@@ -396,10 +399,16 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
 
 fn profile() -> Result<Profile, Failure> {
     Profile::load().map_err(|err| {
+        // Under the NixOS module `services.radicle` makes the profile, and `rad auth` would
+        // make a second one
+        let fix = match service::unit_from_env() {
+            service::Unit::System => "sudo systemctl status radicle-node",
+            _ => "rad auth",
+        };
         Failure::Refused(
             Refusal::new("Cannot load your Radicle profile")
                 .note(err.to_string())
-                .run("rad auth"),
+                .run(fix),
         )
     })
 }
@@ -505,7 +514,10 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             Refusal::new(format!(
                 "This node blocks {nid}, so rad carry won't list it. If this carrier node is yours, unblock it first"
             ))
-            .run(format!("rad unblock {nid}")),
+            .run(view::rad_command(
+                service::unit_from_env(),
+                &format!("unblock {nid}"),
+            )),
         ));
     }
     let was_followed_before = policies
@@ -575,7 +587,7 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     let Some(carrier) = config.carrier(&nid).cloned() else {
         return Err(Failure::Refused(
             Refusal::new(format!("No carrier with the node ID {nid} is listed"))
-                .run("rad carry list"),
+                .run(view::carry_command(service::unit_from_env(), "list")),
         ));
     };
     // Unlisting comes first and needs no node, because it is what stops a lost carrier's merges
@@ -612,7 +624,13 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
                 "Unlisted {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
             ))
         );
-        println!("    {}", style.command(&format!("rad unfollow {nid}")));
+        println!(
+            "    {}",
+            style.command(&view::rad_command(
+                service::unit_from_env(),
+                &format!("unfollow {nid}")
+            ))
+        );
         return Ok(());
     };
     unlisted(style);
@@ -655,7 +673,8 @@ fn list() -> Result<(), Failure> {
             added: carrier.added,
         })
         .collect();
-    for line in view::list(Style::for_stdout_from_env(), &carriers, state::now()) {
+    let unit = service::unit_from_env();
+    for line in view::list(Style::for_stdout_from_env(), unit, &carriers, state::now()) {
         println!("{line}");
     }
     Ok(())
@@ -673,7 +692,7 @@ fn status() -> Result<ExitCode, Failure> {
     let stored = if view::service_of(status.as_ref(), now) == view::Service::Running {
         Vec::new()
     } else {
-        run::stored_merges(&profile, &mut errors)
+        run::stored_merges(&profile, service::unit_from_env(), &mut errors)
     };
     let carriers: Vec<String> = config
         .carriers
@@ -726,11 +745,12 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         && env::var_os("SSH_AUTH_SOCK").is_none()
         && env::var_os("RAD_PASSPHRASE").is_none()
     {
+        let message = match view::key_fix(service::unit_from_env()) {
+            view::KeyFix::Command(_) => "There is no key to sign with. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth".to_owned(),
+            view::KeyFix::Instruction(step) => format!("There is no key to sign with. {step}"),
+        };
         return Err(Failure::Refused(
-            Refusal::new(
-                "There is no key to sign with. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth",
-            )
-            .note(error.to_string()),
+            Refusal::new(message).note(error.to_string()),
         ));
     }
     Ok(())

@@ -62,7 +62,7 @@ sudo rad-carry-system list
 sudo rad-carry-system forget z6Mk<your carrier's NID>
 ```
 
-`rad carry service install` is for a node you run as your own user, and is not used here. `systemctl status rad-carry` shows the service.
+`rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service. The service and `rad-carry-system` set `RAD_CARRY_SYSTEM_UNIT=1`, which makes every hint name the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`) and point a missing key at `services.radicle`'s `privateKeyFile`.
 
 ## Usage
 

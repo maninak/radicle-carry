@@ -9,9 +9,21 @@ use radicle::node::{FetchResult, Handle as _, Node};
 
 use crate::error::{Context as _, Error};
 use crate::rule;
+use crate::service::Unit;
+use crate::view;
 
 /// The line rad carry logs, and says, whenever it would write with the node stopped.
-pub const NOT_RUNNING: &str = "Not writing: the Radicle CLI's node is not running (rad node start)";
+const NOT_RUNNING: &str = "Not writing: the Radicle CLI's node is not running";
+
+/// `NOT_RUNNING` with the command that starts the node under `unit`.
+pub fn not_running(unit: Unit) -> String {
+    match unit {
+        Unit::System => format!("{NOT_RUNNING} ({})", view::node_fix(unit)),
+        Unit::Missing | Unit::AtLogin | Unit::TiedToNode => {
+            format!("{NOT_RUNNING} (rad node start)")
+        }
+    }
+}
 
 /// How long one fetch before landing may take per node.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);

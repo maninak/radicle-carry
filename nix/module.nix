@@ -30,6 +30,7 @@ let
     ${lib.toShellVars {
       RAD_HOME = radHome;
       HOME = radHome;
+      RAD_CARRY_SYSTEM_UNIT = "1";
     }}
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
@@ -105,6 +106,8 @@ in
         RAD_HOME = radHome;
         # git fails if it cannot stat $HOME/.gitconfig
         HOME = radHome;
+        # Makes every hint rad-carry prints name the NixOS commands, and `service install` refuse
+        RAD_CARRY_SYSTEM_UNIT = "1";
       };
       serviceConfig = {
         ExecStart = utils.escapeSystemdExecArgs [
