@@ -233,12 +233,19 @@ where
     let Some(base) = base else {
         return Ok(Verdict::Wait(Wait::NoBase));
     };
-    // Held is asked first, so a branch already at the commit is not pushed again, which would
-    // move nothing and retry forever
-    if objects.is_ancestor(&merge.commit, base)? {
+    // Held is asked first and only of the user's branch, so a branch already at the commit is
+    // not pushed again, which would move nothing and retry forever
+    if let Some(tip) = &facts.branch_tip
+        && objects.is_ancestor(&merge.commit, tip)?
+    {
         return Ok(Verdict::Held);
     }
     if objects.is_ancestor(base, &merge.commit)? {
+        return Ok(Verdict::Land);
+    }
+    // With no branch, a push creates it with no fast-forward check (push.rs `push_ref`), so a
+    // canonical head that already holds the commit lands too
+    if facts.branch_tip.is_none() && objects.is_ancestor(&merge.commit, base)? {
         return Ok(Verdict::Land);
     }
     Ok(Verdict::Refuse(Refusal::NotFastForward))
@@ -507,7 +514,7 @@ mod case_list {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert_eq!(
             list.cases.len(),
-            23,
+            28,
             "a case was added or lost: check the run above"
         );
     }

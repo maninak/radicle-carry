@@ -1,10 +1,10 @@
-grove-commit: uncommitted on feat/carrier-merge-p1 at dd43da1c9 (refresh once phase 1 commits)
+grove-commit: uncommitted fix round 1 on feat/carrier-merge-p1 atop 4f5f2763c, not yet on master (refresh once it commits)
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: dc80d374402f1f84824b576dca2fbd5a6e844e4df5b692a2f1855a02d7b7b3fd
+sha256: ca69c54533ac294cc1f703b3fc2058eec7b5d9cb4491ea1fc7fa45c690542a73
 
 {
   "version": 1,
-  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, its tip included, so the merge counts with nothing to land and is never pushed again), wait or refuse, with the reason a wait or a refusal names.",
+  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, its tip included, so the merge counts with nothing to land and is never pushed again), wait or refuse, with the reason a wait or a refusal names. Clauses are checked in this order, the first failing deciding: signer, status, target, revision live, newer revision, head, allowed, commit present, base present, held, fast-forward. Held is asked only of a user who has a branch, so a user with none whose canonical head already holds the commit lands, which creates the branch.",
   "cases": [
     {
       "name": "the patch author's newest revision lands",
@@ -250,6 +250,88 @@ sha256: dc80d374402f1f84824b576dca2fbd5a6e844e4df5b692a2f1855a02d7b7b3fd
         "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
       },
       "expect": { "verdict": "refuse", "reason": "not-fast-forward" }
+    },
+    {
+      "name": "an absent branch with the canonical head already holding the commit lands",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak", "bob"],
+        "canonicalTip": "m1",
+        "commits": { "m0": [], "a1": ["m0"], "m1": ["a1"] }
+      },
+      "expect": { "verdict": "land" }
+    },
+    {
+      "name": "a missing commit the user may not merge refuses as not allowed",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["bob"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] },
+        "missing": ["a1"]
+      },
+      "expect": { "verdict": "refuse", "reason": "not-allowed" }
+    },
+    {
+      "name": "a merge of an older revision that names another commit refuses as newer revision",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2" }
+        ],
+        "merge": { "revision": "R1", "commit": "a2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "an archived patch whose signed revision was withdrawn refuses as archived",
+      "facts": {
+        "status": "archived",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
+        ],
+        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "archived" }
+    },
+    {
+      "name": "a merge into another branch the user may not merge refuses as not the default target",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": false,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["bob"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-default-target" }
     },
     {
       "name": "a commit the branch already holds needs no landing",
