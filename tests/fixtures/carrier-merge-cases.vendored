@@ -1,10 +1,10 @@
 grove-commit: uncommitted on feat/carrier-merge-p1 at dd43da1c9 (refresh once phase 1 commits)
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: 6585e657d6bff528d9e26b4e20b259a3102dc30f1f2f8fb049ef145288cb1a87
+sha256: dc80d374402f1f84824b576dca2fbd5a6e844e4df5b692a2f1855a02d7b7b3fd
 
 {
   "version": 1,
-  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, so the merge counts with nothing to land), wait or refuse, with the reason a wait or a refusal names.",
+  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, its tip included, so the merge counts with nothing to land and is never pushed again), wait or refuse, with the reason a wait or a refusal names.",
   "cases": [
     {
       "name": "the patch author's newest revision lands",
@@ -265,6 +265,36 @@ sha256: 6585e657d6bff528d9e26b4e20b259a3102dc30f1f2f8fb049ef145288cb1a87
         "commits": { "a1": [], "m1": ["a1"] }
       },
       "expect": { "verdict": "held" }
+    },
+    {
+      "name": "the branch already at the commit needs no landing",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak", "bob"],
+        "branchTip": "a1",
+        "canonicalTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "held" }
+    },
+    {
+      "name": "an absent branch with no canonical head waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "allowed": ["maninak", "bob"],
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "no-base" }
     },
     {
       "name": "a missing commit waits",

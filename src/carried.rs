@@ -383,6 +383,8 @@ pub struct About {
     pub title: String,
     /// The signed revision's 1-based place in the patch, `None` once it is gone.
     pub revision: Option<usize>,
+    /// Why the repo's canonical head could not be computed, when it could not.
+    pub canonical_error: Option<String>,
 }
 
 /// The facts the rule judges a carried merge on, and how the log names it.
@@ -434,7 +436,12 @@ pub fn facts(repo: &Repository, carried: &Carried) -> Result<Option<Judged>, Err
             liveness: rule::Liveness::Live,
         })
         .collect();
+    let (canonical_tip, canonical_error) = match repo.canonical_head() {
+        Ok((_, oid)) => (Some(oid), None),
+        Err(err) => (None, Some(err.to_string())),
+    };
     let about = About {
+        canonical_error,
         title: patch.title().to_owned(),
         revision: patch
             .revisions()
@@ -454,7 +461,7 @@ pub fn facts(repo: &Repository, carried: &Carried) -> Result<Option<Judged>, Err
         },
         allowed,
         branch_tip: branch_tip(repo, &carried.signer, &branch)?,
-        canonical_tip: repo.canonical_head().ok().map(|(_, oid)| oid),
+        canonical_tip,
     };
     Ok(Some((facts, about)))
 }

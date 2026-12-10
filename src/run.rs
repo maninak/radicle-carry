@@ -463,8 +463,9 @@ impl Service {
         // Judging on the local view first spares a fetch for a merge that cannot land anyway,
         // and lets a merged one read as done. A stale view under scope followed lacks only
         // newer facts, so what it settles holds, and what it would land waits on the scope.
+        // A missing base waits on the fetch too, as it may bring the canonical head
         match self.verdict(rid, |objects| rule::judge(&facts, objects)) {
-            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit)) => {}
+            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit | Wait::NoBase)) => {}
             Ok(Verdict::Held) => return Some(self.held(rid, &name)),
             Ok(verdict) => return Some(Outcome::settled(&verdict, &name)),
             Err(err) => return Some(Outcome::error(&err, Retry::Backoff)),
@@ -507,11 +508,23 @@ impl Service {
         });
         match verdict {
             Ok(Verdict::Land) => Some(self.land(rid, carried, &name)),
-            Ok(Verdict::Wait(wait)) => Some(Outcome::wait(
-                format!("{name}: {}", wait_message(wait, rid)),
-                fetch_error,
-                Retry::Backoff,
-            )),
+            Ok(Verdict::Wait(wait)) => {
+                let message = match (&about.canonical_error, wait) {
+                    // The read failure is the reason, so it goes into the log line itself
+                    (Some(error), Wait::NoBase) => {
+                        format!("{name}: {} ({error})", wait_message(wait, rid))
+                    }
+                    _ => format!("{name}: {}", wait_message(wait, rid)),
+                };
+                let level = match wait {
+                    Wait::NoBase => Level::Error,
+                    _ => Level::Info,
+                };
+                Some(Outcome {
+                    level,
+                    ..Outcome::wait(message, fetch_error, Retry::Backoff)
+                })
+            }
             Ok(verdict) => Some(Outcome::settled(&verdict, &name)),
             Err(err) => Some(Outcome::error(&err, Retry::Backoff)),
         }
@@ -536,7 +549,7 @@ impl Service {
             Err(err) => return Some(format!("{rid}: {err}")),
         };
         match self.verdict(rid, |objects| rule::judge(&facts, objects)) {
-            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit)) => {}
+            Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit | Wait::NoBase)) => {}
             Ok(_) => return None,
             Err(err) => return Some(format!("{rid}: {err}")),
         }
@@ -849,6 +862,9 @@ fn wait_message(wait: Wait, rid: RepoId) -> String {
         ),
         Wait::NoFetch => "waiting for a fetch".to_owned(),
         Wait::MissingCommit => "waiting for the commit to arrive".to_owned(),
+        Wait::NoBase => format!(
+            "waiting, as you have no default branch in {rid} and its canonical head cannot be computed, so there is nothing to fast-forward"
+        ),
         Wait::UnlistedCarrier => {
             "it lands only from a Grove listed with `rad carry add <NID>`".to_owned()
         }

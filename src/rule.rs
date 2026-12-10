@@ -96,6 +96,9 @@ pub enum Refusal<O> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
     MissingCommit,
+    /// The user has no default branch and the repo no canonical head, so there is no old side
+    /// to fast-forward from.
+    NoBase,
     UnlistedCarrier,
     ScopeFollowed,
     NoFetch,
@@ -228,13 +231,15 @@ where
     // (radicle-remote-helper push.rs, `old`)
     let base = facts.branch_tip.as_ref().or(facts.canonical_tip.as_ref());
     let Some(base) = base else {
-        return Ok(Verdict::Land);
+        return Ok(Verdict::Wait(Wait::NoBase));
     };
-    if objects.is_ancestor(base, &merge.commit)? {
-        return Ok(Verdict::Land);
-    }
+    // Held is asked first, so a branch already at the commit is not pushed again, which would
+    // move nothing and retry forever
     if objects.is_ancestor(&merge.commit, base)? {
         return Ok(Verdict::Held);
+    }
+    if objects.is_ancestor(base, &merge.commit)? {
+        return Ok(Verdict::Land);
     }
     Ok(Verdict::Refuse(Refusal::NotFastForward))
 }
@@ -261,6 +266,7 @@ impl Wait {
     pub fn name(self) -> &'static str {
         match self {
             Wait::MissingCommit => "missing-commit",
+            Wait::NoBase => "no-base",
             Wait::UnlistedCarrier => "unlisted-carrier",
             Wait::ScopeFollowed => "scope-followed",
             Wait::NoFetch => "no-fetch",
@@ -501,7 +507,7 @@ mod case_list {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert_eq!(
             list.cases.len(),
-            21,
+            23,
             "a case was added or lost: check the run above"
         );
     }
