@@ -1,6 +1,6 @@
 # Boots a node run by nixpkgs' `services.radicle` with `services.radicle.carry`, and checks the
 # service is tied to the node, starts and stops with it, and loads the node's profile with the
-# key the node holds only as a systemd credential.
+# key the node holds only as a systemd credential, with the key plain and with a passphrase.
 { pkgs, module }:
 let
   # A throwaway identity for this test alone, made at build time
@@ -8,7 +8,18 @@ let
     mkdir $out
     ssh-keygen -q -t ed25519 -N "" -C "" -f $out/radicle
     cut -d ' ' -f 1,2 $out/radicle.pub > $out/radicle.pub.bare
+    # The same kind of identity, with its key encrypted
+    ssh-keygen -q -t ed25519 -N "${passphrase}" -C "" -f $out/radicle-locked
+    cut -d ' ' -f 1,2 $out/radicle-locked.pub > $out/radicle-locked.pub.bare
   '';
+  passphrase = "correct horse battery";
+  base =
+    { ... }:
+    {
+      imports = [ module ];
+      services.radicle.enable = true;
+      services.radicle.carry.enable = true;
+    };
 in
 pkgs.testers.runNixOSTest {
   name = "rad-carry-module";
@@ -16,19 +27,43 @@ pkgs.testers.runNixOSTest {
   nodes.machine =
     { ... }:
     {
-      imports = [ module ];
-
+      imports = [ base ];
       services.radicle = {
-        enable = true;
         privateKey = "${keys}/radicle";
         publicKey = "${keys}/radicle.pub.bare";
         settings.node.alias = "carry-test";
       };
+    };
 
-      services.radicle.carry.enable = true;
+  # A node whose key has a passphrase, given as the credential `services.radicle` imports by
+  # default (`dev.radicle.node.passphrase`) from the host's credstore
+  nodes.locked =
+    { ... }:
+    {
+      imports = [ base ];
+      services.radicle = {
+        privateKey = "${keys}/radicle-locked";
+        publicKey = "${keys}/radicle-locked.pub.bare";
+        settings.node.alias = "carry-locked";
+      };
+      environment.etc."credstore/dev.radicle.node.passphrase" = {
+        text = passphrase;
+        mode = "0400";
+      };
     };
 
   testScript = ''
+    # The same ready state with the key encrypted: the service got the passphrase credential and
+    # handed it on, or `run` would have found no key and never written its status file
+    start_all()
+    locked.wait_for_unit("radicle-node.service")
+    locked.wait_for_unit("rad-carry.service")
+    locked.wait_for_file("/var/lib/radicle/carry/status.json")
+    locked.succeed("systemctl is-active --quiet rad-carry.service")
+    assert locked.succeed("systemctl show -P NRestarts rad-carry.service").strip() == "0"
+    # `run` starts on any non-empty passphrase, so also check the exact bytes reached it
+    locked.succeed("tr '\\0' '\\n' < /proc/$(systemctl show -P MainPID rad-carry.service)/environ | grep -qxF 'RAD_PASSPHRASE=${passphrase}'")
+
     # The tie, as the generated unit states it. Both read straight from systemd, which parsed
     # the unit file the module wrote.
     after = machine.succeed("systemctl show -P After rad-carry.service").split()

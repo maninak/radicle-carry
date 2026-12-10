@@ -4,6 +4,7 @@ self:
 {
   config,
   lib,
+  options,
   pkgs,
   utils,
   ...
@@ -101,6 +102,12 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        # nixpkgs 25.11 and older have `privateKeyFile` and no credential names, which this
+        # module's mounts and passphrase hand-over depend on
+        assertion = options.services.radicle ? privateKey;
+        message = "services.radicle.carry needs nixpkgs 26.05 or later, whose services.radicle has privateKey and loads the key and its passphrase as credentials (dev.radicle.node.secret and dev.radicle.node.passphrase). Older releases have privateKeyFile instead.";
+      }
       {
         assertion = config.services.radicle.enable;
         message = "services.radicle.carry lands merges through the node services.radicle runs, so it needs services.radicle.enable.";

@@ -30,7 +30,7 @@ cargo install --locked --path .
 
 ### On NixOS
 
-For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs `rad carry` beside it as `services.radicle.carry`:
+For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs `rad carry` beside it as `services.radicle.carry`. It needs nixpkgs 26.05 or later, and older releases fail the build with a message that says so:
 
 ```nix
 {
@@ -62,7 +62,7 @@ sudo rad-carry-system list
 sudo rad-carry-system forget z6Mk<your carrier's NID>
 ```
 
-`rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service. The service and `rad-carry-system` set `RAD_CARRY_SYSTEM_UNIT=1`, which makes every hint name the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`) and point a missing key at `services.radicle`'s `privateKey`, or at `privateKeyPassphrase` when the key has a passphrase and none reached the service.
+`rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service. The service and `rad-carry-system` set `RAD_CARRY_SYSTEM_UNIT=1`, which makes every hint name the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`) and point a missing key at `services.radicle`'s `privateKey`, or at `privateKeyPassphrase` when the key has a passphrase and none reached the service. `rad-carry-system status` does not judge the key itself, because it does not run with the service's passphrase. A key the service cannot use stops the service, and `journalctl -u rad-carry` says why.
 
 ## Usage
 

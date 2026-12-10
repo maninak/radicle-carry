@@ -584,8 +584,12 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         Some(service_block(input, service, &who))
     };
     // This shell's environment, not the service's, which may differ. A running service says
-    // on each merge's line when it waits for the key.
-    if service != Service::Running && !input.has_key {
+    // on each merge's line when it waits for the key. Under the NixOS module `rad-carry-system`
+    // enters the service's namespaces but not its environment, so it never sees the
+    // service's `RAD_PASSPHRASE` and would advise on a key the service may have. The service's
+    // own journal line names the key problem there, and a running service says it on each
+    // merge's line.
+    if service != Service::Running && !input.has_key && input.unit != Unit::System {
         let (notes, commands) = match key_fix(input.unit, input.key_problem) {
             KeyFix::Command(command) => (
                 vec!["The service checks its own environment.".to_owned()],
@@ -970,12 +974,9 @@ mod tests {
             1,
             "{text}"
         );
-        assert!(text.contains("services.radicle's privateKey to"), "{text}");
-        assert!(!text.contains("privateKeyFile"), "{text}");
-        down.key_problem = KeyProblem::NeedsPassphrase;
-        let locked = status_of(&down).lines.join("\n");
-        assert!(locked.contains("privateKeyPassphrase"), "{locked}");
-        assert!(!locked.contains("privateKey to"), "{locked}");
+        // This shell never sees the service's RAD_PASSPHRASE, so it gives no key advice
+        assert!(!text.contains("not reachable"), "{text}");
+        assert!(!text.contains("privateKey"), "{text}");
         assert!(text.contains("sudo rad-carry-system add <NID> --name <name>"));
         for user_setup in [
             "systemctl --user",
