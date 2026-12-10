@@ -102,5 +102,6 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl start rad-carry.service")
     machine.fail("systemctl is-active --quiet radicle-node.service")
     machine.succeed("rad-carry-system list")
+    machine.succeed("systemctl is-active --quiet rad-carry.service")
   '';
 }

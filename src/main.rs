@@ -617,6 +617,29 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     // The unlisting is what matters for a lost carrier and it is done, so a node that is down
     // leaves the unfollow to the user and is no failure. The `!` only informs.
     let Some(mut node) = node::running(&profile) else {
+        // The policy database needs no node, so a carrier that is not followed, or is blocked,
+        // gets no unfollow hint. `rad unfollow` deletes the row whatever it holds, a Block too.
+        let state = profile
+            .policies()
+            .and_then(|policies| {
+                Ok(follow_state(
+                    policies.is_blocked(&nid)?,
+                    policies.is_following(&nid)?,
+                ))
+            })
+            .unwrap_or(FollowState::Followed);
+        match state {
+            FollowState::Blocked => {
+                unlisted(style);
+                println!("  {}", style.dim("It stays blocked, as you set."));
+                return Ok(());
+            }
+            FollowState::NotFollowed => {
+                unlisted(style);
+                return Ok(());
+            }
+            FollowState::Followed => {}
+        }
         println!(
             "{} {}",
             style.warn_mark(),
@@ -658,6 +681,24 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+/// How the node's policy database holds a carrier that was not followed before `add`.
+#[derive(Debug, PartialEq, Eq)]
+enum FollowState {
+    Blocked,
+    NotFollowed,
+    Followed,
+}
+
+fn follow_state(is_blocked: bool, is_following: bool) -> FollowState {
+    if is_blocked {
+        FollowState::Blocked
+    } else if is_following {
+        FollowState::Followed
+    } else {
+        FollowState::NotFollowed
+    }
 }
 
 fn list() -> Result<(), Failure> {
@@ -760,6 +801,14 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_carrier_gets_no_unfollow_hint_because_unfollow_would_lift_the_block() {
+        assert_eq!(follow_state(true, false), FollowState::Blocked);
+        assert_eq!(follow_state(true, true), FollowState::Blocked);
+        assert_eq!(follow_state(false, true), FollowState::Followed);
+        assert_eq!(follow_state(false, false), FollowState::NotFollowed);
+    }
 
     #[test]
     fn a_name_with_a_control_character_or_no_text_is_refused_and_an_alias_falls_back() {

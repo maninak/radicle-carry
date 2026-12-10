@@ -54,7 +54,7 @@ let
       if [ "''${1:-}" = forget ]; then
         # The service is not running, so it is not landing anything. Starting it with the node up
         # would land a merge before the forget, so the node goes down first.
-        echo "rad-carry.service is not running. Do not restart it first, because it would land a merge before the forget. Stop the node, start rad-carry alone, forget, start the node, then unfollow: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system forget <NID>, sudo systemctl start radicle-node, sudo rad-system unfollow <NID>" >&2
+        echo "rad-carry.service is not running. Do not start it while the node runs, because it would land a merge before the forget. Stop the node, start rad-carry alone, forget, start the node, then unfollow: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system forget <NID>, sudo systemctl start radicle-node, then the unfollow command the forget prints, if it prints one" >&2
       elif ${systemctl} is-active --quiet radicle-node.service; then
         echo "rad-carry.service is not running. Run: sudo systemctl restart rad-carry. To see why it stopped: journalctl -u rad-carry" >&2
       else
