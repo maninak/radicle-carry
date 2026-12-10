@@ -18,6 +18,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 use radicle::Profile;
+use radicle::node::policy::Policy;
 use radicle::node::{AliasStore as _, Handle as _, NodeId};
 
 use crate::config::Carrier;
@@ -614,91 +615,73 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
         unlisted(style);
         return Ok(());
     }
-    // The unlisting is what matters for a lost carrier and it is done, so a node that is down
-    // leaves the unfollow to the user and is no failure. The `!` only informs.
-    let Some(mut node) = node::running(&profile) else {
-        // The policy database needs no node, so a carrier that is not followed, or is blocked,
-        // gets no unfollow hint. `rad unfollow` deletes the row whatever it holds, a Block too.
-        let state = profile
-            .policies()
-            .and_then(|policies| {
-                Ok(follow_state(
-                    policies.is_blocked(&nid)?,
-                    policies.is_following(&nid)?,
+    // One read of the node's follow policy serves both branches. The database needs no node.
+    // `rad unfollow` deletes the row whatever it holds, a Block too, so a block is left alone.
+    let policy = profile
+        .policies()
+        .and_then(|policies| policies.follow_policy(&nid))
+        .map(|found| found.map(|found| found.policy));
+    let policy = match policy {
+        Ok(policy) => policy,
+        Err(err) => {
+            // The unlisting is done and is what matters for a lost carrier. Never claim a
+            // state that is unknown, and never unfollow blind, which could lift a block.
+            unlisted(style);
+            let message = format!("Could not read your node's follow policy ({err})");
+            state::record(
+                &dir,
+                Level::Error,
+                &format!("{message} for {}", short(&nid)),
+            );
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(&format!(
+                    "{message}. If rad carry followed it at add and you have not blocked it, unfollow it with:"
                 ))
-            })
-            .unwrap_or(FollowState::Followed);
-        match state {
-            FollowState::Blocked => {
-                unlisted(style);
-                println!("  {}", style.dim("It stays blocked, as you set."));
-                return Ok(());
-            }
-            FollowState::NotFollowed => {
-                unlisted(style);
-                return Ok(());
-            }
-            FollowState::Followed => {}
+            );
+            println!("    {}", style.command(&unfollow_command(&nid)));
+            return Ok(());
         }
-        println!(
-            "{} {}",
-            style.warn_mark(),
-            style.bold(&format!(
-                "Unlisted {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
-            ))
-        );
-        println!(
-            "    {}",
-            style.command(&view::rad_command(
-                service::unit_from_env(),
-                &format!("unfollow {nid}")
-            ))
-        );
-        return Ok(());
     };
-    unlisted(style);
-    let policies = profile.policies().context("opening the policy database")?;
-    // Node::unfollow deletes the policy row whatever it holds, so a Block the user set stays
-    if policies
-        .is_blocked(&nid)
-        .context("reading the follow policy")?
-    {
-        println!("  {}", style.dim("It stays blocked, as you set."));
-        return Ok(());
-    }
-    if policies
-        .is_following(&nid)
-        .context("reading the follow policy")?
-    {
-        drop(policies);
-        node.unfollow(nid)
-            .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
-        println!(
-            "  {}",
-            style.dim(&format!(
-                "Unfollowed {nid}, as rad carry followed it at `add`."
-            ))
-        );
+    match policy {
+        Some(Policy::Block) => {
+            unlisted(style);
+            println!("  {}", style.dim("It stays blocked, as you set."));
+        }
+        None => unlisted(style),
+        Some(Policy::Allow) => match node::running(&profile) {
+            // A node that is down leaves the unfollow to the user and is no failure. The `!`
+            // only informs.
+            None => {
+                println!(
+                    "{} {}",
+                    style.warn_mark(),
+                    style.bold(&format!(
+                        "Unlisted {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
+                    ))
+                );
+                println!("    {}", style.command(&unfollow_command(&nid)));
+            }
+            Some(mut node) => {
+                unlisted(style);
+                node.unfollow(nid)
+                    .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
+                println!(
+                    "  {}",
+                    style.dim(&format!(
+                        "Unfollowed {nid}, as rad carry followed it at `add`."
+                    ))
+                );
+            }
+        },
     }
     Ok(())
 }
 
-/// How the node's policy database holds a carrier that was not followed before `add`.
-#[derive(Debug, PartialEq, Eq)]
-enum FollowState {
-    Blocked,
-    NotFollowed,
-    Followed,
-}
-
-fn follow_state(is_blocked: bool, is_following: bool) -> FollowState {
-    if is_blocked {
-        FollowState::Blocked
-    } else if is_following {
-        FollowState::Followed
-    } else {
-        FollowState::NotFollowed
-    }
+/// The command that unfollows `nid`, as the user types it under the running setup.
+fn unfollow_command(nid: &NodeId) -> String {
+    view::rad_command(service::unit_from_env(), &format!("unfollow {nid}"))
 }
 
 fn list() -> Result<(), Failure> {
@@ -801,14 +784,6 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_blocked_carrier_gets_no_unfollow_hint_because_unfollow_would_lift_the_block() {
-        assert_eq!(follow_state(true, false), FollowState::Blocked);
-        assert_eq!(follow_state(true, true), FollowState::Blocked);
-        assert_eq!(follow_state(false, true), FollowState::Followed);
-        assert_eq!(follow_state(false, false), FollowState::NotFollowed);
-    }
 
     #[test]
     fn a_name_with_a_control_character_or_no_text_is_refused_and_an_alias_falls_back() {
