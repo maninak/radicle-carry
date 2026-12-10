@@ -84,6 +84,10 @@ pub struct MergeStatus {
     pub rid: String,
     pub patch: String,
     pub carrier: String,
+    /// The change that carries the Merge. A newer Merge of the same patch is a different merge,
+    /// so a recorded error never carries over to it.
+    #[serde(default)]
+    pub entry: Option<String>,
     /// `waiting`, `landed`, `held` or `refused`.
     pub state: String,
     /// The line `rad carry status` prints for it.

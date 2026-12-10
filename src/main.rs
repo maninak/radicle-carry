@@ -322,6 +322,8 @@ fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus
                         .find(|old| {
                             (&old.rid, &old.patch, &old.carrier)
                                 == (&merge.rid, &merge.patch, &merge.carrier)
+                                && old.entry.is_some()
+                                && old.entry == merge.entry
                         })
                         .and_then(|old| old.last_error.as_deref());
                     let error = own_error(merge)
@@ -416,6 +418,7 @@ mod tests {
             rid: "rad:z".to_owned(),
             patch: "p".to_owned(),
             carrier: "n".to_owned(),
+            entry: Some("e1".to_owned()),
             state: "waiting".to_owned(),
             message: message.to_owned(),
             next_try: None,
@@ -430,20 +433,27 @@ mod tests {
         let mut gone = merge("R1 of patch y: waiting for a fetch");
         gone.patch = "q".to_owned();
         gone.last_error = Some("gone error".to_owned());
+        let mut replaced = merge("R1 of patch z: waiting for a fetch");
+        replaced.patch = "z".to_owned();
+        replaced.last_error = Some("old merge error".to_owned());
+        let mut newer = merge("R2 of patch z: ready");
+        newer.patch = "z".to_owned();
+        newer.entry = Some("e2".to_owned());
         let status = state::Status {
             updated: 1_000,
             is_node_running: true,
             problems: Vec::new(),
-            merges: vec![recorded, gone],
+            merges: vec![recorded, gone, replaced],
         };
         let now = 1_000 + 4 * state::HEARTBEAT.as_secs();
-        let lines = report(Some(&status), now, &[merge("R1 of patch x: ready")]);
+        let lines = report(Some(&status), now, &[merge("R1 of patch x: ready"), newer]);
         assert!(lines[0].starts_with("rad carry is not running"));
-        assert!(lines.contains(&"1 merge waiting:".to_owned()));
+        assert!(lines.contains(&"2 merges waiting:".to_owned()));
         assert!(lines.contains(&"  R1 of patch x: ready".to_owned()));
         assert!(
             lines.contains(&"    last error (when rad carry last ran): push refused".to_owned())
         );
         assert!(!lines.iter().any(|line| line.contains("gone error")));
+        assert!(!lines.iter().any(|line| line.contains("old merge error")));
     }
 }

@@ -571,6 +571,8 @@ impl Service {
                 rid: key.rid.to_string(),
                 patch: key.patch.to_string(),
                 carrier: carrier.to_string(),
+                // An unlisted merge records no error, so status has none to match to its Merge
+                entry: None,
                 state: "waiting".to_owned(),
                 message: line.clone(),
                 next_try: None,
@@ -584,6 +586,7 @@ impl Service {
                 rid: key.rid.to_string(),
                 patch: key.patch.to_string(),
                 carrier: tracked.carried.carrier.to_string(),
+                entry: Some(tracked.carried.entry.to_string()),
                 state: tracked.state.name().to_owned(),
                 message: tracked.message.clone(),
                 next_try: tracked.retry.map(|(_, due)| {
@@ -797,10 +800,11 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
         let Some(found) = discover(profile, rid, &carriers, &forgotten, &mut memo, errors) else {
             continue;
         };
-        let status = |patch: PatchId, carrier: NodeId, outcome: &Outcome| MergeStatus {
+        let status = |carried: &Carried, outcome: &Outcome| MergeStatus {
             rid: rid.to_string(),
-            patch: patch.to_string(),
-            carrier: carrier.to_string(),
+            patch: carried.patch.to_string(),
+            carrier: carried.carrier.to_string(),
+            entry: Some(carried.entry.to_string()),
             state: outcome.state.name().to_owned(),
             message: outcome.message.clone(),
             next_try: None,
@@ -811,9 +815,9 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
                 continue;
             }
             let outcome = held_back_outcome(carrier, *patch, rid);
-            merges.push(status(*patch, carried.carrier, &outcome));
+            merges.push(status(carried, &outcome));
         }
-        for (patch, (carried, carrier)) in &found.found {
+        for (carried, carrier) in found.found.values() {
             let from = from(carrier);
             let outcome = match judge_local(profile, rid, carried, &from) {
                 Local::Drop => continue,
@@ -835,16 +839,14 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
                     // Storage alone says it could land. The service still fetches first, and
                     // that may find a newer revision or no node to fetch from.
                     (None, _) => Outcome::wait(
-                        format!(
-                            "{name}: ready, lands when rad carry runs unless a fetch finds a newer revision"
-                        ),
+                        format!("{name}: ready to land once rad carry runs and fetches"),
                         None,
                         Retry::Backoff,
                     ),
                 },
             };
             if outcome.state != State::Done {
-                merges.push(status(*patch, carried.carrier, &outcome));
+                merges.push(status(carried, &outcome));
             }
         }
         for carried in &found.unlisted {
@@ -853,7 +855,7 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
             }
             if let Some(line) = unlisted_line(profile, rid, carried) {
                 let outcome = Outcome::wait(line, None, Retry::No);
-                merges.push(status(carried.patch, carried.carrier, &outcome));
+                merges.push(status(carried, &outcome));
             }
         }
     }
