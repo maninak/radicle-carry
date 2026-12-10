@@ -11,8 +11,6 @@ found=0
 rules=0
 
 # Built once, so no rule can read nothing and pass while the count at the bottom says it ran.
-# TODO: while src/ holds only a stub this passes on whatever is there. It starts to mean
-# something once the files of the planned layout land.
 sources=$(rust_sources "no name was checked")
 
 control=$(mktemp -d)
