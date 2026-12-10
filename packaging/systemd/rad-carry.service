@@ -10,8 +10,9 @@ ExecStart=/usr/bin/rad-carry run
 # environment again, which picks up an agent that started later
 Restart=on-failure
 RestartSec=30
-# Nothing it runs gains privileges, and its /tmp is its own. An ssh-agent socket under /tmp is
-# hidden by that, so an agent whose SSH_AUTH_SOCK lives there needs RAD_PASSPHRASE instead.
+# Nothing it runs gains privileges, and its /tmp is its own where systemd applies that to user
+# units (systemd 249 does not). The usual agent socket lives under /run/user, which this leaves
+# alone. An agent whose socket is under /tmp needs RAD_PASSPHRASE where it does apply.
 NoNewPrivileges=yes
 PrivateTmp=yes
 

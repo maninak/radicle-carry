@@ -31,7 +31,7 @@ The code follows a consistent set of habits. Match them rather than your own:
 - Pure functions are separated from the ones that read the environment, so the logic is testable without a process to configure. The rule in `src/rule.rs` is the clearest case, and takes nothing from outside.
 - Deterministic output. Sorted collections, no iteration order leaking into a file or a log line.
 - Dependencies are added reluctantly and justified in the pull request, and nothing is adopted in its first week. `.github/check-lockfile-age.py` fails CI on a crate version younger than that, and `.github/check-action-pins.sh` does the same for a GitHub Action, which must also be pinned to a commit SHA rather than a tag anybody can move. `just deps` lists the actions that are behind, then refuses any crate under a week old. Pin a refused one back with `cargo update -p <crate> --precise <older version>` and rerun `./.github/check-lockfile-age.py --base HEAD`. A security fix skips the week. The weekly `advisories` job in CI flags the advisory.
-- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so that the crates under it match the ones it was built and tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. Move the pin with a Radicle release, in its own commit, and copy that release's lock in.
+- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so that the crates under it match the ones it was built and tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. Move the pin with a Radicle release, in its own commit, and copy that release's lock in. Then run `just integration` with that release's `rad`, `radicle-node` and `git-remote-rad` on PATH, because only it drives the real binaries, and `just cases-drift <grove checkout>`, because Grove's case list moves with the same protocol.
 - Test names are sentences about behaviour, in snake_case, with no `test_` prefix: `a_merge_by_a_grove_nobody_listed_is_refused`.
 - Comments say *why*. What the code does is already written down, in the code.
 
@@ -39,7 +39,7 @@ Every constraint states its reason. If you meet one whose reason no longer holds
 
 ## The shared rule cases
 
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove, and the header with it.
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove with `just vendor-cases <grove checkout>`, and the header with it. The test only holds the copy to its own header, so run `just cases-drift <grove checkout>` on every case list bump and every radicle pin bump. It fails when the copy is not the list Grove has committed.
 
 ## Messages and docs
 

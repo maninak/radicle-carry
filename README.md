@@ -46,7 +46,7 @@ A bare `rad carry` prints the status and never lands anything.
 
 A merge lands only when every one of these holds, checked in this order, on a view of the repository fetched after the merge was seen:
 
-1. The merge was signed with your key, by a Grove you listed with `rad carry add`.
+1. The merge was signed with your key, and a Grove you listed with `rad carry add` holds it. The list says where `rad carry` looks, not who may sign. A Merge made on a device you never listed lands once a listed Grove writes anything on that patch after it, because every change carries the ones before it. What keeps a Merge out is your key's passphrase. Until then `rad carry status` shows it as from an unlisted node.
 2. The patch is open or a draft, and targets the default branch.
 3. The merged revision is still there and is the newest one by the patch's author or by you.
 4. The merge names that revision's head, and your key is allowed to move the default branch.
@@ -60,7 +60,23 @@ The landing is one `git push rad <commit>:refs/heads/<default>`, so the Merge in
 
 Only while the Radicle CLI's node runs. With the node stopped it writes nothing, logs "Not writing: the Radicle CLI's node is not running (rad node start)", and lands what waited once the node answers again. It listens to the node's fetches, and retries a waiting merge after 30 s, 1, 2, 4 and 8 min, then every 15 min.
 
-The key is read the way the Radicle CLI reads it, from an ssh agent holding it or from `RAD_PASSPHRASE`. A user unit inherits the session's `SSH_AUTH_SOCK`, so a key added to the agent at login is enough.
+The key is read the way the Radicle CLI reads it, from an ssh agent holding it or from `RAD_PASSPHRASE`. The service sees your agent only if your desktop passes `SSH_AUTH_SOCK` to the systemd user manager, which `systemctl --user show-environment` shows. If it is not there, add `systemctl --user import-environment SSH_AUTH_SOCK` to a login script. `rad carry status` checks the key from the shell you run it in, and the service's own lines say when it waits for the key.
+
+To land before you log in, for example after a reboot with lingering on, give the service your passphrase as an encrypted credential. It needs systemd 256 or newer, and anything that runs as you can still decrypt it, so it is your call:
+
+```sh
+systemd-ask-password -n 'Radicle passphrase:' | systemd-creds encrypt --user --name=rad-passphrase - ~/.config/rad-carry/passphrase.cred
+systemctl --user edit rad-carry
+```
+
+and in the editor, with the path `systemctl --user cat rad-carry` shows on its `ExecStart` line:
+
+```ini
+[Service]
+LoadCredentialEncrypted=rad-passphrase:%h/.config/rad-carry/passphrase.cred
+ExecStart=
+ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passphrase")" exec /path/to/rad-carry run'
+```
 
 ## A lost phone
 
@@ -70,10 +86,10 @@ The key is read the way the Radicle CLI reads it, from an ssh agent holding it o
 
 ```sh
 just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, clippy, then the tests: what CI runs, in that order
-tests/two_nodes.sh <rad-carry> <carry_sim example>   # five local nodes on 127.0.0.1, a phone's merge carried and landed
+just integration [scratch dir]   # tests/two_nodes.sh: six local nodes on 127.0.0.1, merges carried, landed, refused and waiting, about ten minutes
 ```
 
-`just vendor-cases <grove checkout>` copies Grove's carrier merge case list into `tests/fixtures/`, and a test fails until the header's sha256 matches the bytes. CONTRIBUTING.md has the rest.
+`just vendor-cases <grove checkout>` copies Grove's carrier merge case list into `tests/fixtures/`. A test fails when the copy's bytes no longer match the sha256 in its header, which catches a hand edit and nothing more. `just cases-drift <grove checkout>` compares the copy with the list Grove has committed, and fails when they differ. CONTRIBUTING.md has the rest.
 
 ## License
 
