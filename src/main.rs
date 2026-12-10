@@ -29,7 +29,7 @@ use crate::state::Level;
     version,
     about = "A handy Radicle helper automatically pushing with your Radicle CLI's node changes \
              you've signed with your carrier nodes, so they reach the Radicle network. Helpful \
-             when you've set up your carrier-writer Multi-Device-Identity scheme."
+             when you've set up your carrier-writer Multi-Device Identity scheme."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -64,7 +64,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ServiceAction {
-    /// Write the unit and start it now and at every login
+    /// Write the unit and start it, with the node if radicle-node.service runs it, else at login
     Install,
     /// Stop the unit and remove it
     Uninstall,
@@ -93,7 +93,25 @@ fn main() -> ExitCode {
         Command::Run => run(),
         Command::Service { action } => match action {
             ServiceAction::Install => service::install_from_env()
-                .map(|file| println!("Installed and started {}", file.display()))
+                .map(|installed| {
+                    println!("Installed and started {}", installed.file.display());
+                    println!(
+                        "{}",
+                        match installed.node_unit {
+                            service::NodeUnit::Running => {
+                                "It starts and stops with radicle-node.service."
+                            }
+                            service::NodeUnit::EnabledStopped => {
+                                "It starts at every login and waits whenever the node is not running. \
+                                 radicle-node.service is enabled but not running, so rad carry is not tied to it. \
+                                 If radicle-node.service runs your node, install again while it runs."
+                            }
+                            service::NodeUnit::Absent => {
+                                "It starts at every login and waits whenever the node is not running."
+                            }
+                        }
+                    );
+                })
                 .map_err(Failure::from),
             ServiceAction::Uninstall => service::uninstall_from_env()
                 .map(|()| println!("Stopped and removed the rad carry service"))
@@ -257,11 +275,20 @@ fn minutes_until(at: u64) -> u64 {
     at.saturating_sub(state::now()).div_ceil(60).max(1)
 }
 
+/// The node line when the service starts with radicle-node.service: `rad node start` runs the
+/// node outside that unit, so rad carry would stay stopped.
+const NOT_RUNNING_TIED: &str = "Not writing: the Radicle CLI's node is not running. rad carry starts with radicle-node.service (systemctl --user start radicle-node)";
+
 fn status() -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
     let config = config::load(&dir).context("reading the carrier list")?;
-    if node::running(&profile).is_none() {
+    // A service tied to the node stops with it, so only starting the node's unit brings it back
+    let is_node_down = node::running(&profile).is_none();
+    let is_stopped_with_node = is_node_down && service::is_tied_from_env();
+    if is_stopped_with_node {
+        println!("{NOT_RUNNING_TIED}");
+    } else if is_node_down {
         println!("{}", node::NOT_RUNNING);
     }
     // This shell's environment, not the service's, which may differ: the service's own key
@@ -284,7 +311,7 @@ fn status() -> Result<(), Failure> {
     } else {
         run::stored_merges(&profile, &mut errors)
     };
-    let lines = report(status.as_ref(), now, &stored);
+    let lines = report(status.as_ref(), now, &stored, is_stopped_with_node);
     // After the header the report opens with, so a read failure reads as part of it
     let header = lines.len().min(1);
     for line in &lines[..header] {
@@ -301,13 +328,26 @@ fn status() -> Result<(), Failure> {
 
 /// The lines `rad carry status` prints below the node and key checks. `stored` is what storage
 /// holds, used when the service is not running and so not keeping `status` current.
-fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus]) -> Vec<String> {
+fn report(
+    status: Option<&state::Status>,
+    now: u64,
+    stored: &[state::MergeStatus],
+    is_stopped_with_node: bool,
+) -> Vec<String> {
     let mut lines = Vec::new();
+    // Every line that advises reinstalling takes this one suffix. A service tied to the node
+    // stops with it, and the node line above says to start the node's unit, while reinstalling
+    // then would untie it.
+    let install = if is_stopped_with_node {
+        ""
+    } else {
+        " Run `rad carry service install`."
+    };
     // Each merge with the label of its last error, which differs when it comes from the
     // service's record and not from this read
     let merges: Vec<(&state::MergeStatus, Option<(&str, &str)>)> = match status {
         None => {
-            lines.push("rad carry has not run yet. Run `rad carry service install`.".to_owned());
+            lines.push(format!("rad carry has not run yet.{install}"));
             stored
                 .iter()
                 .map(|merge| (merge, own_error(merge)))
@@ -315,7 +355,7 @@ fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus
         }
         Some(status) if status.is_stale(now) => {
             lines.push(format!(
-                "rad carry is not running (last seen {}). Run `rad carry service install`.",
+                "rad carry is not running (last seen {}).{install}",
                 state::utc(status.updated)
             ));
             // The fresh judgement stands, but the last diagnosis the service recorded for the
@@ -453,7 +493,12 @@ mod tests {
             merges: vec![recorded, gone, replaced],
         };
         let now = 1_000 + 4 * state::HEARTBEAT.as_secs();
-        let lines = report(Some(&status), now, &[merge("R1 of patch x: ready"), newer]);
+        let lines = report(
+            Some(&status),
+            now,
+            &[merge("R1 of patch x: ready"), newer.clone()],
+            false,
+        );
         assert!(lines[0].starts_with("rad carry is not running"));
         assert!(lines.contains(&"2 merges waiting:".to_owned()));
         assert!(lines.contains(&"  R1 of patch x: ready".to_owned()));
@@ -462,5 +507,12 @@ mod tests {
         );
         assert!(!lines.iter().any(|line| line.contains("gone error")));
         assert!(!lines.iter().any(|line| line.contains("old merge error")));
+        assert!(lines[0].contains("service install"));
+        // A service tied to the node stops with it, so reinstalling is no fix then
+        let lines = report(Some(&status), now, &[], true);
+        assert!(lines[0].starts_with("rad carry is not running"));
+        assert!(!lines[0].contains("service install"));
+        let lines = report(None, now, &[], true);
+        assert_eq!(lines[0], "rad carry has not run yet.");
     }
 }

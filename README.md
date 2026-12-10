@@ -6,7 +6,7 @@
 
 <!-- The version, rad: and radicle.tools badges join once the repository is published. -->
 
-**A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device-Identity scheme. `rad carry`.**
+**A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device Identity scheme. `rad carry`.**
 
 A carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
 
@@ -59,6 +59,8 @@ The landing is one `git push rad <commit>:refs/heads/<default>`, so the Merge in
 ## When it writes
 
 Only while the Radicle CLI's node runs. With the node stopped it writes nothing, logs "Not writing: the Radicle CLI's node is not running (rad node start)", and lands what waited once the node answers again. It listens to the node's fetches, and retries a waiting merge after 30 s, 1, 2, 4 and 8 min, then every 15 min.
+
+`rad carry service install` ties the service to the node when heartwood's user unit `radicle-node.service` is enabled and running. The service then starts and stops with the node. Otherwise it starts at every login and waits while the node is down, which suits a node started with `rad node start`. Install again after enabling or disabling `radicle-node.service`, or once it runs if it was stopped at install, and the service follows the change. While the node is down, `rad carry status` says how to start it in a way that brings the service back.
 
 The key is read the way the Radicle CLI reads it, from an ssh agent holding it or from `RAD_PASSPHRASE`. The service sees your agent only if your desktop passes `SSH_AUTH_SOCK` to the systemd user manager, which `systemctl --user show-environment` shows. If it is not there, add `systemctl --user import-environment SSH_AUTH_SOCK` to a login script. `rad carry status` checks the key from the shell you run it in, and the service's own lines say when it waits for the key.
 

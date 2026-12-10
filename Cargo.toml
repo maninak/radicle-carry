@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 # What `radicle` 0.25.1 declares, because this crate cannot build on anything it cannot
 rust-version = "1.88"
-description = "A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device-Identity scheme."
+description = "A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device Identity scheme."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
 # Nothing of rad-carry is published, and the first publication (0.1) waits until multi-device
@@ -71,8 +71,8 @@ section = "utils"
 priority = "optional"
 extended-description = """\
 rad-carry is a handy helper that runs beside the Radicle CLI's node on the computer that \
-holds your Radicle key, for when you have set up the carrier-writer Multi-Device-Identity scheme. \
-When a carrier node (Grove on your phone) signs a patch merge with that key and publishes it, \
+holds your Radicle key, for when you have set up the carrier-writer Multi-Device Identity scheme. \
+When a carrier node signs a patch merge with that key and publishes it, \
 rad-carry sees it arrive, checks that it is a fast-forward of the newest revision, \
 from a carrier you listed, in a repository your node seeds, and then pushes it with heartwood's \
 own `git push rad`, the last step before the merge reaches the network. It pushes nothing while \

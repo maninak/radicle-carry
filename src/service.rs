@@ -9,12 +9,19 @@ use crate::error::{Context as _, Error};
 
 const UNIT: &str = include_str!("../packaging/systemd/rad-carry.service");
 const UNIT_NAME: &str = "rad-carry.service";
+/// Heartwood's own user unit for the node, `systemd/user/radicle-node.service` in its repo.
+const NODE_UNIT: &str = "radicle-node.service";
 
 /// The unit with `ExecStart` pointing at `exe`, and the environment the service needs pinned.
-/// `path` is pinned as given, so pass it through `absolute_path` first.
-pub fn unit(exe: &Path, path: &str, rad_home: Option<&Path>) -> String {
+/// `path` is pinned as given, so pass it through `absolute_path` first. With `is_tied_to_node` it
+/// starts and stops with heartwood's node unit, else it starts at login and waits for the node.
+pub fn unit(exe: &Path, path: &str, rad_home: Option<&Path>, is_tied_to_node: bool) -> String {
     let mut text = String::new();
     for line in UNIT.lines() {
+        if is_tied_to_node && line == "WantedBy=default.target" {
+            text.push_str(&format!("WantedBy={NODE_UNIT}\n"));
+            continue;
+        }
         if line.starts_with("ExecStart=") {
             // `$` is expanded in ExecStart and nowhere else
             let exe = quoted(&exe.display().to_string()).replace('$', "$$");
@@ -22,6 +29,9 @@ pub fn unit(exe: &Path, path: &str, rad_home: Option<&Path>) -> String {
         } else {
             text.push_str(line);
             text.push('\n');
+        }
+        if is_tied_to_node && line.starts_with("After=") {
+            text.push_str(&format!("After={NODE_UNIT}\nPartOf={NODE_UNIT}\n"));
         }
         if line == "[Service]" {
             // The user manager's PATH often lacks ~/.radicle/bin, where git-remote-rad lives
@@ -88,8 +98,61 @@ fn systemctl(args: &[&str]) -> Result<(), Error> {
     }
 }
 
-/// Writes the user unit and starts it now and at every login.
-pub fn install_from_env() -> Result<PathBuf, Error> {
+/// What `systemctl --user <query> radicle-node.service` prints, trimmed.
+fn node_unit(query: &str) -> Result<String, Error> {
+    let output = Command::new("systemctl")
+        .args(["--user", query, NODE_UNIT])
+        .output()
+        .context("asking systemctl about radicle-node.service")?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// How the node runs, as far as tying to its unit goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeUnit {
+    /// Enabled and running now, so the node runs as that unit and rad carry ties to it.
+    Running,
+    /// Enabled but not running. An enabled unit that never starts is common (heartwood's sample
+    /// needs a network-online.target the user manager lacks), and tying to it would leave rad
+    /// carry never started, so rad carry does not tie.
+    EnabledStopped,
+    /// Not enabled, so the node starts some other way, `rad node start` most often.
+    Absent,
+}
+
+/// Only an enabled unit counts. A runtime enable is gone after a reboot while rad carry's link
+/// to it stays, which would leave rad carry never started.
+fn node_unit_from_env() -> Result<NodeUnit, Error> {
+    if node_unit("is-enabled")? != "enabled" {
+        return Ok(NodeUnit::Absent);
+    }
+    Ok(if node_unit("is-active")? == "active" {
+        NodeUnit::Running
+    } else {
+        NodeUnit::EnabledStopped
+    })
+}
+
+/// Whether the installed unit starts and stops with radicle-node.service. Reads the unit file
+/// install wrote, so a missing or unreadable file reads as not tied.
+pub fn is_tied_from_env() -> bool {
+    let wanted_by = format!("WantedBy={NODE_UNIT}");
+    unit_dir_from_env()
+        .ok()
+        .and_then(|dir| fs::read_to_string(dir.join(UNIT_NAME)).ok())
+        .is_some_and(|text| text.lines().any(|line| line == wanted_by))
+}
+
+/// How `install` set the service up.
+pub struct Installed {
+    pub file: PathBuf,
+    /// How the node ran at install. Only `Running` ties rad carry to it.
+    pub node_unit: NodeUnit,
+}
+
+/// Writes the user unit and starts it. Beside an enabled and running `radicle-node.service` it
+/// starts and stops with the node, else it starts at every login and waits for the node.
+pub fn install_from_env() -> Result<Installed, Error> {
     if !cfg!(target_os = "linux") {
         return Err(Error::msg(
             "installing the service",
@@ -109,11 +172,20 @@ pub fn install_from_env() -> Result<PathBuf, Error> {
     let rad_home = env::var_os("RAD_HOME").map(PathBuf::from);
     let dir = unit_dir_from_env()?;
     fs::create_dir_all(&dir).context("creating the unit directory")?;
+    let node_unit = node_unit_from_env()?;
+    let is_tied_to_node = node_unit == NodeUnit::Running;
     let file = dir.join(UNIT_NAME);
-    fs::write(&file, unit(&exe, &path, rad_home.as_deref())).context("writing the unit")?;
+    fs::write(
+        &file,
+        unit(&exe, &path, rad_home.as_deref(), is_tied_to_node),
+    )
+    .context("writing the unit")?;
     systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", UNIT_NAME])?;
-    Ok(file)
+    // `reenable` drops the link an earlier install made under the other target, and `restart`
+    // runs the unit just written even when an older one is running
+    systemctl(&["reenable", UNIT_NAME])?;
+    systemctl(&["restart", UNIT_NAME])?;
+    Ok(Installed { file, node_unit })
 }
 
 /// Stops the service and removes the unit `install` wrote.
@@ -138,9 +210,17 @@ mod tests {
             Path::new("/home/u/$x \"q\"/rad-carry"),
             &path,
             Some(Path::new("/home/u/100%/.radicle")),
+            false,
         );
         assert!(text.contains("ExecStart=\"/home/u/$$x \\\"q\\\"/rad-carry\" run\n"));
         assert!(text.contains("Environment=\"PATH=/usr/bin:/home/u/100%%/.radicle/bin\"\n"));
         assert!(text.contains("Environment=\"RAD_HOME=/home/u/100%%/.radicle\"\n"));
+        assert!(text.contains("WantedBy=default.target\n"));
+        assert!(!text.contains("radicle-node.service"));
+        // Beside heartwood's node unit, it starts and stops with the node
+        let tied = unit(Path::new("/usr/bin/rad-carry"), "/usr/bin", None, true);
+        assert!(tied.contains("After=radicle-node.service\nPartOf=radicle-node.service\n"));
+        assert!(tied.contains("WantedBy=radicle-node.service\n"));
+        assert!(!tied.contains("default.target"));
     }
 }
