@@ -271,17 +271,22 @@ fn status() -> Result<(), Failure> {
     let now = state::now();
     // The service's own record carries its retry times, but it only reflects what the service
     // last judged. With none running, storage is read afresh with the service's judgement.
+    let mut errors = Vec::new();
     let stored = if status.as_ref().is_some_and(|status| !status.is_stale(now)) {
         Vec::new()
     } else {
-        let mut errors = Vec::new();
-        let merges = run::stored_merges(&profile, &mut errors);
-        for error in errors {
-            println!("{error}");
-        }
-        merges
+        run::stored_merges(&profile, &mut errors)
     };
-    for line in report(status.as_ref(), now, &stored) {
+    let lines = report(status.as_ref(), now, &stored);
+    // After the header the report opens with, so a read failure reads as part of it
+    let header = lines.len().min(1);
+    for line in &lines[..header] {
+        println!("{line}");
+    }
+    for error in errors {
+        println!("{error}");
+    }
+    for line in &lines[header..] {
         println!("{line}");
     }
     Ok(())
@@ -291,19 +296,45 @@ fn status() -> Result<(), Failure> {
 /// holds, used when the service is not running and so not keeping `status` current.
 fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus]) -> Vec<String> {
     let mut lines = Vec::new();
-    let merges = match status {
+    // Each merge with the label of its last error, which differs when it comes from the
+    // service's record and not from this read
+    let merges: Vec<(&state::MergeStatus, Option<(&str, &str)>)> = match status {
         None => {
             lines.push("rad carry has not run yet. Run `rad carry service install`.".to_owned());
             stored
+                .iter()
+                .map(|merge| (merge, own_error(merge)))
+                .collect()
         }
         Some(status) if status.is_stale(now) => {
             lines.push(format!(
                 "rad carry is not running (last seen {}). Run `rad carry service install`.",
                 state::utc(status.updated)
             ));
+            // The fresh judgement stands, but the last diagnosis the service recorded for the
+            // same merge (a failed push, a failed fetch) is what the user needs to see
             stored
+                .iter()
+                .map(|merge| {
+                    let recorded = status
+                        .merges
+                        .iter()
+                        .find(|old| {
+                            (&old.rid, &old.patch, &old.carrier)
+                                == (&merge.rid, &merge.patch, &merge.carrier)
+                        })
+                        .and_then(|old| old.last_error.as_deref());
+                    let error = own_error(merge)
+                        .or(recorded.map(|error| ("last error (when rad carry last ran)", error)));
+                    (merge, error)
+                })
+                .collect()
         }
-        Some(status) => &status.merges,
+        Some(status) => status
+            .merges
+            .iter()
+            .map(|merge| (merge, own_error(merge)))
+            .collect(),
     };
     if let Some(status) = status
         && !status.problems.is_empty()
@@ -317,30 +348,35 @@ fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus
     }
     let waiting: Vec<_> = merges
         .iter()
-        .filter(|merge| merge.state == "waiting")
+        .filter(|(merge, _)| merge.state == "waiting")
         .collect();
     lines.push(match waiting.len() {
         0 => "No merges waiting to land.".to_owned(),
         1 => "1 merge waiting:".to_owned(),
         count => format!("{count} merges waiting:"),
     });
-    for merge in &waiting {
+    for (merge, error) in &waiting {
         let next = merge
             .next_try
             .map(|at| format!(", next try in {} min", minutes_until(at)))
             .unwrap_or_default();
         lines.push(format!("  {}{next}", merge.message));
-        if let Some(last_error) = &merge.last_error {
-            lines.push(format!(
-                "    last error: {}",
-                last_error.replace('\n', "\n    ")
-            ));
+        if let Some((label, error)) = error {
+            lines.push(format!("    {label}: {}", error.replace('\n', "\n    ")));
         }
     }
-    for merge in merges.iter().filter(|merge| merge.state != "waiting") {
+    for (merge, _) in merges.iter().filter(|(merge, _)| merge.state != "waiting") {
         lines.push(format!("  {}", merge.message));
     }
     lines
+}
+
+/// The merge's own last error, labelled for a line that reflects the latest read.
+fn own_error(merge: &state::MergeStatus) -> Option<(&str, &str)> {
+    merge
+        .last_error
+        .as_deref()
+        .map(|error| ("last error", error))
 }
 
 fn log() -> Result<(), Failure> {
@@ -388,17 +424,26 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_service_shows_the_merges_storage_holds_that_it_never_judged() {
+    fn report_over_a_stale_status_shows_stored_merges_with_the_last_recorded_error() {
+        let mut recorded = merge("R1 of patch x: waiting for a fetch");
+        recorded.last_error = Some("push refused".to_owned());
+        let mut gone = merge("R1 of patch y: waiting for a fetch");
+        gone.patch = "q".to_owned();
+        gone.last_error = Some("gone error".to_owned());
         let status = state::Status {
             updated: 1_000,
             is_node_running: true,
             problems: Vec::new(),
-            merges: Vec::new(),
+            merges: vec![recorded, gone],
         };
         let now = 1_000 + 4 * state::HEARTBEAT.as_secs();
-        let lines = report(Some(&status), now, &[merge("R1 of patch x: can land")]);
+        let lines = report(Some(&status), now, &[merge("R1 of patch x: ready")]);
         assert!(lines[0].starts_with("rad carry is not running"));
         assert!(lines.contains(&"1 merge waiting:".to_owned()));
-        assert!(lines.contains(&"  R1 of patch x: can land".to_owned()));
+        assert!(lines.contains(&"  R1 of patch x: ready".to_owned()));
+        assert!(
+            lines.contains(&"    last error (when rad carry last ran): push refused".to_owned())
+        );
+        assert!(!lines.iter().any(|line| line.contains("gone error")));
     }
 }

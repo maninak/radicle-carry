@@ -301,18 +301,10 @@ impl Service {
             if found.contains_key(&patch) {
                 continue;
             }
-            let message = held_back_message(&carrier, patch, rid);
             self.record(
                 Key { rid, patch },
                 carried,
-                Outcome {
-                    state: State::Refused,
-                    level: Level::Error,
-                    message,
-                    error: None,
-                    retry: Retry::No,
-                    landing: Mark::None,
-                },
+                held_back_outcome(&carrier, patch, rid),
                 0,
             );
         }
@@ -466,23 +458,13 @@ impl Service {
         });
         match verdict {
             Ok(Verdict::Land) => Some(self.land(rid, carried, &name)),
-            Ok(Verdict::Wait(wait)) => {
-                let message = match (&about.canonical_error, wait) {
-                    // The read failure is the reason, so it goes into the log line itself
-                    (Some(error), Wait::NoBase) => {
-                        format!("{name}: {} ({error})", wait_message(wait, rid))
-                    }
-                    _ => format!("{name}: {}", wait_message(wait, rid)),
-                };
-                let level = match wait {
-                    Wait::NoBase => Level::Error,
-                    _ => Level::Info,
-                };
-                Some(Outcome {
-                    level,
-                    ..Outcome::wait(message, fetch_error, Retry::Backoff)
-                })
-            }
+            Ok(Verdict::Wait(wait)) => Some(wait_outcome(
+                wait,
+                &name,
+                rid,
+                about.canonical_error.as_deref(),
+                fetch_error,
+            )),
             Ok(verdict) => Some(Outcome::settled(&verdict, &name)),
             Err(err) => Some(Outcome::error(&err, Retry::Backoff)),
         }
@@ -705,6 +687,42 @@ fn discover(
     })
 }
 
+/// The outcome of a rule wait, as the line and level the log gives it.
+fn wait_outcome(
+    wait: Wait,
+    name: &str,
+    rid: RepoId,
+    canonical_error: Option<&str>,
+    fetch_error: Option<String>,
+) -> Outcome {
+    let message = match (canonical_error, wait) {
+        // The read failure is the reason, so it goes into the line itself
+        (Some(error), Wait::NoBase) => {
+            format!("{name}: {} ({error})", wait_message(wait, rid))
+        }
+        _ => format!("{name}: {}", wait_message(wait, rid)),
+    };
+    let level = match wait {
+        Wait::NoBase => Level::Error,
+        _ => Level::Info,
+    };
+    Outcome {
+        level,
+        ..Outcome::wait(message, fetch_error, Retry::Backoff)
+    }
+}
+
+fn held_back_outcome(carrier: &Carrier, patch: PatchId, rid: RepoId) -> Outcome {
+    Outcome {
+        state: State::Refused,
+        level: Level::Error,
+        message: held_back_message(carrier, patch, rid),
+        error: None,
+        retry: Retry::No,
+        landing: Mark::None,
+    }
+}
+
 fn held_back_message(carrier: &Carrier, patch: PatchId, rid: RepoId) -> String {
     format!(
         "{}: a Merge of patch {} in {rid} is held back, because a forgotten Grove's history holds it. If you signed it on a listed Grove, sign it again there to land it.",
@@ -724,6 +742,8 @@ enum Local {
         scope: rule::Scope,
         name: String,
         verdict: Verdict<Oid>,
+        /// Why the canonical head could not be read, for the `no-base` wait's line.
+        canonical_error: Option<String>,
     },
 }
 
@@ -750,6 +770,7 @@ fn judge_local(profile: &Profile, rid: RepoId, carried: &Carried, from: &str) ->
                 scope,
                 name,
                 verdict,
+                canonical_error: about.canonical_error,
             }
         }
         Ok(Verdict::Held) => Local::Settled(held(profile, rid, &name)),
@@ -789,14 +810,7 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
             if found.found.contains_key(patch) {
                 continue;
             }
-            let outcome = Outcome {
-                state: State::Refused,
-                level: Level::Error,
-                message: held_back_message(carrier, *patch, rid),
-                error: None,
-                retry: Retry::No,
-                landing: Mark::None,
-            };
+            let outcome = held_back_outcome(carrier, *patch, rid);
             merges.push(status(*patch, carried.carrier, &outcome));
         }
         for (patch, (carried, carrier)) in &found.found {
@@ -808,13 +822,25 @@ pub fn stored_merges(profile: &Profile, errors: &mut Vec<String>) -> Vec<MergeSt
                     scope,
                     name,
                     verdict,
-                } => match rule::judge_before_fetch(Listing::Listed, scope) {
-                    Some(wait) => Outcome::wait(
+                    canonical_error,
+                } => match (rule::judge_before_fetch(Listing::Listed, scope), verdict) {
+                    (Some(wait), _) => Outcome::wait(
                         format!("{name}: {}", wait_message(wait, rid)),
                         None,
                         Retry::Backoff,
                     ),
-                    None => Outcome::settled(&verdict, &name),
+                    (None, Verdict::Wait(wait)) => {
+                        wait_outcome(wait, &name, rid, canonical_error.as_deref(), None)
+                    }
+                    // Storage alone says it could land. The service still fetches first, and
+                    // that may find a newer revision or no node to fetch from.
+                    (None, _) => Outcome::wait(
+                        format!(
+                            "{name}: ready, lands when rad carry runs unless a fetch finds a newer revision"
+                        ),
+                        None,
+                        Retry::Backoff,
+                    ),
                 },
             };
             if outcome.state != State::Done {
