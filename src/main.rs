@@ -709,6 +709,7 @@ fn status() -> Result<ExitCode, Failure> {
             unit: service::unit_from_env(),
             is_node_down: node::running(&profile).is_none(),
             has_key: profile.signer().is_ok(),
+            key_problem: service::key_problem_from_env(&profile),
             errors: &errors,
         },
     );
@@ -745,7 +746,7 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         && env::var_os("SSH_AUTH_SOCK").is_none()
         && env::var_os("RAD_PASSPHRASE").is_none()
     {
-        let message = match view::key_fix(service::unit_from_env()) {
+        let message = match view::key_fix(service::unit_from_env(), service::key_problem_from_env(profile)) {
             view::KeyFix::Command(_) => "There is no key to sign with. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth".to_owned(),
             view::KeyFix::Instruction(step) => format!("There is no key to sign with. {step}"),
         };

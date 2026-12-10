@@ -12,14 +12,29 @@ let
   cfg = config.services.radicle.carry;
   node = config.systemd.services.radicle-node.serviceConfig;
   radHome = "/var/lib/radicle";
-  # The name `services.radicle` gives the private key's credential
+  # The names `services.radicle` gives the private key's and its passphrase's credentials
   keyCredential = "dev.radicle.node.secret";
-  # An ImportCredential or LoadCredential entry that yields the key: `name` or `name:source`
-  isKeyCredential =
-    entry:
-    entry == keyCredential
-    || lib.hasPrefix "${keyCredential}:" entry
-    || lib.hasSuffix ":${keyCredential}" entry;
+  passphraseCredential = "dev.radicle.node.passphrase";
+  # Whether an ImportCredential or LoadCredential entry (`name` or `name:source`) yields `credential`
+  yields =
+    credential: entry:
+    entry == credential
+    || lib.hasPrefix "${credential}:" entry
+    || lib.hasSuffix ":${credential}" entry;
+  isKeyCredential = yields keyCredential;
+  isPassphraseCredential = yields passphraseCredential;
+  # Hands the passphrase credential on as `RAD_PASSPHRASE`, which is where the radicle crate
+  # reads it, then becomes `rad-carry run`. `read -d ""` keeps the bytes as they are, as the node
+  # does when it reads the same file. With no credential the key is taken as unencrypted.
+  start = pkgs.writeShellScript "rad-carry-start" ''
+    pass="''${CREDENTIALS_DIRECTORY:-/nonexistent}/${passphraseCredential}"
+    if [ -f "$pass" ]; then
+      IFS= read -r -d "" RAD_PASSPHRASE < "$pass" || true
+      # An empty one is no passphrase, as the radicle crate takes it
+      if [ -n "$RAD_PASSPHRASE" ]; then export RAD_PASSPHRASE; else unset RAD_PASSPHRASE; fi
+    fi
+    exec ${lib.getExe cfg.package} run
+  '';
   systemctl = lib.getExe' config.systemd.package "systemctl";
   # Runs `rad-carry` in the namespaces of `rad-carry.service`, which holds the profile's files
   # (`services.radicle` mounts config.json and the public key into its own units only, so the
@@ -34,7 +49,11 @@ let
     }}
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
-      echo "rad-carry.service is not running. Start radicle-node.service, which starts it, or read journalctl -u rad-carry." >&2
+      if ${systemctl} is-active --quiet radicle-node.service; then
+        echo "rad-carry.service is not running. Run: sudo systemctl restart rad-carry. To see why it stopped: journalctl -u rad-carry" >&2
+      else
+        echo "rad-carry.service is not running, because radicle-node.service is not. Run: sudo systemctl start radicle-node. To see why it stopped: journalctl -u radicle-node" >&2
+      fi
       exit 1
     fi
     exec ${lib.getExe' pkgs.util-linux "nsenter"} -a \
@@ -65,8 +84,10 @@ in
         Run it while `rad-carry.service` is running. The list lives in `${radHome}/carry`, and
         `rad-carry-system list` and `rad-carry-system forget <NID>` read and change it.
 
-        The node's key must not be protected by a passphrase. This module does not pass the
-        passphrase `services.radicle` hands the node on to the service yet.
+        The key's passphrase, if it has one, is the credential `services.radicle` gives the node
+        (`dev.radicle.node.passphrase`, or the name `privateKeyPassphrase` sets). The service gets the same
+        credential and passes it to `rad-carry` as `RAD_PASSPHRASE`. With no such credential the key
+        is taken as unencrypted.
       '';
     };
 
@@ -110,19 +131,22 @@ in
         RAD_CARRY_SYSTEM_UNIT = "1";
       };
       serviceConfig = {
-        ExecStart = utils.escapeSystemdExecArgs [
-          (lib.getExe cfg.package)
-          "run"
-        ];
+        ExecStart = utils.escapeSystemdExecArgs [ start ];
         User = config.users.users.radicle.name;
         Group = config.users.groups.radicle.name;
+        # The journal names the process, which is now the start script's store path
+        SyslogIdentifier = "rad-carry";
         Restart = "on-failure";
         RestartSec = "30";
         # The node gets its private key as a credential and never finds it in its home, so the
         # run takes the same credential and mounts it where rad-carry reads the key. Only that
-        # one, not the key's passphrase the node also imports.
-        ImportCredential = lib.filter isKeyCredential (node.ImportCredential or [ ]);
-        LoadCredential = lib.filter isKeyCredential (node.LoadCredential or [ ]);
+        # one and the passphrase credential, which `start` hands on, and no other the node imports.
+        ImportCredential = lib.filter (e: isKeyCredential e || isPassphraseCredential e) (
+          node.ImportCredential or [ ]
+        );
+        LoadCredential = lib.filter (e: isKeyCredential e || isPassphraseCredential e) (
+          node.LoadCredential or [ ]
+        );
         # A tmpfs under keys/, so the mount point for the key is made there and not as an empty
         # file in the node's home, where `rad` would take it for a broken key
         TemporaryFileSystem = [ "${radHome}/keys" ];

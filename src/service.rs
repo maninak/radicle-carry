@@ -5,7 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use radicle::Profile;
+
 use crate::error::{Context as _, Error};
+use crate::view::KeyProblem;
 
 const UNIT: &str = include_str!("../packaging/systemd/rad-carry.service");
 const UNIT_NAME: &str = "rad-carry.service";
@@ -186,6 +189,17 @@ pub fn has_key_source_from_env() -> Option<bool> {
         .ok()
         .filter(|output| output.status.success())?;
     Some(has_key_source(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Why `profile` has no signer, from the keystore and whether `RAD_PASSPHRASE` is set, which is
+/// how the NixOS unit hands on the passphrase credential.
+pub fn key_problem_from_env(profile: &Profile) -> KeyProblem {
+    let has_passphrase = env::var_os("RAD_PASSPHRASE").is_some_and(|value| !value.is_empty());
+    match (profile.keystore.is_encrypted(), has_passphrase) {
+        (Ok(true), false) => KeyProblem::NeedsPassphrase,
+        (Ok(true), true) => KeyProblem::WrongPassphrase,
+        _ => KeyProblem::Absent,
+    }
 }
 
 /// Whether `show-environment`'s output names an ssh agent socket or a passphrase.

@@ -75,13 +75,30 @@ pub fn rad_command(unit: Unit, args: &str) -> String {
 
 /// What to do when there is no key to sign with. `rad auth` makes a key for a user's own
 /// profile, but under the NixOS module the node takes its key from `services.radicle`.
-pub fn key_fix(unit: Unit) -> KeyFix {
+pub fn key_fix(unit: Unit, problem: KeyProblem) -> KeyFix {
     match unit {
-        Unit::System => {
-            KeyFix::Instruction("Set services.radicle's privateKeyFile to your key and rebuild")
-        }
+        Unit::System => KeyFix::Instruction(match problem {
+            KeyProblem::Absent => "Set services.radicle's privateKey to your key and rebuild",
+            KeyProblem::NeedsPassphrase => {
+                "Your key has a passphrase and no credential holds it. Store it as the systemd credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
+            }
+            KeyProblem::WrongPassphrase => {
+                "The passphrase does not unlock your key. Correct the credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
+            }
+        }),
         Unit::Missing | Unit::TiedToNode | Unit::AtLogin => KeyFix::Command("rad auth"),
     }
+}
+
+/// Why there is no key to sign with, which decides what a hint tells the user to set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyProblem {
+    /// There is no key, or it cannot be read.
+    Absent,
+    /// The key is protected by a passphrase and none reached this process.
+    NeedsPassphrase,
+    /// The key is protected by a passphrase and the one given does not unlock it.
+    WrongPassphrase,
 }
 
 /// The fix for a missing key: a command to copy, or a step that is no command.
@@ -116,6 +133,8 @@ pub struct StatusInput<'a> {
     pub is_node_down: bool,
     /// Whether this shell can reach the key.
     pub has_key: bool,
+    /// Why not, when it cannot.
+    pub key_problem: KeyProblem,
     /// What reading storage could not read.
     pub errors: &'a [String],
 }
@@ -567,7 +586,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     // This shell's environment, not the service's, which may differ. A running service says
     // on each merge's line when it waits for the key.
     if service != Service::Running && !input.has_key {
-        let (notes, commands) = match key_fix(input.unit) {
+        let (notes, commands) = match key_fix(input.unit, input.key_problem) {
             KeyFix::Command(command) => (
                 vec!["The service checks its own environment.".to_owned()],
                 vec![command.to_owned()],
@@ -812,6 +831,7 @@ mod tests {
             unit: Unit::AtLogin,
             is_node_down: false,
             has_key: true,
+            key_problem: KeyProblem::Absent,
             errors: &[],
         }
     }
@@ -950,7 +970,12 @@ mod tests {
             1,
             "{text}"
         );
-        assert!(text.contains("services.radicle's privateKeyFile"), "{text}");
+        assert!(text.contains("services.radicle's privateKey to"), "{text}");
+        assert!(!text.contains("privateKeyFile"), "{text}");
+        down.key_problem = KeyProblem::NeedsPassphrase;
+        let locked = status_of(&down).lines.join("\n");
+        assert!(locked.contains("privateKeyPassphrase"), "{locked}");
+        assert!(!locked.contains("privateKey to"), "{locked}");
         assert!(text.contains("sudo rad-carry-system add <NID> --name <name>"));
         for user_setup in [
             "systemctl --user",

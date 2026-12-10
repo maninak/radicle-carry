@@ -487,19 +487,20 @@ impl Service {
 
     fn land(&self, rid: RepoId, carried: &Carried, name: &Name) -> Outcome {
         if let Err(error) = self.profile.signer() {
-            let (line, said) = match view::key_fix(self.unit) {
-                view::KeyFix::Command(command) => (
-                    format!("{name}: waiting for the key. Run {command}."),
-                    said(name, "Waiting for the key", Some(command)),
-                ),
-                view::KeyFix::Instruction(step) => (
-                    format!("{name}: waiting for the key. {step}."),
-                    Said {
-                        is_user_needed: true,
-                        ..said(name, &format!("Waiting for the key. {step}"), None)
-                    },
-                ),
-            };
+            let (line, said) =
+                match view::key_fix(self.unit, service::key_problem_from_env(&self.profile)) {
+                    view::KeyFix::Command(command) => (
+                        format!("{name}: waiting for the key. Run {command}."),
+                        said(name, "Waiting for the key", Some(command)),
+                    ),
+                    view::KeyFix::Instruction(step) => (
+                        format!("{name}: waiting for the key. {step}."),
+                        Said {
+                            is_user_needed: true,
+                            ..said(name, &format!("Waiting for the key. {step}"), None)
+                        },
+                    ),
+                };
             return Outcome::wait(line, said, Some(error.to_string()), Retry::Backoff);
         }
         // The node is asked again right before the write, as the fetch may have taken a while
