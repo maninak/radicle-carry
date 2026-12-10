@@ -1,4 +1,4 @@
-grove-commit: fix rounds on feat/carrier-merge-p1, not yet on master (fixups atop 4f5f2763c up to cda16ede4, refresh once it lands)
+grove-commit: bb5b6264a97086c167aa3b1de837018b361f72a9
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
 sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
 
