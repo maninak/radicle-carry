@@ -107,6 +107,7 @@ jobs:
           cp "$binary" "dist/$name/"
           cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           cp -R packaging/generated "dist/$name/generated"
+          rm "dist/$name/generated/changelog.Debian"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           artifact="$name.tar.gz"
           rm -rf "dist/$name"

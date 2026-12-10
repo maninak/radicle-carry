@@ -39,10 +39,9 @@ package() {
   install -Dm644 LICENSE-MIT "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE-APACHE"
   install -Dm644 README.md "\$pkgdir/usr/share/doc/\$pkgname/README.md"
-  [ -f generated/rad-carry.1 ] && install -Dm644 generated/rad-carry.1 "\$pkgdir/usr/share/man/man1/rad-carry.1"
-  [ -f generated/rad-carry.bash ] && install -Dm644 generated/rad-carry.bash "\$pkgdir/usr/share/bash-completion/completions/rad-carry"
-  [ -f generated/_rad-carry ] && install -Dm644 generated/_rad-carry "\$pkgdir/usr/share/zsh/site-functions/_rad-carry"
-  [ -f generated/rad-carry.fish ] && install -Dm644 generated/rad-carry.fish "\$pkgdir/usr/share/fish/vendor_completions.d/rad-carry.fish"
-  true
+  install -Dm644 generated/rad-carry.1 "\$pkgdir/usr/share/man/man1/rad-carry.1"
+  install -Dm644 generated/rad-carry.bash "\$pkgdir/usr/share/bash-completion/completions/rad-carry"
+  install -Dm644 generated/_rad-carry "\$pkgdir/usr/share/zsh/site-functions/_rad-carry"
+  install -Dm644 generated/rad-carry.fish "\$pkgdir/usr/share/fish/vendor_completions.d/rad-carry.fish"
 }
 EOF

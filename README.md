@@ -34,7 +34,9 @@ For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs 
 
 ```nix
 {
+  # TODO: the repository is not decided. Set this URL before the first publication.
   inputs.rad-carry.url = "github:maninak/rad-carry"; # add /v<version> to pin a release
+  inputs.rad-carry.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { nixpkgs, rad-carry, ... }: {
     nixosConfigurations.seed = nixpkgs.lib.nixosSystem {
@@ -62,7 +64,18 @@ sudo rad-carry-system list
 sudo rad-carry-system forget z6Mk<your carrier's NID>
 ```
 
-`rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service. The service and `rad-carry-system` set `RAD_CARRY_SYSTEM_UNIT=1`, which makes every hint name the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`) and point a missing key at `services.radicle`'s `privateKey`, or at `privateKeyPassphrase` when the key has a passphrase and none reached the service. `rad-carry-system status` does not judge the key itself, because it does not run with the service's passphrase. A key the service cannot use stops the service, and `journalctl -u rad-carry` says why.
+`rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service, and every hint names the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`). When the service starts, and for each merge that waits on it, a key it cannot use is logged with the fix in `journalctl -u rad-carry`. `rad-carry-system status` does not judge the key itself, because it does not run with the service's passphrase. `sudo systemctl stop rad-carry` stops it only until the node next starts. To turn it off, set `services.radicle.carry.enable = false` and rebuild.
+
+To forget a lost carrier, stop the node first, so nothing it signs lands meanwhile. The service still has to run for `rad-carry-system` to work, and it writes nothing while the node is stopped:
+
+```sh
+sudo systemctl stop radicle-node            # rad-carry stops with it
+sudo systemctl start rad-carry              # alone: it is ordered after the node, not tied to it, so the node stays down
+sudo rad-carry-system forget z6Mk<the lost carrier's NID>
+sudo systemctl start radicle-node
+```
+
+The VM test (`nix/module-test.nix`) does not yet cover landing a merge under the module.
 
 ## Usage
 

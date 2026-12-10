@@ -42,6 +42,7 @@ let
   # host's `/var/lib/radicle` has neither). The same idea as nixpkgs' `rad-system`, which enters
   # the node's namespaces, but the node's are a chroot without rad-carry in it.
   rad-carry-system = pkgs.writeShellScriptBin "rad-carry-system" ''
+    [ "$(id -u)" = 0 ] || { echo "Run it with sudo: sudo rad-carry-system ..." >&2; exit 1; }
     set -o allexport
     ${lib.toShellVars {
       RAD_HOME = radHome;
@@ -50,7 +51,12 @@ let
     }}
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
-      if ${systemctl} is-active --quiet radicle-node.service; then
+      if [ "''${1:-}" = forget ]; then
+        # A carrier is forgotten while the node is stopped, so the node cannot fetch what it
+        # signs in the meantime. The service alone, started beside the stopped node, holds the
+        # namespaces this command enters and lands nothing.
+        echo "rad-carry.service is not running. To forget a carrier safely: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system forget ..., then sudo systemctl start radicle-node" >&2
+      elif ${systemctl} is-active --quiet radicle-node.service; then
         echo "rad-carry.service is not running. Run: sudo systemctl restart rad-carry. To see why it stopped: journalctl -u rad-carry" >&2
       else
         echo "rad-carry.service is not running, because radicle-node.service is not. Run: sudo systemctl start radicle-node. To see why it stopped: journalctl -u radicle-node" >&2
@@ -114,7 +120,10 @@ in
       }
     ];
 
-    environment.systemPackages = [ rad-carry-system ];
+    environment.systemPackages = [
+      cfg.package
+      rad-carry-system
+    ];
 
     systemd.services.rad-carry = {
       description = "Land the changes signed on your carrier nodes";
@@ -159,9 +168,15 @@ in
         TemporaryFileSystem = [ "${radHome}/keys" ];
         # `services.radicle` mounts config.json and the public key into the node's own
         # namespace only, so without the same mounts there is no profile to load
-        BindReadOnlyPaths = (node.BindReadOnlyPaths or [ ]) ++ [
-          "/run/credentials/rad-carry.service/${keyCredential}:${radHome}/keys/radicle"
-        ];
+        # The key's leading `-` lets the service start without the credential and print
+        # rad-carry's own hint for the missing key, instead of systemd failing the mount
+        BindReadOnlyPaths =
+          lib.filter (
+            e: lib.hasSuffix ":${radHome}/config.json" e || lib.hasSuffix ":${radHome}/keys/radicle.pub" e
+          ) (node.BindReadOnlyPaths or [ ])
+          ++ [
+            "-/run/credentials/rad-carry.service/${keyCredential}:${radHome}/keys/radicle"
+          ];
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectSystem = "strict";

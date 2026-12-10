@@ -1,6 +1,7 @@
 # Boots a node run by nixpkgs' `services.radicle` with `services.radicle.carry`, and checks the
 # service is tied to the node, starts and stops with it, and loads the node's profile with the
 # key the node holds only as a systemd credential, with the key plain and with a passphrase.
+# Landing a merge under the module is not covered here yet.
 { pkgs, module }:
 let
   # A throwaway identity for this test alone, made at build time

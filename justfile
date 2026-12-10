@@ -179,7 +179,7 @@ rpm: generated
 
 # Run lintian over the package this repository builds natively
 lint-deb: deb
-    just lint-deb-at target/debian
+    just lint-deb-at {{quote(target_dir / "debian")}}
 
 # The suppressed tags, in order. This package is not uploaded to Debian. A musl build is
 # static by design, and lintian grades that an error on a foreign architecture. A static-pie
@@ -202,6 +202,7 @@ dist target=`rustc -vV | sed -n 's|host: ||p'`: generated
     cp {{quote(target_dir / target / "release" / "rad-carry")}} dist/rad-carry-{{target}}/
     cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE dist/rad-carry-{{target}}/
     cp -R packaging/generated dist/rad-carry-{{target}}/generated
+    rm dist/rad-carry-{{target}}/generated/changelog.Debian
     tar -czf dist/rad-carry-{{target}}.tar.gz -C dist rad-carry-{{target}}
     rm -rf dist/rad-carry-{{target}}
     cd dist && { command -v sha256sum >/dev/null && sha256sum rad-carry-{{target}}.tar.gz || shasum -a 256 rad-carry-{{target}}.tar.gz; } >> sha256sums.txt
@@ -217,6 +218,7 @@ install-local: generated
     # No backticks in this message, because they run as a command, and the natural one here
     # would run `rad carry` against the caller's own node
     @echo "installed; 'rad carry' works once ~/.local/bin is on PATH"
+    @echo "zsh: add ~/.local/share/zsh/site-functions to fpath before compinit (fpath=(~/.local/share/zsh/site-functions \$fpath))"
 
 clean:
     cargo clean

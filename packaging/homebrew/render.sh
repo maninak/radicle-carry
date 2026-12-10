@@ -51,10 +51,10 @@ class RadCarry < Formula
 
   def install
     bin.install "rad-carry"
-    man1.install "generated/rad-carry.1" if File.exist?("generated/rad-carry.1")
-    bash_completion.install "generated/rad-carry.bash" => "rad-carry" if File.exist?("generated/rad-carry.bash")
-    zsh_completion.install "generated/_rad-carry" if File.exist?("generated/_rad-carry")
-    fish_completion.install "generated/rad-carry.fish" if File.exist?("generated/rad-carry.fish")
+    man1.install "generated/rad-carry.1"
+    bash_completion.install "generated/rad-carry.bash" => "rad-carry"
+    zsh_completion.install "generated/_rad-carry"
+    fish_completion.install "generated/rad-carry.fish"
     doc.install "README.md", "SECURITY.md", "CHANGELOG.md"
   end
 

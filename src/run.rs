@@ -132,6 +132,22 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         problems,
     };
     state::log(&service.dir, Level::Info, "rad carry started");
+    // Said once at start and as an error, so a key the service cannot use (a wrong passphrase
+    // most of all, which the start check lets through) shows in the journal before a merge
+    // arrives. It changes nothing else: each merge still waits for the key on its own.
+    if let Err(error) = service.profile.signer() {
+        state::log(
+            &service.dir,
+            Level::Error,
+            &no_key_line(
+                view::key_fix(
+                    service.unit,
+                    service::key_problem_from_env(&service.profile),
+                ),
+                &error.to_string(),
+            ),
+        );
+    }
     // The start pass runs whether or not the node answers, so a merge that arrived while rad
     // carry was down shows as waiting, and the running check alone stops its write
     service.pass_all();
@@ -183,6 +199,15 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         }
         service.write_status();
     }
+}
+
+/// What start logs when the key cannot sign, with the fix a waiting merge names later.
+fn no_key_line(fix: view::KeyFix, error: &str) -> String {
+    let step = match fix {
+        view::KeyFix::Command(command) => format!("Run {command}"),
+        view::KeyFix::Instruction(step) => step.to_owned(),
+    };
+    format!("There is no key to sign with yet, so nothing lands. {step}. ({error})")
 }
 
 /// Forwards the node's events, and says when the node comes and goes.
@@ -1319,6 +1344,19 @@ fn refusal_message(refusal: &Refusal<Oid>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_line_for_a_key_that_cannot_sign_carries_its_fix_and_cause() {
+        let wrong = view::key_fix(Unit::System, view::KeyProblem::WrongPassphrase);
+        let line = no_key_line(wrong, "unlock failed");
+        assert!(line.contains("does not unlock your key"), "{line}");
+        assert!(line.ends_with("(unlock failed)"), "{line}");
+        let line = no_key_line(
+            view::key_fix(Unit::AtLogin, view::KeyProblem::Absent),
+            "none",
+        );
+        assert!(line.contains("Run rad auth."), "{line}");
+    }
 
     #[test]
     fn under_the_nixos_module_a_wait_names_the_nixos_commands() {

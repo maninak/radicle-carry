@@ -16,7 +16,7 @@ Nothing here has run, because nothing of rad-carry is published. Every channel b
 | Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |
 | AUR | Template only, needs an AUR account and repository | `packaging/aur/render.sh` |
 
-There is no Windows or FreeBSD build, because the service is a systemd or launchd user unit and the node is reached on a unix control socket. The man page and the bash, zsh and fish completions come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs (in a `generated/` folder), Homebrew, the AUR package and `just install-local` install or ship them.
+There is no Windows or FreeBSD build, because the service is a systemd or launchd user unit and the node is reached on a unix control socket. The man page and the bash, zsh and fish completions (for `rad-carry`, the binary `rad carry` runs, since `rad carry <TAB>` is rad's own completion) come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs (in a `generated/` folder), Homebrew, the AUR package and `just install-local` install or ship them.
 
 ## The generated files
 
