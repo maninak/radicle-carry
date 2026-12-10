@@ -267,50 +267,80 @@ fn status() -> Result<(), Failure> {
     if config.carriers.is_empty() {
         println!("No Groves listed. Run `rad carry add <NID>`.");
     }
-    let Some(status) = state::read_status(&dir) else {
-        println!("rad carry has not run yet. Run `rad carry service install`.");
-        return Ok(());
+    let status = state::read_status(&dir);
+    let now = state::now();
+    // The service's own record carries its retry times, but it only reflects what the service
+    // last judged. With none running, storage is read afresh with the service's judgement.
+    let stored = if status.as_ref().is_some_and(|status| !status.is_stale(now)) {
+        Vec::new()
+    } else {
+        let mut errors = Vec::new();
+        let merges = run::stored_merges(&profile, &mut errors);
+        for error in errors {
+            println!("{error}");
+        }
+        merges
     };
-    if status.is_stale(state::now()) {
-        println!(
-            "rad carry is not running (last seen {}). Run `rad carry service install`.",
-            state::utc(status.updated)
-        );
+    for line in report(status.as_ref(), now, &stored) {
+        println!("{line}");
     }
-    if !status.problems.is_empty() {
-        println!("Landings that went wrong, until the next clean landing in that repository:");
+    Ok(())
+}
+
+/// The lines `rad carry status` prints below the node and key checks. `stored` is what storage
+/// holds, used when the service is not running and so not keeping `status` current.
+fn report(status: Option<&state::Status>, now: u64, stored: &[state::MergeStatus]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let merges = match status {
+        None => {
+            lines.push("rad carry has not run yet. Run `rad carry service install`.".to_owned());
+            stored
+        }
+        Some(status) if status.is_stale(now) => {
+            lines.push(format!(
+                "rad carry is not running (last seen {}). Run `rad carry service install`.",
+                state::utc(status.updated)
+            ));
+            stored
+        }
+        Some(status) => &status.merges,
+    };
+    if let Some(status) = status
+        && !status.problems.is_empty()
+    {
+        lines.push(
+            "Landings that went wrong, until the next clean landing in that repository:".to_owned(),
+        );
         for problem in &status.problems {
-            println!("  {}", problem.message);
+            lines.push(format!("  {}", problem.message));
         }
     }
-    let waiting: Vec<_> = status
-        .merges
+    let waiting: Vec<_> = merges
         .iter()
         .filter(|merge| merge.state == "waiting")
         .collect();
-    match waiting.len() {
-        0 => println!("No merges waiting."),
-        1 => println!("1 merge waiting:"),
-        count => println!("{count} merges waiting:"),
-    }
+    lines.push(match waiting.len() {
+        0 => "No merges waiting to land.".to_owned(),
+        1 => "1 merge waiting:".to_owned(),
+        count => format!("{count} merges waiting:"),
+    });
     for merge in &waiting {
         let next = merge
             .next_try
             .map(|at| format!(", next try in {} min", minutes_until(at)))
             .unwrap_or_default();
-        println!("  {}{next}", merge.message);
+        lines.push(format!("  {}{next}", merge.message));
         if let Some(last_error) = &merge.last_error {
-            println!("    last error: {}", last_error.replace('\n', "\n    "));
+            lines.push(format!(
+                "    last error: {}",
+                last_error.replace('\n', "\n    ")
+            ));
         }
     }
-    for merge in status
-        .merges
-        .iter()
-        .filter(|merge| merge.state != "waiting")
-    {
-        println!("  {}", merge.message);
+    for merge in merges.iter().filter(|merge| merge.state != "waiting") {
+        lines.push(format!("  {}", merge.message));
     }
-    Ok(())
+    lines
 }
 
 fn log() -> Result<(), Failure> {
@@ -339,4 +369,36 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn merge(message: &str) -> state::MergeStatus {
+        state::MergeStatus {
+            rid: "rad:z".to_owned(),
+            patch: "p".to_owned(),
+            carrier: "n".to_owned(),
+            state: "waiting".to_owned(),
+            message: message.to_owned(),
+            next_try: None,
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn a_stopped_service_shows_the_merges_storage_holds_that_it_never_judged() {
+        let status = state::Status {
+            updated: 1_000,
+            is_node_running: true,
+            problems: Vec::new(),
+            merges: Vec::new(),
+        };
+        let now = 1_000 + 4 * state::HEARTBEAT.as_secs();
+        let lines = report(Some(&status), now, &[merge("R1 of patch x: can land")]);
+        assert!(lines[0].starts_with("rad carry is not running"));
+        assert!(lines.contains(&"1 merge waiting:".to_owned()));
+        assert!(lines.contains(&"  R1 of patch x: can land".to_owned()));
+    }
 }
