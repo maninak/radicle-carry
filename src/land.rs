@@ -68,10 +68,10 @@ fn branch_ref(user: &PublicKey, branch: &Qualified) -> String {
     format!("refs/namespaces/{user}/{branch}")
 }
 
-/// git with every inherited `GIT_*` variable removed, because one such as `GIT_NAMESPACE` or
-/// `GIT_OBJECT_DIRECTORY` would point the write somewhere this code never checks. Callers set
-/// the ones they mean.
-fn git() -> Command {
+/// git with the inherited environment minus every `GIT_*` variable, because one such as
+/// `GIT_NAMESPACE` or `GIT_OBJECT_DIRECTORY` would point the write somewhere this code never
+/// checks. Callers set the ones they mean.
+fn git_from_env() -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
@@ -94,7 +94,7 @@ fn scratch(carry_dir: &Path, rid: &RepoId, storage: &Path, branch: &str) -> Resu
         .join(urn.trim_start_matches("rad:"));
     if !dir.join("HEAD").exists() {
         fs::create_dir_all(&dir).context("creating the scratch repo")?;
-        let status = git()
+        let status = git_from_env()
             .args(["init", "--bare", "--quiet", "--initial-branch", branch])
             .arg(&dir)
             .status()
@@ -166,7 +166,7 @@ pub fn land(
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
     // Hooks and push signing are off, because a global pre-push hook or a gpg prompt would
     // otherwise run unattended as the user
-    let output = git()
+    let output = git_from_env()
         .args([
             "-c",
             "core.hooksPath=/dev/null",
@@ -324,7 +324,7 @@ pub fn restore_unsigned(
     };
     let script = format!("start\nverify {sigrefs} {expected}\n{update}prepare\ncommit\n");
     // Hooks are off, as for the push, because a reference-transaction hook would run here too
-    let mut child = git()
+    let mut child = git_from_env()
         .args(["-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"])
         .env("GIT_DIR", git_dir)
         .stdin(Stdio::piped())
@@ -344,7 +344,7 @@ pub fn restore_unsigned(
     if output.status.success() {
         return Ok(Restore::Restored);
     }
-    let read = git()
+    let read = git_from_env()
         .args(["rev-parse", "--verify", "--quiet", sigrefs])
         .env("GIT_DIR", git_dir)
         .output()
