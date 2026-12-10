@@ -190,7 +190,7 @@ lint-deb-at dir:
     lintian --suppress-tags initial-upload-closes-no-bugs \
         --suppress-tags statically-linked-binary \
         --suppress-tags shared-library-lacks-prerequisites \
-        {{dir}}/*.deb
+        {{quote(dir)}}/*.deb
 
 # The same layout the `binaries` job archives, so a local tarball and a release one agree.
 

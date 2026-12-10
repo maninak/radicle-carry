@@ -207,7 +207,7 @@ fn no_key_line(fix: view::KeyFix, error: &str) -> String {
         view::KeyFix::Command(command) => format!("Run {command}"),
         view::KeyFix::Instruction(step) => step.to_owned(),
     };
-    format!("There is no key to sign with yet, so nothing lands. {step}. ({error})")
+    format!("The key cannot sign yet, so nothing lands. {step}. ({error})")
 }
 
 /// Forwards the node's events, and says when the node comes and goes.

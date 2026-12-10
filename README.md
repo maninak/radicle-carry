@@ -36,7 +36,7 @@ For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs 
 {
   # TODO: the repository is not decided. Set this URL before the first publication.
   inputs.rad-carry.url = "github:maninak/rad-carry"; # add /v<version> to pin a release
-  inputs.rad-carry.inputs.nixpkgs.follows = "nixpkgs";
+  inputs.rad-carry.inputs.nixpkgs.follows = "nixpkgs"; # drop this line to build the pinned, reproducible binary
 
   outputs = { nixpkgs, rad-carry, ... }: {
     nixosConfigurations.seed = nixpkgs.lib.nixosSystem {
@@ -66,13 +66,20 @@ sudo rad-carry-system forget z6Mk<your carrier's NID>
 
 `rad carry service install` is for a node you run as your own user, and refuses here. `systemctl status rad-carry` shows the service, and every hint names the NixOS command (`sudo systemctl start radicle-node`, `sudo rad-carry-system add ...`). When the service starts, and for each merge that waits on it, a key it cannot use is logged with the fix in `journalctl -u rad-carry`. `rad-carry-system status` does not judge the key itself, because it does not run with the service's passphrase. `sudo systemctl stop rad-carry` stops it only until the node next starts. To turn it off, set `services.radicle.carry.enable = false` and rebuild.
 
-To forget a lost carrier, stop the node first, so nothing it signs lands meanwhile. The service still has to run for `rad-carry-system` to work, and it writes nothing while the node is stopped:
+To forget a lost carrier, run this while `rad-carry.service` runs. It unlists the carrier and unfollows it at once, and the service re-reads the list on every pass:
 
 ```sh
-sudo systemctl stop radicle-node            # rad-carry stops with it
-sudo systemctl start rad-carry              # alone: it is ordered after the node, not tied to it, so the node stays down
+sudo rad-carry-system forget z6Mk<the lost carrier's NID>
+```
+
+Only if `rad-carry.service` is not running, do not restart it first, because it would land a merge before the forget. Stop the node, start `rad-carry` alone (nothing in it starts the node, so the node stays down, and it writes nothing while the node is stopped), forget, start the node, then unfollow, because a forget with the node down leaves the carrier followed:
+
+```sh
+sudo systemctl stop radicle-node
+sudo systemctl start rad-carry
 sudo rad-carry-system forget z6Mk<the lost carrier's NID>
 sudo systemctl start radicle-node
+sudo rad-system unfollow z6Mk<the lost carrier's NID>
 ```
 
 The VM test (`nix/module-test.nix`) does not yet cover landing a merge under the module.

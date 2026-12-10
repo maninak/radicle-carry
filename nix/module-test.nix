@@ -96,5 +96,11 @@ pkgs.testers.runNixOSTest {
     # And a stop of the node stops it, since it writes nothing while the node is stopped
     machine.succeed("systemctl stop radicle-node.service")
     machine.fail("systemctl is-active --quiet rad-carry.service")
+
+    # Started alone, it runs and leaves the node down, since nothing in it starts the node, and
+    # the carrier list still answers there
+    machine.succeed("systemctl start rad-carry.service")
+    machine.fail("systemctl is-active --quiet radicle-node.service")
+    machine.succeed("rad-carry-system list")
   '';
 }
