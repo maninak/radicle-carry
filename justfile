@@ -113,7 +113,8 @@ test:
 # at CHANGELOG.md in the repository when the first publication gives it one.
 
 # `cargo build` writes here, and CARGO_TARGET_DIR moves it, so the recipe asks for the same place
-bin := env("CARGO_TARGET_DIR", "target") / "release" / "rad-carry"
+target_dir := env("CARGO_TARGET_DIR", "target")
+bin := target_dir / "release" / "rad-carry"
 
 # Generate the man page, shell completions and the Debian changelog
 generated: build
@@ -191,16 +192,27 @@ lint-deb-at dir:
         --suppress-tags shared-library-lacks-prerequisites \
         {{dir}}/*.deb
 
+# The same layout the `binaries` job archives, so a local tarball and a release one agree.
+
 # Build the release tarball for one target, as CI does
-dist target=`rustc -vV | sed -n 's|host: ||p'`:
+dist target=`rustc -vV | sed -n 's|host: ||p'`: generated
     cargo build --release --target {{target}}
-    mkdir -p dist
-    tar -czf dist/rad-carry-{{target}}.tar.gz -C target/{{target}}/release rad-carry
+    rm -rf dist/rad-carry-{{target}}
+    mkdir -p dist/rad-carry-{{target}}
+    cp {{quote(target_dir / target / "release" / "rad-carry")}} dist/rad-carry-{{target}}/
+    cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE dist/rad-carry-{{target}}/
+    cp -R packaging/generated dist/rad-carry-{{target}}/generated
+    tar -czf dist/rad-carry-{{target}}.tar.gz -C dist rad-carry-{{target}}
+    rm -rf dist/rad-carry-{{target}}
     cd dist && sha256sum rad-carry-{{target}}.tar.gz >> sha256sums.txt
 
-# Install into ~/.local/bin
-install-local: build
-    install -Dm755 target/release/rad-carry ~/.local/bin/rad-carry
+# Install into ~/.local/bin with completions and the man page
+install-local: generated
+    install -Dm755 {{quote(bin)}} ~/.local/bin/rad-carry
+    install -Dm644 packaging/generated/rad-carry.1 ~/.local/share/man/man1/rad-carry.1
+    install -Dm644 packaging/generated/rad-carry.bash ~/.local/share/bash-completion/completions/rad-carry
+    install -Dm644 packaging/generated/_rad-carry ~/.local/share/zsh/site-functions/_rad-carry
+    install -Dm644 packaging/generated/rad-carry.fish ~/.local/share/fish/vendor_completions.d/rad-carry.fish
     # No backticks in this message, because they run as a command, and the natural one here
     # would run `rad carry` against the caller's own node
     @echo "installed; 'rad carry' works once ~/.local/bin is on PATH"

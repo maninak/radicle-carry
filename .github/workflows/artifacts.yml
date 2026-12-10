@@ -92,6 +92,11 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
+      # The same recipe a local build uses, so a tarball, a .deb and a Homebrew formula agree.
+      # A cross-built binary cannot run here, so this builds a host one from the same commit.
+      - name: Man page and completions
+        run: just generated
+
       - name: Archive
         shell: bash
         run: |
@@ -101,6 +106,7 @@ jobs:
           binary=target/${{ matrix.target }}/release/rad-carry
           cp "$binary" "dist/$name/"
           cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          cp -R packaging/generated "dist/$name/generated"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           artifact="$name.tar.gz"
           rm -rf "dist/$name"
