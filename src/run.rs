@@ -237,7 +237,7 @@ impl Service {
             .min()
     }
 
-    /// The listed Groves and the forgotten ones. A config that fails to read lists none.
+    /// The listed carriers and the forgotten ones. A config that fails to read lists none.
     fn carriers(&self) -> (Vec<Carrier>, Vec<NodeId>) {
         match config::load(&self.dir) {
             Ok(config) => (config.carriers, config.forgotten),
@@ -610,7 +610,7 @@ impl Service {
 
 /// What storage holds for one repo's carried merges.
 struct Discovered {
-    /// One merge per patch, the newest across the listed Groves.
+    /// One merge per patch, the newest across the listed carriers.
     found: BTreeMap<PatchId, (Carried, Carrier)>,
     held_back: BTreeMap<PatchId, (Carried, Carrier)>,
     unlisted: Vec<Carried>,
@@ -630,9 +630,9 @@ fn discover(
 ) -> Option<Discovered> {
     let user = *profile.id();
     let repo = profile.storage.repository(rid).ok()?;
-    // One merge per patch, the newest across the listed Groves. Two Groves often hold the
+    // One merge per patch, the newest across the listed carriers. Two carriers often hold the
     // same Merge, as each COB change takes every tip it saw as a parent, and judging it
-    // once per Grove would restart its backoff on every pass.
+    // once per carrier would restart its backoff on every pass.
     let mut found: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
     let mut held_back: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
     let mut stops = HashMap::new();
@@ -728,13 +728,13 @@ fn held_back_outcome(carrier: &Carrier, patch: PatchId, rid: RepoId) -> Outcome 
 
 fn held_back_message(carrier: &Carrier, patch: PatchId, rid: RepoId) -> String {
     format!(
-        "{}: a Merge of patch {} in {rid} is held back, because a forgotten Grove's history holds it. If you signed it on a listed Grove, sign it again there to land it.",
+        "{}: a Merge of patch {} in {rid} is held back, because a forgotten carrier's history holds it. If you signed it on a listed carrier, sign it again there to land it.",
         from(carrier),
         &patch.to_string()[..8],
     )
 }
 
-/// What storage alone says of one merge from a listed Grove, before any fetch.
+/// What storage alone says of one merge from a listed carrier, before any fetch.
 enum Local {
     /// Not worth a word, as the repo is not seeded or the merge no longer evaluates.
     Drop,
@@ -1057,7 +1057,7 @@ fn wait_message(wait: Wait, rid: RepoId) -> String {
             "waiting, as you have no default branch in {rid} and its canonical head cannot be computed, so there is nothing to fast-forward"
         ),
         Wait::UnlistedCarrier => {
-            "it lands only from a Grove listed with `rad carry add <NID>`".to_owned()
+            "it lands only from a carrier listed with `rad carry add <NID>`".to_owned()
         }
     }
 }

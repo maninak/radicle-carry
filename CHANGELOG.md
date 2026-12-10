@@ -6,4 +6,4 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- The merge step: `rad carry` pushes a merge you signed in Grove on another node as a fast-forward of your default branch, in a repository your node seeds with scope `all`. Nothing of it is published yet.
+- The merge step: `rad carry` pushes a merge you signed on a carrier node as a fast-forward of your default branch, in a repository your node seeds with scope `all`. Nothing of it is published yet.

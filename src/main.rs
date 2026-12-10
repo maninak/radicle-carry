@@ -1,4 +1,4 @@
-//! `rad carry`: lands Radicle merges that a Grove signed with this node's key.
+//! `rad carry`: pushes Radicle changes a carrier node signed with this node's key.
 
 mod carried;
 mod config;
@@ -42,7 +42,7 @@ enum Command {
     Add {
         nid: NodeId,
         /// What the log calls it
-        #[arg(long, default_value = "Grove")]
+        #[arg(long, default_value = "carrier")]
         name: String,
     },
     /// Stop pushing a carrier node's changes, and unfollow it unless you followed it before `add`
@@ -142,7 +142,7 @@ fn add(nid: NodeId, name: String) -> Result<(), Failure> {
         .context("reading the follow policy")?
     {
         return Err(Failure::Refused(format!(
-            "This node blocks {nid}, so rad carry won't list it. If this Grove is yours, run `rad unblock {nid}` first."
+            "This node blocks {nid}, so rad carry won't list it. If this carrier node is yours, run `rad unblock {nid}` first."
         )));
     }
     let was_followed_before = policies
@@ -169,7 +169,7 @@ fn add(nid: NodeId, name: String) -> Result<(), Failure> {
         }
         config::save(&dir, &config).context("writing the carrier list")?;
         return Err(Failure::Error(Error::msg(
-            "following the Grove",
+            "following the carrier",
             err.to_string(),
         )));
     }
@@ -189,7 +189,7 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     let Some(carrier) = config.carrier(&nid).cloned() else {
         return Err(Failure::Refused(format!("{nid} is not listed.")));
     };
-    // Unlisting comes first and needs no node, because it is what stops a lost Grove's merges
+    // Unlisting comes first and needs no node, because it is what stops a lost carrier's merges
     config.carriers.retain(|listed| listed.nid != nid);
     if !config.forgotten.contains(&nid) {
         config.forgotten.push(nid);
@@ -228,7 +228,7 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     {
         drop(policies);
         node.unfollow(nid)
-            .map_err(|err| Error::msg("unfollowing the Grove", err.to_string()))?;
+            .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
         println!("Unfollowed it, as rad carry followed it at `add`.");
     }
     Ok(())
@@ -239,7 +239,7 @@ fn list() -> Result<(), Failure> {
     let config =
         config::load(&config::dir(profile.home.path())).context("reading the carrier list")?;
     if config.carriers.is_empty() {
-        println!("No Groves listed. Run `rad carry add <NID>`.");
+        println!("No carriers listed. Run `rad carry add <NID>`.");
     }
     for carrier in &config.carriers {
         println!(
@@ -272,7 +272,7 @@ fn status() -> Result<(), Failure> {
         );
     }
     if config.carriers.is_empty() {
-        println!("No Groves listed. Run `rad carry add <NID>`.");
+        println!("No carriers listed. Run `rad carry add <NID>`.");
     }
     let status = state::read_status(&dir);
     let now = state::now();

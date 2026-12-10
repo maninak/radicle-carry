@@ -58,7 +58,7 @@ class RadCarry < Formula
     <<~EOS
       Installed on PATH as rad-carry, so `rad carry` works too.
       It runs beside the Radicle CLI's node, which Homebrew does not install.
-      Start with:  rad carry add <the node id of your Grove>
+      Start with:  rad carry add <your carrier node's NID>
     EOS
   end
 

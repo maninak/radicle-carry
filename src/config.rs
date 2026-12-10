@@ -23,7 +23,7 @@ pub enum Error {
     Write { path: PathBuf, source: io::Error },
 }
 
-/// A Grove the user listed with `rad carry add`, whose carried merges may land.
+/// A carrier the user listed with `rad carry add`, whose carried merges may land.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Carrier {
@@ -42,9 +42,9 @@ pub struct Config {
     pub version: u32,
     #[serde(default)]
     pub carriers: Vec<Carrier>,
-    /// Groves `forget` unlisted. A Merge their patch history holds does not land through a
-    /// listed Grove whose later change took it as a parent, as every COB change takes the tips
-    /// it saw. This reads the forgotten Grove's refs as they are now, so a holder of its
+    /// carriers `forget` unlisted. A Merge their patch history holds does not land through a
+    /// listed carrier whose later change took it as a parent, as every COB change takes the tips
+    /// it saw. This reads the forgotten carrier's refs as they are now, so a holder of its
     /// unlock who rewinds them, or copies the Merge into another namespace first, gets past
     /// it. The unlock is the barrier, as the spec's CM-12 says.
     #[serde(default)]

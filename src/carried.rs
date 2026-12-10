@@ -124,11 +124,11 @@ fn merges_by(
 }
 
 /// The user's newest Merge of each patch in `carrier`'s namespace, as heartwood keeps one
-/// Merge per author. The history of every `forgotten` Grove's ref of that patch is not looked
-/// at, so a Merge a forgotten Grove published does not land through a listed one's history.
+/// Merge per author. The history of every `forgotten` carrier's ref of that patch is not looked
+/// at, so a Merge a forgotten carrier published does not land through a listed one's history.
 ///
 /// Also returns the Merges that only the forgotten history kept out, so a Merge the user
-/// signed on a listed Grove that a forgotten one had already seen does not drop out without a
+/// signed on a listed carrier that a forgotten one had already seen does not drop out without a
 /// word. `stops` caches each patch's forgotten history across the carriers of one pass.
 pub fn find(
     repo: &Repository,
@@ -196,7 +196,7 @@ pub fn find(
 pub struct Found {
     /// The newest Merge of each patch.
     pub merges: Vec<Carried>,
-    /// Merges reachable only through a forgotten Grove's history.
+    /// Merges reachable only through a forgotten carrier's history.
     pub held_back: Vec<Carried>,
 }
 
@@ -238,8 +238,8 @@ pub struct UnlistedMemo {
 type Read = (Vec<(NodeId, Oid)>, Option<Carried>);
 
 /// The user's newest Merge of each patch that only namespaces in no list hold, never landed and
-/// read only for `rad carry status` (CM-12). `known` is every listed and forgotten Grove. The
-/// history the user's own patch ref or a forgotten Grove's holds is not looked at.
+/// read only for `rad carry status` (CM-12). `known` is every listed and forgotten carrier. The
+/// history the user's own patch ref or a forgotten carrier's holds is not looked at.
 ///
 /// A Merge's `carrier` is a namespace holding it: one whose patch ref points at the Merge
 /// itself when there is one, as that is the node that published it, else the first that
@@ -325,7 +325,7 @@ fn unlisted_merge(
     Ok(newest)
 }
 
-/// The changes reachable from any `forgotten` Grove's ref of `patch`.
+/// The changes reachable from any `forgotten` carrier's ref of `patch`.
 fn forgotten_changes(
     repo: &Repository,
     patch: &PatchId,
@@ -336,7 +336,7 @@ fn forgotten_changes(
         let tip = match repo.backend.refname_to_id(&patch_ref(nid, patch)) {
             Ok(oid) => Some(oid.into()),
             Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => None,
-            Err(err) => return Err(err).context("reading a forgotten Grove's patch ref"),
+            Err(err) => return Err(err).context("reading a forgotten carrier's patch ref"),
         };
         changes.extend(reachable(repo, tip)?);
     }

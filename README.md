@@ -11,7 +11,7 @@
 A carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
 
 ```sh
-rad carry add z6Mk<your phone Grove's NID> --name Pixel   # list the Grove and follow its NID
+rad carry add z6Mk<your carrier's NID> --name Pixel      # list the carrier and follow its NID
 rad carry service install                                # run it as a systemd user unit
 rad carry                                                # what landed, what waits and why
 ```
@@ -31,9 +31,9 @@ cargo install --locked --path .
 ## Usage
 
 ```
-rad carry add <NID> [--name <name>]   list a Grove, follow its NID, record whether it was followed already
+rad carry add <NID> [--name <name>]   list a carrier, follow its NID, record whether it was followed already
 rad carry forget <NID>                unlist it, and unfollow it unless you followed it before add
-rad carry list                        the listed Groves
+rad carry list                        the listed carriers
 rad carry status                      the node, the merges waiting and why, the next retry (the default)
 rad carry log                         every landing and every error, newest last
 rad carry run                         land merges until stopped (what the service runs)
@@ -46,7 +46,7 @@ A bare `rad carry` prints the status and never lands anything.
 
 A merge lands only when every one of these holds, checked in this order, on a view of the repository fetched after the merge was seen:
 
-1. The merge was signed with your key, and a Grove you listed with `rad carry add` holds it. The list says where `rad carry` looks, not who may sign. A Merge made on a device you never listed lands once a listed Grove writes anything on that patch after it, because every change carries the ones before it. What keeps a Merge out is your key's passphrase. Until then `rad carry status` shows it as from an unlisted node.
+1. The merge was signed with your key, and a carrier you listed with `rad carry add` holds it. The list says where `rad carry` looks, not who may sign. A Merge made on a node you never listed lands once a listed carrier writes anything on that patch after it, because every change carries the ones before it. What keeps a Merge out is your key's passphrase. Until then `rad carry status` shows it as from an unlisted node.
 2. The patch is open or a draft, and targets the default branch.
 3. The merged revision is still there and is the newest one by the patch's author or by you.
 4. The merge names that revision's head, and your key is allowed to move the default branch.
@@ -80,7 +80,7 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 
 ## A lost phone
 
-`rad carry forget <NID>` stops a Grove the moment its device is gone. A listed Grove can ask for a fast-forward of your default branch to any commit a patch's newest revision names, so forget a lost one before anything else. SECURITY.md has the rest.
+`rad carry forget <NID>` stops a carrier the moment its node is gone. A listed carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names, so forget a lost one before anything else. SECURITY.md has the rest.
 
 ## Development
 

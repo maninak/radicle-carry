@@ -26,7 +26,7 @@ export GIT_AUTHOR_NAME=two-nodes GIT_AUTHOR_EMAIL=two-nodes@localhost
 export GIT_COMMITTER_NAME=two-nodes GIT_COMMITTER_EMAIL=two-nodes@localhost
 printf '[user]\n\tname = two-nodes\n\temail = two-nodes@localhost\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n' >"$GIT_CONFIG_GLOBAL"
 
-# The tablet is a node of the user's that is never listed, and also stands in for a Grove of
+# The tablet is a node of the user's that is never listed, and also stands in for a carrier of
 # alice's that carries her newer revision
 NAMES=(seed laptop phone alice observer tablet)
 declare -A PORT NID PID
@@ -278,7 +278,7 @@ git --git-dir "$scratch/${RID#rad:}" fetch --quiet "$ROOT/work/alice" \
     "HEAD:refs/namespaces/${NID[alice]}/refs/heads/r-newer"
 newer=$(as alice "$SIM" revise "$RID" "$PATCH" "$main_r" \
     "$(git -C "$ROOT/work/alice" rev-parse HEAD)" "$scratch")
-# The tablet stands in for alice's own Grove: an alice-signed newer revision that lives only
+# The tablet stands in for alice's own carrier: an alice-signed newer revision that lives only
 # in a namespace other than alice's (intent 5's R3 from her carrier namespace)
 as tablet "$SIM" publish "$RID" "$PATCH" "$newer" "$scratch"
 wait_for 60 has_ref laptop "$(patch_ref "${NID[tablet]}" "$PATCH")" "$newer" \
@@ -385,7 +385,7 @@ start_carry
 wait_for 30 status_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): main moved" \
     || fail "G: status dropped the landing problem after a restart"
 
-# --- E0: a never-listed node's merge waits, and lands once a listed Grove writes on top --------
+# --- E0: a never-listed node's merge waits, and lands once a listed carrier writes on top --------
 # (intent 11, CM-12). Kept as documented: the list decides where rad carry looks, and every
 # change takes all tips as parents, so cutting this would also cut the listed phone's own merges.
 
@@ -407,7 +407,7 @@ as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 landed f 120 || fail "E0: the merge did not land once the listed phone wrote on top of it"
 wait_for 30 status_lacks "R1 of patch g" || fail "E0: a clean landing did not clear G's problem"
 
-# --- E: a forgotten Grove's merge never lands (intent 11, CM-12) ------------------------------
+# --- E: a forgotten carrier's merge never lands (intent 11, CM-12) ------------------------------
 
 as laptop "$CARRY" forget "${NID[phone]}" >/dev/null
 follows_phone && fail "E: forget left the follow add made"
@@ -416,8 +416,8 @@ main_e=$(laptop_main)
 carry_merge e
 wait_for 60 laptop_has_merge || fail "E: the laptop never got the phone's merge, so the case is not set up"
 sleep 10
-[ "$(laptop_main)" = "$main_e" ] || fail "E: a forgotten Grove's merge landed"
-log_has "patch e" && fail "E: rad carry judged a forgotten Grove's merge"
+[ "$(laptop_main)" = "$main_e" ] || fail "E: a forgotten carrier's merge landed"
+log_has "patch e" && fail "E: rad carry judged a forgotten carrier's merge"
 
 check_isolation
 stop_carry
