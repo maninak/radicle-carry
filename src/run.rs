@@ -414,6 +414,7 @@ impl Service {
             state::log(&self.dir, outcome.level, &outcome.message);
         }
         let rid = key.rid.to_string();
+        let problems = self.problems.len();
         match outcome.landing {
             Mark::Clean => self.problems.retain(|problem| problem.rid != rid),
             Mark::Problem => {
@@ -427,6 +428,7 @@ impl Service {
             }
             Mark::None => {}
         }
+        let problems_changed = self.problems.len() != problems;
         self.tracked.insert(
             key,
             Tracked {
@@ -437,6 +439,11 @@ impl Service {
                 last_error: outcome.error,
             },
         );
+        // Written at once, not at the end of the pass, because a stop in between (systemctl
+        // stop) would lose a problem the log already named
+        if problems_changed {
+            self.write_status();
+        }
     }
 
     /// The outcome of one try, `None` when the merge waits on its backoff and is not due.
