@@ -16,11 +16,11 @@ Nothing here has run, because nothing of rad-carry is published. Every channel b
 | Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |
 | AUR | Template only, needs an AUR account and repository | `packaging/aur/render.sh` |
 
-There is no Windows or FreeBSD build, because the service is a systemd or launchd user unit and the node is reached on a unix control socket. There is no man page or shell completions, because the command line has no subcommand that writes them. If one is added, `just generated` and the `deb`, `rpm` and `binaries` steps are where it is wired in.
+There is no Windows or FreeBSD build, because the service is a systemd or launchd user unit and the node is reached on a unix control socket. The man page and the bash, zsh and fish completions come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds install them. The tarballs, Homebrew and AUR do not yet.
 
 ## The generated files
 
-`packaging/generated/` holds the Debian changelog. It is built by `just generated` and never committed.
+`packaging/generated/` holds the man page, the shell completions and the Debian changelog. It is built by `just generated` and never committed.
 
 ## The service unit
 

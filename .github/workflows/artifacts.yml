@@ -147,8 +147,9 @@ jobs:
       - name: Build
         run: cross build --release --locked --target ${{ matrix.target }}
 
-      # cargo-deb reads the changelog from packaging/generated
-      - name: Debian changelog
+      # cargo-deb reads the man page, completions and changelog from packaging/generated. The
+      # recipe builds a host binary to write them, because the cross-built one cannot run here
+      - name: Man page, completions and Debian changelog
         run: just generated
 
       - name: Package

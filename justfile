@@ -112,9 +112,16 @@ test:
 # TODO: the changelog line below names no URL, because rad-carry has no repository yet. Point it
 # at CHANGELOG.md in the repository when the first publication gives it one.
 
-# Generate the Debian changelog, the only generated file, since the command line writes no man page or completions
-generated:
+# `cargo build` writes here, and CARGO_TARGET_DIR moves it, so the recipe asks for the same place
+bin := env("CARGO_TARGET_DIR", "target") / "release" / "rad-carry"
+
+# Generate the man page, shell completions and the Debian changelog
+generated: build
     mkdir -p packaging/generated
+    {{quote(bin)}} man > packaging/generated/rad-carry.1
+    {{quote(bin)}} completions bash > packaging/generated/rad-carry.bash
+    {{quote(bin)}} completions zsh > packaging/generated/_rad-carry
+    {{quote(bin)}} completions fish > packaging/generated/rad-carry.fish
     printf 'rad-carry (%s-1) stable; urgency=medium\n\n  * Upstream release %s. The changelog for it is CHANGELOG.md in the source.\n\n -- Konstantinos Maninakis <info@radicle.tools>  %s\n' "$(just version)" "$(just version)" "$(just rfc-date)" > packaging/generated/changelog.Debian
 
 # The version in Cargo.toml, which names every artifact
@@ -162,11 +169,11 @@ build:
     cargo build --release
 
 # Build a .deb of the working tree
-deb: build generated
+deb: generated
     cargo deb --no-build
 
 # Build an .rpm of the working tree
-rpm: build generated
+rpm: generated
     cargo generate-rpm
 
 # Run lintian over the package this repository builds natively

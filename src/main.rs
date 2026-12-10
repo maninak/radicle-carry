@@ -13,9 +13,10 @@ mod term;
 mod view;
 
 use std::env;
+use std::io::{IsTerminal as _, Write as _};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory as _, Parser, Subcommand};
 use radicle::Profile;
 use radicle::node::{AliasStore as _, Handle as _, NodeId};
 
@@ -67,6 +68,16 @@ enum Command {
         #[command(subcommand)]
         action: ServiceAction,
     },
+    /// Print shell completions, for a package build to save
+    #[command(hide = true)]
+    Completions {
+        /// The shell to write completions for
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Print the man page, for a package build to save
+    #[command(hide = true)]
+    Man,
 }
 
 #[derive(Subcommand)]
@@ -124,6 +135,105 @@ impl From<Error> for Failure {
     }
 }
 
+/// What a package build asks the binary to print, which needs no node and no key.
+enum Generated {
+    Completions(clap_complete::Shell),
+    Man,
+}
+
+/// Writes completions or the man page to stdout. A closed pipe is success, because `| head`
+/// closes it on purpose, and the bytes are rendered first, because clap_complete panics when
+/// its writer fails.
+fn generated(what: &Generated) -> Result<ExitCode, Failure> {
+    let mut command = Cli::command();
+    let mut rendered = Vec::new();
+    match what {
+        Generated::Completions(shell) => {
+            let name = command.get_name().to_owned();
+            clap_complete::generate(*shell, &mut command, name, &mut rendered);
+            if matches!(shell, clap_complete::Shell::Bash) {
+                // clap_complete 4.6 spells a hyphenated binary's command names two ways, so
+                // the loop picks `rad__carry__subcmd__add` and no case branch matches it, and
+                // nothing after a command completes. Revisit when clap_complete fixes it.
+                rendered = String::from_utf8_lossy(&rendered)
+                    .replace("rad__subcmd__carry", "rad__carry")
+                    .into_bytes();
+            }
+        }
+        Generated::Man => {
+            // The page is roff, which is noise on a terminal, and a capture through a pty
+            // would save the refusal as the page, so the terminal is refused.
+            if std::io::stdout().is_terminal() {
+                return Err(refused(
+                    "`rad-carry man` prints a file to save, not a page to read. To read the \
+                     manual, run `man rad-carry`, or save it with `rad-carry man > rad-carry.1` \
+                     and open that with `man ./rad-carry.1`",
+                ));
+            }
+            render_man(command, &mut rendered).map_err(|error| refused(error.to_string()))?;
+        }
+    }
+    let mut stdout = std::io::stdout();
+    match stdout.write_all(&rendered).and_then(|()| stdout.flush()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(refused(error.to_string()))
+        }
+        _ => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// One page, because a package installs one. clap_mangen would list every command as a
+/// `rad-carry-<command>(1)` reference to a page that is never written, so the commands are
+/// written out here, with `service`'s two beneath it.
+fn render_man(mut command: clap::Command, page: &mut Vec<u8>) -> std::io::Result<()> {
+    command = command.subcommand_value_name("command");
+    command.build();
+    let man = clap_mangen::Man::new(command.clone());
+    man.render_title(page)?;
+    // Each section render opens with the same two-line string definition the title wrote
+    let mut sections = Vec::new();
+    man.render_name_section(&mut sections)?;
+    man.render_synopsis_section(&mut sections)?;
+    man.render_description_section(&mut sections)?;
+    man.render_options_section(&mut sections)?;
+    for line in String::from_utf8_lossy(&sections).lines() {
+        if !line.starts_with(".ie \\n(.g .ds Aq") && !line.starts_with(".el .ds Aq") {
+            page.extend_from_slice(line.as_bytes());
+            page.push(b'\n');
+        }
+    }
+    page.extend_from_slice(b".SH COMMANDS\n");
+    for verb in command
+        .get_subcommands()
+        .filter(|verb| !verb.is_hide_set() && verb.get_name() != "help")
+    {
+        let nested: Vec<_> = verb
+            .get_subcommands()
+            .filter(|inner| inner.get_name() != "help")
+            .collect();
+        if nested.is_empty() {
+            man_command(page, verb.get_name(), verb);
+        }
+        for inner in nested {
+            man_command(
+                page,
+                &format!("{} {}", verb.get_name(), inner.get_name()),
+                inner,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn man_command(page: &mut Vec<u8>, name: &str, verb: &clap::Command) {
+    let about = verb
+        .get_about()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let line = format!(".TP\n\\fB{name}\\fR\n\\&{about}\n").replace('-', "\\-");
+    page.extend_from_slice(line.as_bytes());
+}
+
 fn refused(message: impl Into<String>) -> Failure {
     Failure::Refused(Refusal::new(message))
 }
@@ -133,6 +243,8 @@ fn main() -> ExitCode {
     let command = cli.command.unwrap_or(Command::Status);
     let is_run = matches!(command, Command::Run);
     let outcome = match command {
+        Command::Completions { shell } => generated(&Generated::Completions(shell)),
+        Command::Man => generated(&Generated::Man),
         Command::Add { nid, name } => add(nid, name).map(|()| ExitCode::SUCCESS),
         Command::Forget { nid } => forget(nid).map(|()| ExitCode::SUCCESS),
         Command::List => list().map(|()| ExitCode::SUCCESS),

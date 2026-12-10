@@ -39,11 +39,22 @@
             # The `radicle` crate's C (libgit2, sqlite) builds from source through its -sys
             # crates, so nothing differs between hosts. TODO: confirm on the first nix build
             # that no system library is wanted here (pkg-config, openssl, zlib).
-            nativeBuildInputs = [ ];
+            nativeBuildInputs = [ pkgs.installShellFiles ];
 
             # The unit tests, the shared rule cases among them. `tests/two_nodes.sh` starts real
             # radicle-node processes, so it runs outside the sandbox.
             nativeCheckInputs = [ pkgs.git ];
+
+            postInstall = ''
+              # A real file, because installManPage reads the section number off the filename
+              # and a process substitution is /dev/fd/63
+              $out/bin/rad-carry man > "$TMPDIR/rad-carry.1"
+              installManPage "$TMPDIR/rad-carry.1"
+              installShellCompletion --cmd rad-carry \
+                --bash <($out/bin/rad-carry completions bash) \
+                --fish <($out/bin/rad-carry completions fish) \
+                --zsh  <($out/bin/rad-carry completions zsh)
+            '';
 
             meta = {
               inherit (manifest) description;
