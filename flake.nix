@@ -91,8 +91,20 @@
         }
       );
 
-      # `nix flake check` builds the package and runs its tests
-      checks = forEach (system: { inherit (self.packages.${system}) rad-carry; });
+      # `nix flake check` builds the package and runs its tests, and on x86_64-linux boots a
+      # node with the NixOS module and checks rad-carry is tied to it
+      checks = forEach (
+        system:
+        { inherit (self.packages.${system}) rad-carry; }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          module = import ./nix/module-test.nix {
+            pkgs = pkgsFor system;
+            module = self.nixosModules.default;
+          };
+        }
+      );
+
+      nixosModules.default = import ./nix/module.nix self;
 
       apps = forEach (system: {
         default = {

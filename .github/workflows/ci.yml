@@ -132,6 +132,10 @@ jobs:
       # derives from the inputs, so comparing two `result` symlinks would never fail.
       - name: Build again and fail if the output differs
         run: nix build --rebuild --no-link --print-build-logs
+      # Boots a VM with a node run by nixpkgs' `services.radicle` and rad-carry through the NixOS
+      # module, because only a running unit shows whether the tie to the node and the key work
+      - name: Run rad-carry beside a node through the NixOS module
+        run: nix build .#checks.x86_64-linux.module --no-link --print-build-logs
 
   package:
     name: debian package

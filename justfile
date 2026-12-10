@@ -204,15 +204,16 @@ dist target=`rustc -vV | sed -n 's|host: ||p'`: generated
     cp -R packaging/generated dist/rad-carry-{{target}}/generated
     tar -czf dist/rad-carry-{{target}}.tar.gz -C dist rad-carry-{{target}}
     rm -rf dist/rad-carry-{{target}}
-    cd dist && sha256sum rad-carry-{{target}}.tar.gz >> sha256sums.txt
+    cd dist && { command -v sha256sum >/dev/null && sha256sum rad-carry-{{target}}.tar.gz || shasum -a 256 rad-carry-{{target}}.tar.gz; } >> sha256sums.txt
 
 # Install into ~/.local/bin with completions and the man page
 install-local: generated
-    install -Dm755 {{quote(bin)}} ~/.local/bin/rad-carry
-    install -Dm644 packaging/generated/rad-carry.1 ~/.local/share/man/man1/rad-carry.1
-    install -Dm644 packaging/generated/rad-carry.bash ~/.local/share/bash-completion/completions/rad-carry
-    install -Dm644 packaging/generated/_rad-carry ~/.local/share/zsh/site-functions/_rad-carry
-    install -Dm644 packaging/generated/rad-carry.fish ~/.local/share/fish/vendor_completions.d/rad-carry.fish
+    mkdir -p ~/.local/bin ~/.local/share/man/man1 ~/.local/share/bash-completion/completions ~/.local/share/zsh/site-functions ~/.local/share/fish/vendor_completions.d
+    install -m755 {{quote(bin)}} ~/.local/bin/rad-carry
+    install -m644 packaging/generated/rad-carry.1 ~/.local/share/man/man1/rad-carry.1
+    install -m644 packaging/generated/rad-carry.bash ~/.local/share/bash-completion/completions/rad-carry
+    install -m644 packaging/generated/_rad-carry ~/.local/share/zsh/site-functions/_rad-carry
+    install -m644 packaging/generated/rad-carry.fish ~/.local/share/fish/vendor_completions.d/rad-carry.fish
     # No backticks in this message, because they run as a command, and the natural one here
     # would run `rad carry` against the caller's own node
     @echo "installed; 'rad carry' works once ~/.local/bin is on PATH"

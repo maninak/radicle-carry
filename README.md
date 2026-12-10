@@ -28,6 +28,42 @@ cargo install --locked --path .
 
 <!-- Debian, Ubuntu, prebuilt binaries and Homebrew join here once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
 
+### On NixOS
+
+For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs `rad carry` beside it as `services.radicle.carry`:
+
+```nix
+{
+  inputs.rad-carry.url = "github:maninak/rad-carry"; # add /v<version> to pin a release
+
+  outputs = { nixpkgs, rad-carry, ... }: {
+    nixosConfigurations.seed = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        rad-carry.nixosModules.default
+        {
+          # your node's existing settings, which the carry service needs
+          services.radicle = { enable = true; publicKey = "ssh-ed25519 AAAA..."; };
+          services.radicle.carry.enable = true;
+        }
+      ];
+    };
+  };
+}
+```
+
+The service `rad-carry.service` runs as the `radicle` user with `RAD_HOME=/var/lib/radicle`, and starts and stops with `radicle-node.service`. The node reads its private key from a systemd credential, never from its home, so the service is handed the same credential. A key protected by a passphrase does not work yet, because the module does not pass the node's passphrase on to the service, which then restarts every 30 s. `rad-carry-system` works only while the service runs. `journalctl -u rad-carry` shows what it does.
+
+The carrier list is not part of the configuration. The module installs `rad-carry-system`, which runs `rad-carry` as the `radicle` user with that `RAD_HOME`, inside the running service, because the node's `config.json` and public key exist only there:
+
+```sh
+sudo rad-carry-system add z6Mk<your carrier's NID> --name Pixel
+sudo rad-carry-system list
+sudo rad-carry-system forget z6Mk<your carrier's NID>
+```
+
+`rad carry service install` is for a node you run as your own user, and is not used here. `systemctl status rad-carry` shows the service.
+
 ## Usage
 
 ```
