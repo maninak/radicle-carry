@@ -6,9 +6,9 @@
 
 <!-- The version, rad: and radicle.tools badges join once the repository is published. -->
 
-**Land a patch merge you signed on your phone, from the computer that runs your Radicle node. `rad carry`.**
+**A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device-Identity scheme. `rad carry`.**
 
-Grove on a phone can sign a merge of a patch with your key, but a phone does not move your default branch: only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees the merge your phone signed when the node fetches it, checks it, and lands it with heartwood's own `git push rad`.
+A carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
 
 ```sh
 rad carry add z6Mk<your phone Grove's NID> --name Pixel   # list the Grove and follow its NID

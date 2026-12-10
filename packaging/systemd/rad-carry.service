@@ -1,5 +1,5 @@
 [Unit]
-Description=rad carry: land Radicle merges signed on your other devices
+Description=rad carry: push changes signed on your carrier nodes to the Radicle network
 # The agent units come first, because rad carry signs through whatever agent holds the key
 After=gnome-keyring-ssh.service ssh-agent.service
 

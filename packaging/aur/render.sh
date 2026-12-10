@@ -20,7 +20,7 @@ cat <<EOF
 pkgname=rad-carry-bin
 pkgver=$VERSION
 pkgrel=1
-pkgdesc="Land a Radicle merge you signed on another device, from the computer that holds your key"
+pkgdesc="A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network"
 arch=('x86_64' 'aarch64')
 url="https://REPOSITORY-NOT-SET"
 license=('MIT' 'Apache-2.0')

@@ -21,9 +21,16 @@ use crate::config::Carrier;
 use crate::error::{Context as _, Error};
 use crate::state::Level;
 
-/// Land Radicle merges you signed on another device, from the computer that holds your key.
+// Set as `about`, since clap drops a doc comment's final full stop.
 #[derive(Parser)]
-#[command(name = "rad-carry", bin_name = "rad carry", version)]
+#[command(
+    name = "rad-carry",
+    bin_name = "rad carry",
+    version,
+    about = "A handy Radicle helper automatically pushing with your Radicle CLI's node changes \
+             you've signed with your carrier nodes, so they reach the Radicle network. Helpful \
+             when you've set up your carrier-writer Multi-Device-Identity scheme."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -31,22 +38,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List a Grove whose signed merges may land, and follow it
+    /// List a carrier node whose signed changes rad carry may push, and follow it
     Add {
         nid: NodeId,
         /// What the log calls it
         #[arg(long, default_value = "Grove")]
         name: String,
     },
-    /// Stop landing a Grove's merges, and unfollow it unless you followed it before `add`
+    /// Stop pushing a carrier node's changes, and unfollow it unless you followed it before `add`
     Forget { nid: NodeId },
-    /// Print the listed Groves
+    /// Print the listed carrier nodes
     List,
     /// Print what waits and why (the default)
     Status,
     /// Print every landing and error so far
     Log,
-    /// Watch the node and land merges, as the service does
+    /// Watch the node and push carried changes, as the service does
     Run,
     /// Manage the systemd user unit
     Service {
