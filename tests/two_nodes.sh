@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rad carry against local radicle-node processes, the carrier merge spec's test intents 5, 10
-# and 11 plus probes P1 and P2. Every node, key and repo is a throwaway under one temp dir,
+# and 11 plus probes P1 and P2, the retry backoff and the landing problems status keeps. Every node, key and repo is a throwaway under one temp dir,
 # listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
@@ -26,7 +26,9 @@ export GIT_AUTHOR_NAME=two-nodes GIT_AUTHOR_EMAIL=two-nodes@localhost
 export GIT_COMMITTER_NAME=two-nodes GIT_COMMITTER_EMAIL=two-nodes@localhost
 printf '[user]\n\tname = two-nodes\n\temail = two-nodes@localhost\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n' >"$GIT_CONFIG_GLOBAL"
 
-NAMES=(seed laptop phone alice observer)
+# The tablet is a node of the user's that is never listed, and also stands in for a Grove of
+# alice's that carries her newer revision
+NAMES=(seed laptop phone alice observer tablet)
 declare -A PORT NID PID
 CARRY_PID=
 FAILED=0
@@ -145,22 +147,24 @@ wait_for 30 test -d "$(storage seed)" || { fail "the seed never got $RID"; exit 
 as alice rad clone "$RID" "$ROOT/work/alice" >/dev/null
 as phone rad clone "$RID" --scope all "$ROOT/work/phone" >/dev/null
 as observer rad clone "$RID" "$ROOT/work/observer" >/dev/null
-say "repo $RID cloned by alice, phone (scope all) and observer (scope followed)"
+as tablet rad clone "$RID" --scope all "$ROOT/work/tablet" >/dev/null
+say "repo $RID cloned by alice, phone and tablet (scope all) and observer (scope followed)"
 
-# Opens a patch by alice on the user's current main and waits for the phone to hold it.
-# Sets PATCH and COMMIT.
+# Opens a patch by alice on the user's current main, or on the commit `$2`, and waits for the
+# phone to hold it. Sets PATCH and COMMIT.
 open_patch() {
-    local label=$1 main out
+    local label=$1 base=${2:-} main out
     main=$(laptop_main)
     wait_for 30 has_ref alice "refs/namespaces/${NID[laptop]}/refs/heads/master" "$main" \
         || { fail "alice never got the laptop's main before patch $label"; exit 1; }
     as alice git -C "$ROOT/work/alice" fetch --quiet rad
-    git -C "$ROOT/work/alice" checkout --quiet -B "p-$label" "$main"
+    git -C "$ROOT/work/alice" checkout --quiet -B "p-$label" "${base:-$main}"
     echo "$label" >"$ROOT/work/alice/$label"
     git -C "$ROOT/work/alice" add "$label"
     git -C "$ROOT/work/alice" commit --quiet -m "patch $label"
     COMMIT=$(git -C "$ROOT/work/alice" rev-parse HEAD)
-    out=$(cd "$ROOT/work/alice" && as alice git push rad "HEAD:refs/patches" 2>&1)
+    # Titled by its label, as a patch stacked on another's commit would take the older title
+    out=$(cd "$ROOT/work/alice" && as alice git push -o patch.message="patch $label" rad "HEAD:refs/patches" 2>&1)
     PATCH=$(grep -oE 'Patch [0-9a-f]{40}' <<<"$out" | head -1 | cut -d' ' -f2)
     [ -n "$PATCH" ] || { fail "no patch id in: $out"; exit 1; }
     wait_for 30 has_any_ref phone "$(patch_ref "${NID[alice]}" "$PATCH")" \
@@ -168,16 +172,17 @@ open_patch() {
 }
 
 # Signs a Merge of the patch's first revision with the user's key and publishes it in the
-# phone's namespace, as phone Grove does. Sets TIP.
+# namespace of node `$2` (the phone by default), as phone Grove does. Sets TIP.
 carry_merge() {
-    local label=$1 scratch="$ROOT/sim/$1"
+    local label=$1 by=${2:-phone} scratch="$ROOT/sim/$1"
     mkdir -p "$scratch"
-    cp -a "$(storage phone)" "$scratch/"
+    cp -a "$(storage "$by")" "$scratch/"
     TIP=$(as laptop "$SIM" sign "$RID" "$PATCH" "$PATCH" "$COMMIT" "$scratch")
-    as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
+    as "$by" "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 }
 
-laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[phone]}" "$PATCH")" "$TIP"; }
+laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[${1:-phone}]}" "$PATCH")" "$TIP"; }
+status_lacks() { ! status_has "$1"; }
 
 start_carry() {
     RAD_HOME="$ROOT/laptop" "$CARRY" run >>"$ROOT/carry.out" 2>&1 &
@@ -200,7 +205,10 @@ start_carry
 
 # --- A: a carried merge lands (intent 5, P1, P2) ---------------------------------------------
 
-open_patch a
+# An unrelated open patch whose head the landing brings into main, which the push marks merged
+open_patch u
+U_PATCH=$PATCH
+open_patch a "$COMMIT"
 t0=$(ms)
 carry_merge a
 if wait_for 60 bash -c "[ \"\$(git --git-dir '$(storage laptop)' rev-parse refs/namespaces/${NID[laptop]}/refs/heads/master)\" = $COMMIT ]"; then
@@ -217,6 +225,8 @@ else
     fail "A: the observer's rad patch show never read merged"
 fi
 wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observer's canonical main did not move"
+wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $U_PATCH --repo $RID 2>/dev/null | grep -qi merged" \
+    || fail "A: the unrelated patch whose head main now holds was not marked merged"
 say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
 
 # --- B: a newer revision only the fetch before landing brings refuses (intent 5, CM-6) --------
@@ -249,6 +259,34 @@ else
     [ "$(laptop_main)" = "$main_b" ] || fail "B: main moved to the older revision"
     say "B: the fetch before landing brought R2 and R1's merge was refused"
 fi
+
+# --- B2: a newer revision only another node's namespace holds refuses (intent 5, CM-6) ------
+
+stop_carry
+open_patch r
+carry_merge r
+wait_for 30 laptop_has_merge || { fail "B2: the laptop never got the phone's merge"; exit 1; }
+wait_for 30 has_any_ref tablet "$(patch_ref "${NID[alice]}" "$PATCH")" \
+    || { fail "B2: the tablet never got patch r"; exit 1; }
+main_r=$(laptop_main)
+echo r3 >"$ROOT/work/alice/r"
+git -C "$ROOT/work/alice" commit --quiet -am "patch r, a newer revision"
+scratch="$ROOT/sim/r-revise"
+mkdir -p "$scratch"
+cp -a "$(storage tablet)" "$scratch/"
+git --git-dir "$scratch/${RID#rad:}" fetch --quiet "$ROOT/work/alice" \
+    "HEAD:refs/namespaces/${NID[alice]}/refs/heads/r-newer"
+newer=$(as alice "$SIM" revise "$RID" "$PATCH" "$main_r" \
+    "$(git -C "$ROOT/work/alice" rev-parse HEAD)" "$scratch")
+# The tablet stands in for alice's own Grove: an alice-signed newer revision that lives only
+# in a namespace other than alice's (intent 5's R3 from her carrier namespace)
+as tablet "$SIM" publish "$RID" "$PATCH" "$newer" "$scratch"
+wait_for 60 has_ref laptop "$(patch_ref "${NID[tablet]}" "$PATCH")" "$newer" \
+    || { fail "B2: the laptop never got the newer revision"; exit 1; }
+start_carry
+wait_for 60 log_has "R1 of patch r in $RID from phone (node ${NID[phone]: -8}): won't land (newer-revision)" \
+    || fail "B2: rad carry did not refuse R1's merge with a newer revision in the tablet's namespace"
+[ "$(laptop_main)" = "$main_r" ] || fail "B2: main moved to the older revision"
 
 # --- C: scope followed waits, and the backoff lands it once scope is all (CM-6, CM-14) --------
 
@@ -306,6 +344,67 @@ if landed w 300; then
 else
     fail "P1b: the merge signed during the sleep did not land after waking"
 fi
+
+# --- F: with the key out of reach the retries back off (CM-14) -------------------------------
+
+stop_carry
+open_patch k
+carry_merge k
+wait_for 30 laptop_has_merge || { fail "F: the laptop never got the phone's merge"; exit 1; }
+main_k=$(laptop_main)
+RAD_PASSPHRASE=not-the-passphrase start_carry
+if wait_for 60 log_has "R1 of patch k in $RID from phone (node ${NID[phone]: -8}): waiting for the key"; then
+    fetches=$(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true)
+    sleep 75
+    fetches=$(( $(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true) - fetches ))
+    # The backoff steps are 30 s then 60 s, so 75 s hold at most two retries
+    [ "$fetches" -le 2 ] || fail "F: $fetches fetches in 75 s while waiting for the key"
+    say "F: $fetches fetches in 75 s while waiting for the key"
+else
+    fail "F: no key wait line with the wrong passphrase"
+fi
+[ "$(laptop_main)" = "$main_k" ] || fail "F: main moved with the key out of reach"
+stop_carry
+start_carry
+landed k 60 || fail "F: the merge did not land once the key was reachable"
+
+# --- G: a landing that wrote no Merge stays in status across a restart -----------------------
+
+stop_carry
+open_patch g
+carry_merge g
+wait_for 30 laptop_has_merge || { fail "G: the laptop never got the phone's merge"; exit 1; }
+# The push marks merged only the patches heartwood's cache lists as open
+sqlite3 "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
+start_carry
+wait_for 60 log_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): main moved to the revision's head but no Merge" \
+    || fail "G: no error for a landing that wrote no Merge"
+stop_carry
+start_carry
+wait_for 30 status_has "R1 of patch g in $RID from phone (node ${NID[phone]: -8}): main moved" \
+    || fail "G: status dropped the landing problem after a restart"
+
+# --- E0: a never-listed node's merge waits, and lands once a listed Grove writes on top --------
+# (intent 11, CM-12). Kept as documented: the list decides where rad carry looks, and every
+# change takes all tips as parents, so cutting this would also cut the listed phone's own merges.
+
+open_patch f
+main_f=$(laptop_main)
+carry_merge f tablet
+wait_for 60 laptop_has_merge tablet || { fail "E0: the laptop never got the tablet's merge"; exit 1; }
+wait_for 30 status_has "R1 of patch f in $RID from an unlisted node (node ${NID[tablet]: -8})" \
+    || fail "E0: status does not show the merge from an unlisted node"
+[ "$(laptop_main)" = "$main_f" ] || fail "E0: a never-listed node's merge landed on its own"
+status_has "R1 of patch g" || fail "E0: status dropped G's problem before a clean landing"
+wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$PATCH")" "$TIP" \
+    || { fail "E0: the phone never got the tablet's merge"; exit 1; }
+scratch="$ROOT/sim/f-comment"
+mkdir -p "$scratch"
+cp -a "$(storage phone)" "$scratch/"
+TIP=$(as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
+as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
+landed f 120 || fail "E0: the merge did not land once the listed phone wrote on top of it"
+wait_for 30 status_lacks "R1 of patch g" || fail "E0: a clean landing did not clear G's problem"
 
 # --- E: a forgotten Grove's merge never lands (intent 11, CM-12) ------------------------------
 

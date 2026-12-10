@@ -3,6 +3,10 @@
 //!
 //! `carry_sim sign <rid> <patch> <revision> <commit> <scratch-storage>` runs as the signer
 //! (`RAD_HOME` of the key holder) and prints the patch tip it wrote in the scratch storage.
+//! `carry_sim comment <rid> <patch> <revision> <scratch-storage>` does the same for a comment by
+//! the profile's key, which takes every tip the scratch storage holds as a parent.
+//! `carry_sim revise <rid> <patch> <base> <head> <scratch-storage>` adds a revision by the
+//! profile's key, whose head commit the scratch storage must hold.
 //! `carry_sim publish <rid> <patch> <tip> <scratch-storage>` runs as the carrier, takes that
 //! tip into the carrier's own namespace, signs its refs and announces them.
 
@@ -30,8 +34,17 @@ fn main() -> ExitCode {
         ["sign", rid, patch, revision, commit, scratch] => {
             sign(rid, patch, revision, commit, scratch)
         }
+        ["comment", rid, patch, revision, scratch] => revision
+            .parse::<Oid>()
+            .map_err(Into::into)
+            .and_then(|revision| write(rid, patch, scratch, Op::Comment(revision.into()))),
+        ["revise", rid, patch, base, head, scratch] => base
+            .parse::<Oid>()
+            .and_then(|base| Ok((base, head.parse::<Oid>()?)))
+            .map_err(Into::into)
+            .and_then(|(base, head)| write(rid, patch, scratch, Op::Revise(base, head))),
         ["publish", rid, patch, tip, scratch] => publish(rid, patch, tip, scratch),
-        _ => Err("usage: carry_sim sign|publish ...".into()),
+        _ => Err("usage: carry_sim sign|comment|revise|publish ...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,11 +58,23 @@ fn main() -> ExitCode {
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn sign(rid: &str, patch: &str, revision: &str, commit: &str, scratch: &str) -> Result<()> {
+    let revision = RevisionId::from(revision.parse::<Oid>()?);
+    let commit: Oid = commit.parse()?;
+    write(rid, patch, scratch, Op::Merge(revision, commit))
+}
+
+enum Op {
+    Merge(RevisionId, Oid),
+    Comment(RevisionId),
+    Revise(Oid, Oid),
+}
+
+/// Runs `op` on the patch as the profile's key in the scratch storage, and prints the patch
+/// tip it leaves in the profile's namespace there.
+fn write(rid: &str, patch: &str, scratch: &str, op: Op) -> Result<()> {
     let profile = Profile::load()?;
     let rid: RepoId = rid.parse()?;
     let patch: PatchId = patch.parse()?;
-    let revision = RevisionId::from(revision.parse::<Oid>()?);
-    let commit: Oid = commit.parse()?;
     let signer = profile.signer()?;
     let storage = Storage::open(
         scratch,
@@ -62,7 +87,17 @@ fn sign(rid: &str, patch: &str, revision: &str, commit: &str, scratch: &str) -> 
     let mut patches = patch::Patches::open(&repo, WriteAs::new(&signer))?;
     let mut cache = NoCache;
     let mut handle = patches.get_mut(&patch, &mut cache)?;
-    let _merged = handle.merge(revision, commit)?;
+    match op {
+        Op::Merge(revision, commit) => {
+            let _merged = handle.merge(revision, commit)?;
+        }
+        Op::Comment(revision) => {
+            handle.comment(revision, "a comment on top", None, None, [])?;
+        }
+        Op::Revise(base, head) => {
+            handle.update("a newer revision", base, head)?;
+        }
+    }
     let tip = repo.backend.refname_to_id(&format!(
         "refs/namespaces/{}/refs/cobs/xyz.radicle.patch/{patch}",
         profile.id()
