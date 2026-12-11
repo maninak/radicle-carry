@@ -1,10 +1,13 @@
 # rad-carry
 
 [![Support maninak](https://img.shields.io/badge/Support-Donate-F6C915)](https://maninak.com/donate)
+
+<!-- Until the repository is published, the version badge finds no release and the rad: badge holds a placeholder. Put the RID in both rad: spots at `rad init`. -->
+[![version](https://img.shields.io/github/v/release/maninak/rad-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/rad-carry/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
-
-<!-- The version, rad: and radicle.tools badges join once the repository is published. -->
+[![rad: - not yet published](https://img.shields.io/static/v1?label=rad%3A&message=not%20yet%20published&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at)
+[![radicle.tools artifact](https://img.shields.io/badge/radicle.tools-artifact-ff1aff?labelColor=15161c)](https://radicle.tools)
 
 **A handy Radicle helper that takes the changes you signed on your carrier nodes and pushes them to the Radicle network from your Radicle CLI's node. Useful once you've set up the carrier-writer Multi-Device Identity scheme. `rad carry`.**
 
