@@ -32,9 +32,14 @@ use crate::term::Style;
     name = "rad-carry",
     bin_name = "rad carry",
     version,
-    about = "A handy Radicle helper that takes the changes you signed on your carrier nodes and \
-             pushes them to the Radicle network from your Radicle CLI's node. Useful once you've \
-             set up the carrier-writer Multi-Device Identity scheme."
+    about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.",
+    long_about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.\n\n\
+                  In the carrier-writer Multi-Device Identity scheme, a carrier node, such as Grove \
+                  on your phone, can sign changes with your key, but it does not move your default \
+                  branch. Only a node that holds your full repository and is online can push it. \
+                  rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
+                  the node fetches it, checks it, and pushes it with `git push rad`. Today the \
+                  changes it pushes are patch merges."
 )]
 struct Cli {
     #[command(subcommand)]

@@ -9,9 +9,9 @@
 [![rad: - not yet published](https://img.shields.io/static/v1?label=rad%3A&message=not%20yet%20published&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at)
 [![radicle.tools artifact](https://img.shields.io/badge/radicle.tools-artifact-ff1aff?labelColor=15161c)](https://radicle.tools)
 
-**A handy Radicle helper that takes the changes you signed on your carrier nodes and pushes them to the Radicle network from your Radicle CLI's node. Useful once you've set up the carrier-writer Multi-Device Identity scheme. `rad carry`.**
+**Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node. `rad carry`.**
 
-A carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
+In the carrier-writer Multi-Device Identity scheme, a carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
 
 ```sh
 rad carry add z6Mk<your carrier's NID> --name Pixel      # list the carrier and follow its NID
