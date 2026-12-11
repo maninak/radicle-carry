@@ -32,9 +32,9 @@ use crate::term::Style;
     name = "rad-carry",
     bin_name = "rad carry",
     version,
-    about = "A handy Radicle helper automatically pushing with your Radicle CLI's node changes \
-             you've signed with your carrier nodes, so they reach the Radicle network. Helpful \
-             when you've set up your carrier-writer Multi-Device Identity scheme."
+    about = "A handy Radicle helper that takes the changes you signed on your carrier nodes and \
+             pushes them to the Radicle network from your Radicle CLI's node. Useful once you've \
+             set up the carrier-writer Multi-Device Identity scheme."
 )]
 struct Cli {
     #[command(subcommand)]

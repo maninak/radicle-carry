@@ -6,7 +6,7 @@
 
 <!-- The version, rad: and radicle.tools badges join once the repository is published. -->
 
-**A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when you've set up your carrier-writer Multi-Device Identity scheme. `rad carry`.**
+**A handy Radicle helper that takes the changes you signed on your carrier nodes and pushes them to the Radicle network from your Radicle CLI's node. Useful once you've set up the carrier-writer Multi-Device Identity scheme. `rad carry`.**
 
 A carrier node, such as Grove on your phone, can sign changes with your key, but it does not move your default branch. Only a node that holds your full repository and is online can push it. `rad carry` runs beside the Radicle CLI's node on your laptop, sees a change a carrier signed when the node fetches it, checks it, and pushes it with heartwood's own `git push rad`. Today the changes it pushes are patch merges.
 
