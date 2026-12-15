@@ -308,8 +308,8 @@ release version:
     v="{{version}}"
     printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
         || { echo "not a release version: $v, expected MAJOR.MINOR.PATCH[-prerelease]" >&2; exit 1; }
-    # The README marks what waits for the first release (the version badge) with `TODO before
-    # publish`. grep exits 1 only when it read the file and found none of them
+    # The README marks what waits for a release with `TODO before publish`. grep exits 1 only
+    # when it read the file and found none of them
     rc=0; grep -nE 'TODO before publish' README.md || rc=$?
     [ "$rc" -eq 1 ] \
         || { echo "README.md still has the placeholders above, or could not be read. Fill them in before a release." >&2; exit 1; }

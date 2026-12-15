@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
-# Turns on when rad-carry is first published.
-#
 # Check a downloaded release against its checksum file, signed by a key this project names.
+#
+# A pass proves the files are the ones the release signed, not that they were built from the
+# source. The release binaries are not yet proven reproducible (packaging/README.md in the
+# repository), so a rebuild of one may not match it.
 #
 #   ./verify.sh <directory of downloaded files>
 #

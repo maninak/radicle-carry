@@ -116,6 +116,8 @@ jobs:
             printing && /^## / { exit }
             printing { print }
           ' CHANGELOG.md > notes.md
+          # A release page resolves a relative link against /releases/tag/, so point each at the tag
+          sed -i "s#](\./#](https://github.com/maninak/rad-carry/blob/v$VERSION/#g" notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
       # The signing key reaches only this check and the step that signs. Never move it to a
       # job-level `env:`, which hands it to every step. A step's `env:` is out of scope for its

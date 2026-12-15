@@ -2,7 +2,7 @@
 
 [![Support maninak](https://img.shields.io/badge/Support-Donate-F6C915)](https://maninak.com/donate)
 
-<!-- TODO before publish: put the version badge back here, as radicle-backup's README has it, because until a release exists it reads "no releases found". -->
+[![version](https://img.shields.io/github/v/release/maninak/rad-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/rad-carry/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
 [![rad: - z2vj8AW1HqtMjqPBxTT85NJHKys1P](https://img.shields.io/static/v1?label=rad%3A&message=z2vj8AW1HqtMjqPBxTT85NJHKys1P&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P)
@@ -49,7 +49,7 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when y
 
 ## Install
 
-<!-- Debian, Ubuntu, prebuilt binaries and Homebrew join here once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
+<!-- TODO before publish: write the Debian and Ubuntu apt block and the prebuilt binaries here, as radicle-backup's README has them, once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
 
 A build from source is reproducible (`just repro`). The prebuilt release binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
 
@@ -81,7 +81,7 @@ With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the fla
 3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added, so a lost node cannot cancel your merge by pushing a newer one. An unstamped one counts, since the Radicle CLI does not stamp.
 4. The merge names that revision's head, and your key is allowed to move the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
-6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch by someone with no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
 
 A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories your node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 
