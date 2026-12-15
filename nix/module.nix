@@ -51,11 +51,19 @@ let
     }}
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
-      if [ "''${1:-}" = rm ]; then
-        # The service is not running, so it is not pushing anything. Starting it with the node up
-        # would push a merge before the removal, so the node goes down first.
-        echo "rad-carry.service is not running. Do not start it while the node runs, because it would push a merge before the removal. Stop the node, start rad-carry alone, remove the carrier, start the node, then run the unfollow command rm prints, if it prints one: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system rm <NID>, sudo systemctl start radicle-node" >&2
-      elif ${systemctl} is-active --quiet radicle-node.service; then
+      case "''${1:-}" in
+        rm | report | list | status)
+          # These need no node, no key and no profile, so they run directly against the host's
+          # carry directory, which is the service's own (its one writable path), as the
+          # service's user. What needs the node is queued, and runs when the node starts,
+          # before rad-carry pushes anything.
+          echo "rad-carry.service is not running, so this ran directly." >&2
+          exec ${lib.getExe' pkgs.util-linux "runuser"} -u ${config.users.users.radicle.name} -- \
+            ${lib.getExe' pkgs.coreutils "env"} RAD_HOME="$RAD_HOME" HOME="$HOME" \
+            RAD_CARRY_SYSTEM_UNIT=1 ${lib.getExe cfg.package} "$@"
+          ;;
+      esac
+      if ${systemctl} is-active --quiet radicle-node.service; then
         echo "rad-carry.service is not running. Run: sudo systemctl restart rad-carry. To see why it stopped: journalctl -u rad-carry" >&2
       else
         echo "rad-carry.service is not running, because radicle-node.service is not. Run: sudo systemctl start radicle-node. To see why it stopped: journalctl -u radicle-node" >&2
@@ -88,7 +96,8 @@ in
         ```
 
         Run it while `rad-carry.service` is running. Your carriers live in `${radHome}/carry`, and
-        `rad-carry-system list` and `rad-carry-system rm <NID>` read and change them.
+        `rad-carry-system list`, `status`, `rm <NID>` and `report <NID>` read and change them,
+        directly when the service is not running.
 
         The key's passphrase, if it has one, is the credential `services.radicle` gives the node
         (`dev.radicle.node.passphrase`, or the name `privateKeyPassphrase` sets). The service gets the same

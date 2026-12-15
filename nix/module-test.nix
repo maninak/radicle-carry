@@ -1,7 +1,10 @@
 # Boots a node run by nixpkgs' `services.radicle` with `services.radicle.carry`, and checks the
 # service is tied to the node, starts and stops with it, and loads the node's profile with the
 # key the node holds only as a systemd credential, with the key plain and with a passphrase.
-# Pushing a merge under the module is not covered here yet.
+# With the node down, `rm` and `report` run directly, and the queued block runs once the node
+# starts. The VM's identity is a delegate of no repository, so no report is published and no
+# merge waits here: that the report is published before any push is shown by
+# tests/two_nodes.sh. Pushing a merge under the module is not covered here yet.
 { pkgs, module }:
 let
   # A throwaway identity for this test alone, made at build time
@@ -14,6 +17,9 @@ let
     cut -d ' ' -f 1,2 $out/radicle-locked.pub > $out/radicle-locked.pub.bare
   '';
   passphrase = "correct horse battery";
+  # A lost node's Node ID, which only has to parse
+  lostNid = "z6MkiTBz1ymuepAQ4HEHYSF1H8quG5GLVVQR3djdX3mDooWp";
+  lostTail = "X3mDooWp";
   base =
     { ... }:
     {
@@ -103,5 +109,34 @@ pkgs.testers.runNixOSTest {
     machine.fail("systemctl is-active --quiet radicle-node.service")
     machine.succeed("rad-carry-system list")
     machine.succeed("systemctl is-active --quiet rad-carry.service")
+
+    # With the node and the service down, a lost node is removed and reported directly, with
+    # no node, no key and no profile on the host, and what needs the node is queued
+    import json
+    machine.succeed("systemctl start radicle-node.service")
+    machine.wait_for_unit("rad-carry.service")
+    # The unit is active before the node binds its control socket, and `add` needs the node
+    machine.wait_for_file("/var/lib/radicle/node/control.sock")
+    machine.succeed("rad-carry-system add ${lostNid} --name lost")
+    machine.succeed("systemctl stop radicle-node.service")
+    machine.fail("systemctl is-active --quiet rad-carry.service")
+    out = machine.succeed("rad-carry-system rm ${lostNid} 2>&1")
+    assert "so this ran directly" in out, out
+    machine.fail("rad-carry-system report ${lostNid} < /dev/null")
+    # Removed, so it is named by its Node ID's tail
+    out = machine.succeed("rad-carry-system report ${lostNid} --confirm 'node ${lostTail}' 2>&1")
+    assert "Queued: runs when your node starts" in out, out
+    config = json.loads(machine.succeed("cat /var/lib/radicle/carry/config.json"))
+    assert [r["nid"] for r in config["reported"]] == ["${lostNid}"], config
+    assert sorted(p["act"] for p in config["pending"]) == ["block", "publish"], config
+    machine.succeed("stat -c %U /var/lib/radicle/carry/config.json | grep -qx radicle")
+
+    # Starting the node starts the service, whose first pass runs what was queued. The publish
+    # finds no repository to publish in and is dropped, which is logged
+    machine.succeed("systemctl start radicle-node.service")
+    machine.wait_for_unit("rad-carry.service")
+    machine.wait_until_succeeds("grep -qF 'Blocked node ${lostNid}' /var/lib/radicle/carry/log", timeout=120)
+    retry(lambda _: json.loads(machine.succeed("cat /var/lib/radicle/carry/config.json"))["pending"] == [], timeout_seconds=60)
+    machine.succeed("grep -qF 'The report of node ${lostNid} reached no other node' /var/lib/radicle/carry/log")
   '';
 }
