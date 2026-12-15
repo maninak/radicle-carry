@@ -100,7 +100,9 @@ struct IdOnly {
 #[derive(Deserialize)]
 struct NoticeBody {
     act: String,
-    by: String,
+    /// Checked against the namespace by `notice_act` for every version.
+    #[serde(rename = "by")]
+    _by: String,
     id: String,
 }
 
@@ -236,8 +238,8 @@ fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static s
 }
 
 /// A notice's act, `None` for a body this build cannot read. A body of any version that names
-/// another writer, or a v1 body with an unknown act or a malformed id, is refused, so a copy of a notice the user signed
-/// for another node shows nothing.
+/// another writer, or a v1 body with an unknown act or a malformed id, is refused, so a copy of
+/// a notice the user signed for another node shows nothing.
 fn notice_act(body: &[u8], by: &NodeId) -> Result<Option<String>, &'static str> {
     if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body)
         && fields
@@ -253,9 +255,6 @@ fn notice_act(body: &[u8], by: &NodeId) -> Result<Option<String>, &'static str> 
     let Ok(fields) = serde_json::from_slice::<NoticeBody>(body) else {
         return Ok(None);
     };
-    if fields.by != by.to_human() {
-        return Err("its body names another node as its writer");
-    }
     if !matches!(fields.act.as_str(), "writer" | "new-key") || !is_id(&fields.id) {
         return Err("its body is not a v1 notice");
     }
@@ -754,14 +753,24 @@ mod tests {
         // A body of a later version pauses the node its ref names, answered by the id it keeps
         let later = format!(r#"{{"id":"{}","v":2}}"#, "ab".repeat(16));
         set(&other, &at(&other), request(&repo, &key, HOLD_BLOB, &later));
-        // A later version's body copied under a third namespace and node name: refused too
+        // A later version's request of `by`, copied by a stranger under its own namespace and
+        // the same node's ref: refused, as only the writer the body names may publish it
         let copied = format!(
             r#"{{"by":"{}","id":"{}","node":"{}","v":2}}"#,
-            other.to_human(),
+            by.to_human(),
             "cd".repeat(16),
-            other.to_human()
+            node.to_human()
         );
-        set(&by, &at(&by), request(&repo, &key, HOLD_BLOB, &copied));
+        let stranger = PublicKey::from(
+            ed25519_dalek::SigningKey::from_bytes(&[5; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        set(
+            &stranger,
+            &at(&node),
+            request(&repo, &key, HOLD_BLOB, &copied),
+        );
         // A request naming this node raises the alarm and pauses nothing
         set(
             &other,
