@@ -1,8 +1,28 @@
 # Read by the `advisories` CI job and by `cargo audit` locally
 
 [advisories]
-# Nothing is ignored yet. An entry here names the advisory, says why it does not reach this
-# program, and says what lets it be dropped, because an ignore with no reason cannot be told
-# from a fossil. The `radicle` crate and the crates under it are locked to heartwood's own
-# versions (Cargo.lock), so an advisory against one of them may be only heartwood's to fix.
-ignore = []
+# Each entry names the advisory, says why it does not reach this program, and says what lets it
+# be dropped, because an ignore with no reason cannot be told from a fossil. The `radicle` crate
+# and the crates under it are locked to heartwood's own versions (Cargo.lock), so an advisory
+# against one of them may be only heartwood's to fix.
+#
+# RUSTSEC-2023-0071, a timing sidechannel in `rsa` private-key operations, arrives through
+# `ssh-key` under `radicle-crypto`, and has no patched release. Radicle keys are ed25519 and
+# `radicle-crypto` builds only ed25519 ssh keys and signatures, so no RSA private-key operation
+# runs. Heartwood ignores it too.
+#
+# Revisit when `ssh-key` drops `rsa` or `rsa` 0.10 ships.
+#
+# RUSTSEC-2026-0387, timing leaks in `crypto-bigint` 0.5, arrives through `p256`, `p384` and
+# `p521` under `ssh-key`, which only an ECDSA key would use. No ECDSA key is used here, so no
+# secret passes through that arithmetic.
+#
+# Revisit when `ssh-key` moves to `elliptic-curve` 0.14 (crypto-bigint 0.7).
+#
+# RUSTSEC-2026-0620, a scalar multiplication bug in the AVX-512 backend of `curve25519-dalek`
+# 4.1.3, which only a nightly compiler builds (`cfg(nightly)` in `src/backend/mod.rs`). Releases
+# build on the pinned stable toolchain. A `cargo install` on nightly, run on an AVX-512 CPU, does
+# get that backend, and the advisory's worst case there is a valid signature read as invalid.
+#
+# Revisit when `ed25519-dalek` takes `curve25519-dalek` 5.
+ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620"]
