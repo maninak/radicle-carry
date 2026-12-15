@@ -297,7 +297,8 @@ carry_merge c
 wait_for 60 log_has "R1 of \"patch c\" in $RID from phone (node ${NID[phone]: -8}): This node seeds" \
     || fail "C: no scope message in the log"
 [ "$(laptop_main)" = "$main_c" ] || fail "C: a merge was pushed in a scope-followed repo"
-status_has "rad seed $RID --scope all" || fail "C: status does not name rad seed"
+# Status is written at the end of the pass, so it can trail the log line by a moment
+wait_for 10 status_has "rad seed $RID --scope all" || fail "C: status does not name rad seed"
 as laptop rad seed "$RID" --scope all >/dev/null
 t0=$(ms)
 if pushed c 150; then
@@ -378,11 +379,11 @@ wait_for 30 laptop_has_merge || { fail "G: the laptop never got the phone's merg
 # The node may hold the cache's write lock for a moment, so wait it out
 sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
 start_carry
-wait_for 60 log_has "R1 of \"patch g\" in $RID from phone (node ${NID[phone]: -8}): main moved to the revision's head but no Merge" \
+wait_for 60 log_has "R1 of \"patch g\" in $RID from phone (node ${NID[phone]: -8}): the master branch moved to the revision's head but no Merge" \
     || fail "G: no error for a push that wrote no Merge"
 stop_carry
 start_carry
-wait_for 30 status_has "R1 \"patch g\" from phone. Main moved" \
+wait_for 30 status_has "R1 \"patch g\" from phone. The master branch moved" \
     || fail "G: status dropped the push problem after a restart"
 
 # --- E0: a never-added node's merge waits, and is pushed once an added carrier writes on top ---
