@@ -49,11 +49,38 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when y
 
 ## Install
 
-<!-- TODO before publish: write the Debian and Ubuntu apt block and the prebuilt binaries here, as radicle-backup's README has them, once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
-
 A build from source is reproducible (`just repro`). The prebuilt release binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
 
+### Debian, Ubuntu and derivatives
+
+```sh
+curl -fsSL https://apt.radicle.tools/pubkey.asc | sudo tee /etc/apt/keyrings/radicle-tools.asc > /dev/null &&
+echo "deb [signed-by=/etc/apt/keyrings/radicle-tools.asc] https://apt.radicle.tools stable main" | sudo tee /etc/apt/sources.list.d/radicle-tools.list > /dev/null &&
+sudo apt update &&
+sudo apt install rad-carry
+```
+
+### Prebuilt binary
+
+```sh
+curl -fsSL https://github.com/maninak/rad-carry/releases/latest/download/rad-carry-x86_64-unknown-linux-musl.tar.gz | tar -xz &&
+sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
+```
+
+Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release checks both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone:
+
+```sh
+rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P &&
+rad-carry/packaging/release/verify.sh <the directory you downloaded into>
+```
+
 ### From source
+
+```sh
+cargo install --locked rad-carry
+```
+
+`--locked` matters because the lock file is seeded from heartwood's, and an unlocked resolve picks different crates. To build a checkout instead:
 
 ```sh
 rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P   # or git clone https://github.com/maninak/rad-carry
