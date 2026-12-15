@@ -147,7 +147,7 @@ generated: build
     {{quote(bin)}} completions bash > packaging/generated/rad-carry.bash
     {{quote(bin)}} completions zsh > packaging/generated/_rad-carry
     {{quote(bin)}} completions fish > packaging/generated/rad-carry.fish
-    printf 'rad-carry (%s-1) stable; urgency=medium\n\n  * Upstream release %s. The changelog for it is CHANGELOG.md at https://github.com/maninak/rad-carry.\n\n -- Konstantinos Maninakis <info@radicle.tools>  %s\n' "$(just version)" "$(just version)" "$(just rfc-date)" > packaging/generated/changelog.Debian
+    printf 'radicle-carry (%s-1) stable; urgency=medium\n\n  * Upstream release %s. The changelog for it is CHANGELOG.md at https://github.com/maninak/radicle-carry.\n\n -- Konstantinos Maninakis <info@radicle.tools>  %s\n' "$(just version)" "$(just version)" "$(just rfc-date)" > packaging/generated/changelog.Debian
 
 # The version in Cargo.toml, which names every artifact
 version:

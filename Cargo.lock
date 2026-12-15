@@ -1159,24 +1159,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
-name = "rad-carry"
-version = "0.1.0"
-dependencies = [
- "clap",
- "clap_complete",
- "clap_mangen",
- "ed25519-dalek",
- "indexmap",
- "multibase",
- "radicle",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
 name = "radicle"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1209,6 +1191,24 @@ dependencies = [
  "thiserror",
  "uds_windows",
  "unicode-normalization",
+]
+
+[[package]]
+name = "radicle-carry"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clap_complete",
+ "clap_mangen",
+ "ed25519-dalek",
+ "indexmap",
+ "multibase",
+ "radicle",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

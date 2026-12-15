@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: rad-carry
+Upstream-Name: radicle-carry
 Upstream-Contact: Konstantinos Maninakis <info@radicle.tools>
-Source: https://github.com/maninak/rad-carry
+Source: https://github.com/maninak/radicle-carry
 
 Files: *
 Copyright: 2026 Konstantinos Maninakis

@@ -4,7 +4,7 @@ For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs 
 
 ```nix
 {
-  inputs.rad-carry.url = "github:maninak/rad-carry"; # add /v<version> to pin a release
+  inputs.rad-carry.url = "github:maninak/radicle-carry"; # add /v<version> to pin a release
   inputs.rad-carry.inputs.nixpkgs.follows = "nixpkgs"; # drop this line to build the pinned, reproducible binary
 
   outputs = { nixpkgs, rad-carry, ... }: {

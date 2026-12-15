@@ -7,7 +7,7 @@
 set -euo pipefail
 
 VERSION="${1:?usage: render.sh <version>}"
-BASE="https://github.com/maninak/rad-carry/releases/download/v$VERSION"
+BASE="https://github.com/maninak/radicle-carry/releases/download/v$VERSION"
 
 sums="$(curl -fsSL "$BASE/sha256sums.txt")"
 digest() { echo "$sums" | awk -v f="rad-carry-$1.tar.gz" '$2 == f || $2 == "*"f { print $1; exit }'; }
@@ -20,7 +20,7 @@ pkgver=$VERSION
 pkgrel=1
 pkgdesc="A handy helper automatically pushing, from the Radicle CLI's node, changes you've signed on your carrier nodes, so they reach the Radicle network"
 arch=('x86_64' 'aarch64')
-url="https://github.com/maninak/rad-carry"
+url="https://github.com/maninak/radicle-carry"
 license=('MIT' 'Apache-2.0' 'OFL-1.1')
 depends=('git')
 optdepends=('radicle: the node this runs beside, and the rad and git-remote-rad it needs')

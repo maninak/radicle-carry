@@ -1,8 +1,8 @@
-# rad-carry
+# radicle-carry
 
 [![Support maninak](https://img.shields.io/badge/Support-Donate-F6C915)](https://maninak.com/donate)
 
-[![version](https://img.shields.io/github/v/release/maninak/rad-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/rad-carry/releases/latest)
+[![version](https://img.shields.io/github/v/release/maninak/radicle-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/radicle-carry/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
 [![rad: - z2vj8AW1HqtMjqPBxTT85NJHKys1P](https://img.shields.io/static/v1?label=rad%3A&message=z2vj8AW1HqtMjqPBxTT85NJHKys1P&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P)
@@ -57,7 +57,7 @@ A build from source is reproducible (`just repro`). The prebuilt release binarie
 curl -fsSL https://apt.radicle.tools/pubkey.asc | sudo tee /etc/apt/keyrings/radicle-tools.asc > /dev/null &&
 echo "deb [signed-by=/etc/apt/keyrings/radicle-tools.asc] https://apt.radicle.tools stable main" | sudo tee /etc/apt/sources.list.d/radicle-tools.list > /dev/null &&
 sudo apt update &&
-sudo apt install rad-carry
+sudo apt install radicle-carry
 ```
 
 ### Prebuilt binary
@@ -65,15 +65,15 @@ sudo apt install rad-carry
 ```sh
 mkdir rad-carry-download && cd rad-carry-download &&
 for f in rad-carry-x86_64-unknown-linux-musl.tar.gz sha256sums.txt sha256sums.txt.sig; do
-  curl -fsSLO "https://github.com/maninak/rad-carry/releases/latest/download/$f"
+  curl -fsSLO "https://github.com/maninak/radicle-carry/releases/latest/download/$f"
 done
 ```
 
 Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release checks both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone, from the directory you downloaded into:
 
 ```sh
-rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P ../rad-carry-src &&
-../rad-carry-src/packaging/release/verify.sh .
+rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P ../radicle-carry-src &&
+../radicle-carry-src/packaging/release/verify.sh .
 ```
 
 Once it passes, install:
@@ -86,14 +86,14 @@ sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin
 ### From source
 
 ```sh
-cargo install --locked rad-carry
+cargo install --locked radicle-carry
 ```
 
 `--locked` matters because the lock file is seeded from heartwood's, and an unlocked resolve picks different crates. To build a checkout instead:
 
 ```sh
-rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P   # or git clone https://github.com/maninak/rad-carry
-cd rad-carry
+rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P   # or git clone https://github.com/maninak/radicle-carry
+cd radicle-carry
 cargo install --locked --path .
 ```
 
@@ -178,7 +178,7 @@ CONTRIBUTING.md covers the rest of the workflow, including refreshing Grove's ca
 If this tool is useful to you:
 
 - 💛 Chip in with a [donation](https://maninak.com/donate).
-- 🌱 `rad seed rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P` to keep a copy on the network, and ⭐ star it on [GitHub](https://github.com/maninak/rad-carry).
+- 🌱 `rad seed rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P` to keep a copy on the network, and ⭐ star it on [GitHub](https://github.com/maninak/radicle-carry).
 - 🗣️ Tell someone who still uses an identity per device and signs as myself and myself-laptop.
 
 ## License

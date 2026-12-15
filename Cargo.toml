@@ -1,5 +1,5 @@
 [package]
-name = "rad-carry"
+name = "radicle-carry"
 version = "0.1.0"
 edition = "2024"
 # The oldest Rust `radicle` 0.25.1 compiles on. It declares 1.88, which heartwood does not
@@ -8,7 +8,7 @@ rust-version = "1.91"
 description = "Handy helper automatically pushing, from the Radicle CLI's node, changes you've signed on your carrier nodes, so they reach the network. Helpful when a carrier node, such as Grove on your phone/laptop, signs changes with your Radicle CLI's private key."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/maninak/rad-carry"
+repository = "https://github.com/maninak/radicle-carry"
 homepage = "https://radicle.tools"
 readme = "README.md"
 keywords = ["radicle", "git", "patch", "merge", "service"]
@@ -93,16 +93,16 @@ depends = "$auto, git"
 suggests = "radicle-node"
 assets = [
     ["target/release/rad-carry", "usr/bin/", "755"],
-    ["README.md", "usr/share/doc/rad-carry/README.md", "644"],
-    ["SECURITY.md", "usr/share/doc/rad-carry/SECURITY.md", "644"],
-    ["docs/nixos.md", "usr/share/doc/rad-carry/docs/nixos.md", "644"],
-    ["docs/how-it-works.svg", "usr/share/doc/rad-carry/docs/how-it-works.svg", "644"],
-    ["docs/recursive-OFL.txt", "usr/share/doc/rad-carry/docs/recursive-OFL.txt", "644"],
-    ["docs/example-status.svg", "usr/share/doc/rad-carry/docs/example-status.svg", "644"],
-    ["docs/example-status.txt", "usr/share/doc/rad-carry/docs/example-status.txt", "644"],
-    ["docs/example-log.svg", "usr/share/doc/rad-carry/docs/example-log.svg", "644"],
-    ["docs/example-log.txt", "usr/share/doc/rad-carry/docs/example-log.txt", "644"],
-    ["LICENSE-APACHE", "usr/share/doc/rad-carry/LICENSE-APACHE", "644"],
+    ["README.md", "usr/share/doc/radicle-carry/README.md", "644"],
+    ["SECURITY.md", "usr/share/doc/radicle-carry/SECURITY.md", "644"],
+    ["docs/nixos.md", "usr/share/doc/radicle-carry/docs/nixos.md", "644"],
+    ["docs/how-it-works.svg", "usr/share/doc/radicle-carry/docs/how-it-works.svg", "644"],
+    ["docs/recursive-OFL.txt", "usr/share/doc/radicle-carry/docs/recursive-OFL.txt", "644"],
+    ["docs/example-status.svg", "usr/share/doc/radicle-carry/docs/example-status.svg", "644"],
+    ["docs/example-status.txt", "usr/share/doc/radicle-carry/docs/example-status.txt", "644"],
+    ["docs/example-log.svg", "usr/share/doc/radicle-carry/docs/example-log.svg", "644"],
+    ["docs/example-log.txt", "usr/share/doc/radicle-carry/docs/example-log.txt", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/radicle-carry/LICENSE-APACHE", "644"],
     # A user unit, installed and left disabled, because a package must not start something
     # that signs with a private key the moment it is installed. The `cargo-deb` systemd-units
     # integration enables system units. The user runs `rad carry service install`, which writes
@@ -118,17 +118,17 @@ assets = [
 [package.metadata.generate-rpm]
 assets = [
     { source = "target/release/rad-carry", dest = "/usr/bin/rad-carry", mode = "755" },
-    { source = "README.md", dest = "/usr/share/doc/rad-carry/README.md", mode = "644", doc = true },
-    { source = "SECURITY.md", dest = "/usr/share/doc/rad-carry/SECURITY.md", mode = "644", doc = true },
-    { source = "docs/nixos.md", dest = "/usr/share/doc/rad-carry/docs/nixos.md", mode = "644", doc = true },
-    { source = "docs/how-it-works.svg", dest = "/usr/share/doc/rad-carry/docs/how-it-works.svg", mode = "644", doc = true },
-    { source = "docs/recursive-OFL.txt", dest = "/usr/share/doc/rad-carry/docs/recursive-OFL.txt", mode = "644", doc = true },
-    { source = "docs/example-status.svg", dest = "/usr/share/doc/rad-carry/docs/example-status.svg", mode = "644", doc = true },
-    { source = "docs/example-status.txt", dest = "/usr/share/doc/rad-carry/docs/example-status.txt", mode = "644", doc = true },
-    { source = "docs/example-log.svg", dest = "/usr/share/doc/rad-carry/docs/example-log.svg", mode = "644", doc = true },
-    { source = "docs/example-log.txt", dest = "/usr/share/doc/rad-carry/docs/example-log.txt", mode = "644", doc = true },
-    { source = "LICENSE-MIT", dest = "/usr/share/licenses/rad-carry/LICENSE-MIT", mode = "644", doc = true },
-    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/rad-carry/LICENSE-APACHE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/radicle-carry/README.md", mode = "644", doc = true },
+    { source = "SECURITY.md", dest = "/usr/share/doc/radicle-carry/SECURITY.md", mode = "644", doc = true },
+    { source = "docs/nixos.md", dest = "/usr/share/doc/radicle-carry/docs/nixos.md", mode = "644", doc = true },
+    { source = "docs/how-it-works.svg", dest = "/usr/share/doc/radicle-carry/docs/how-it-works.svg", mode = "644", doc = true },
+    { source = "docs/recursive-OFL.txt", dest = "/usr/share/doc/radicle-carry/docs/recursive-OFL.txt", mode = "644", doc = true },
+    { source = "docs/example-status.svg", dest = "/usr/share/doc/radicle-carry/docs/example-status.svg", mode = "644", doc = true },
+    { source = "docs/example-status.txt", dest = "/usr/share/doc/radicle-carry/docs/example-status.txt", mode = "644", doc = true },
+    { source = "docs/example-log.svg", dest = "/usr/share/doc/radicle-carry/docs/example-log.svg", mode = "644", doc = true },
+    { source = "docs/example-log.txt", dest = "/usr/share/doc/radicle-carry/docs/example-log.txt", mode = "644", doc = true },
+    { source = "LICENSE-MIT", dest = "/usr/share/licenses/radicle-carry/LICENSE-MIT", mode = "644", doc = true },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/radicle-carry/LICENSE-APACHE", mode = "644", doc = true },
     { source = "packaging/systemd/rad-carry.service", dest = "/usr/lib/systemd/user/rad-carry.service", mode = "644", config = false },
     { source = "packaging/generated/rad-carry.1", dest = "/usr/share/man/man1/rad-carry.1", mode = "644", doc = true },
     { source = "packaging/generated/rad-carry.bash", dest = "/usr/share/bash-completion/completions/rad-carry", mode = "644" },

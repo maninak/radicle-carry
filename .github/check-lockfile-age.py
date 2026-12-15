@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 
 # crates.io asks automated clients to identify themselves and say where to complain
-USER_AGENT = "rad-carry-ci (https://github.com/maninak/rad-carry)"
+USER_AGENT = "radicle-carry-ci (https://github.com/maninak/radicle-carry)"
 PACKAGE = re.compile(r"^\[\[package\]\]$")
 FIELD = re.compile(r'^(name|version|source) = "(.*)"$')
 
