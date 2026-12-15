@@ -2,4 +2,4 @@ $ rad carry log
 2026-12-11 09:05 UTC   R1 of "Add a --json flag to rad ls" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L): waiting for the commit to arrive
 2026-12-11 09:07 UTC   Pushing R2 of "Retry the fetch on timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L)
 2026-12-11 09:07 UTC ✓ Pushed R2 of "Retry the fetch on timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L)
-2026-12-11 09:09 UTC   R3 of "Bump the fetch timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L): won't be pushed (not-fast-forward), main moved past the patch's base
+2026-12-11 09:09 UTC   R3 of "Bump the fetch timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L): won't be pushed (non-fast-forward), main moved past the patch's base

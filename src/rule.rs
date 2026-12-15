@@ -260,11 +260,11 @@ impl<O> Refusal<O> {
             Refusal::Archived => "archived",
             Refusal::Merged => "merged",
             Refusal::NotDefaultTarget => "not-default-target",
-            Refusal::Withdrawn => "withdrawn",
+            Refusal::Withdrawn => "redacted",
             Refusal::NewerRevision(_) => "newer-revision",
             Refusal::NotHead => "not-head",
             Refusal::NotAllowed => "not-allowed",
-            Refusal::NotFastForward => "not-fast-forward",
+            Refusal::NotFastForward => "non-fast-forward",
         }
     }
 }
@@ -275,7 +275,7 @@ impl Wait {
         match self {
             Wait::MissingCommit => "missing-commit",
             Wait::NoBase => "no-base",
-            Wait::UnlistedCarrier => "unlisted-carrier",
+            Wait::UnlistedCarrier => "not-added",
             Wait::ScopeFollowed => "scope-followed",
             Wait::NoFetch => "no-fetch",
         }
@@ -440,8 +440,8 @@ mod case_list {
             canonical_tip: facts.canonical_tip.clone(),
         };
         let listing = match facts.carrier.as_deref() {
-            None | Some("listed") => Listing::Listed,
-            Some("unlisted") => Listing::Unlisted,
+            None | Some("added") => Listing::Listed,
+            Some("not-added") => Listing::Unlisted,
             Some(other) => panic!("{}: unknown carrier {other}", case.name),
         };
         let scope = match facts.scope.as_deref() {
@@ -466,10 +466,8 @@ mod case_list {
             Err(never) => match never {},
         };
         match verdict {
-            // Grove's vendored case list still names this verdict by Grove's word, kept until
-            // Grove renames it. ci/messages.sh allows this one line and that file.
-            Verdict::Push => expect("land", None, None),
-            Verdict::Held => expect("held", None, None),
+            Verdict::Push => expect("push", None, None),
+            Verdict::Held => expect("up-to-date", None, None),
             Verdict::Wait(wait) => expect("wait", Some(wait.name()), None),
             Verdict::Refuse(refusal) => {
                 let newer = match &refusal {

@@ -23,6 +23,6 @@
 <text x="18" y="149" xml:space="preserve"><tspan class="d">2026-12-11 09:07 UTC</tspan> <tspan class="g">✓</tspan> Pushed R2 of "Retry the fetch on timeout" in</text>
 <text x="18" y="168" xml:space="preserve">                       rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L)</text>
 <text x="18" y="187" xml:space="preserve"><tspan class="d">2026-12-11 09:09 UTC</tspan>   R3 of "Bump the fetch timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from</text>
-<text x="18" y="206" xml:space="preserve">                       chrome-phone (node EwHD9Z3L): won't be pushed (not-fast-forward), main moved</text>
+<text x="18" y="206" xml:space="preserve">                       chrome-phone (node EwHD9Z3L): won't be pushed (non-fast-forward), main moved</text>
 <text x="18" y="225" xml:space="preserve">                       past the patch's base</text>
 </svg>

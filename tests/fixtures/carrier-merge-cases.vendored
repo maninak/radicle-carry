@@ -1,13 +1,13 @@
-grove-commit: bb5b6264a97086c167aa3b1de837018b361f72a9
+grove-commit: 7d04a9f234ea22eebca85e1811788c2518f8eb4e
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
+sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
 
 {
   "version": 1,
-  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its carrier list, its seeding scope, its fetch before landing), so the phone's implementation skips it. expect.verdict is land, held (the branch already holds the commit, its tip included, so the merge counts with nothing to land and is never pushed again), wait or refuse, with the reason a wait or a refusal names. Clauses are checked in this order, the first failing deciding: signer, status, target, revision live, newer revision, head, allowed, commit present, base present, held, fast-forward. Held is asked only of a user who has a branch, so a user with none whose canonical head already holds the commit lands, which creates the branch.",
+  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its list of added carriers, its seeding scope, its fetch before the push), so the phone's implementation skips it. expect.verdict is push, up-to-date (the branch already holds the commit, its tip included, so the merge counts with nothing to push and is never pushed again), wait or refuse, with the reason a wait or a refusal names. Clauses are checked in this order, the first failing deciding: signer, status, target, revision live, newer revision, head, allowed, commit present, base present, up-to-date, fast-forward. Up-to-date is asked only of a user who has a branch, so for a user with none, a canonical head that already holds the commit gives push, which creates the branch.",
   "cases": [
     {
-      "name": "the patch author's newest revision lands",
+      "name": "the patch author's newest revision is pushed",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -23,7 +23,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "a newer revision by the patch author refuses",
@@ -62,7 +62,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
     },
     {
-      "name": "a merge of the merging user's newest revision on another author's patch lands",
+      "name": "a merge of the merging user's newest revision on another author's patch is pushed",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -77,7 +77,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "a newer revision by a third peer does not refuse",
@@ -95,7 +95,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "x2": ["a1"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "a redacted revision refuses",
@@ -113,7 +113,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
       },
-      "expect": { "verdict": "refuse", "reason": "withdrawn" }
+      "expect": { "verdict": "refuse", "reason": "redacted" }
     },
     {
       "name": "an archived patch refuses",
@@ -131,7 +131,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "archived" }
     },
     {
-      "name": "a draft patch lands",
+      "name": "a draft patch is pushed",
       "facts": {
         "status": "draft",
         "isDefaultTarget": true,
@@ -143,7 +143,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "a patch targeting another branch refuses",
@@ -206,7 +206,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "not-head" }
     },
     {
-      "name": "a branch that moved past the patch's base refuses, as no fast-forward",
+      "name": "a branch that moved past the patch's base refuses as non-fast-forward",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -219,10 +219,10 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m1",
         "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
       },
-      "expect": { "verdict": "refuse", "reason": "not-fast-forward" }
+      "expect": { "verdict": "refuse", "reason": "non-fast-forward" }
     },
     {
-      "name": "an absent branch with the canonical head an ancestor lands",
+      "name": "an absent branch with the canonical head an ancestor is pushed",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -234,7 +234,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "an absent branch with the canonical head moved past the patch refuses",
@@ -249,10 +249,10 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m1",
         "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
       },
-      "expect": { "verdict": "refuse", "reason": "not-fast-forward" }
+      "expect": { "verdict": "refuse", "reason": "non-fast-forward" }
     },
     {
-      "name": "an absent branch with the canonical head already holding the commit lands",
+      "name": "an absent branch with the canonical head already holding the commit is pushed",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -264,7 +264,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m1",
         "commits": { "m0": [], "a1": ["m0"], "m1": ["a1"] }
       },
-      "expect": { "verdict": "land" }
+      "expect": { "verdict": "push" }
     },
     {
       "name": "a missing commit the user may not merge refuses as not allowed",
@@ -301,7 +301,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
     },
     {
-      "name": "an archived patch whose signed revision was withdrawn refuses as archived",
+      "name": "an archived patch whose signed revision was redacted refuses as archived",
       "facts": {
         "status": "archived",
         "isDefaultTarget": true,
@@ -364,7 +364,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "archived" }
     },
     {
-      "name": "a patch targeting another branch whose signed revision was withdrawn refuses as not the default target",
+      "name": "a patch targeting another branch whose signed revision was redacted refuses as not the default target",
       "facts": {
         "status": "open",
         "isDefaultTarget": false,
@@ -412,7 +412,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "wait", "reason": "missing-commit" }
     },
     {
-      "name": "a commit the branch already holds needs no landing",
+      "name": "a commit the branch already holds has nothing to push",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -424,10 +424,10 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "branchTip": "m1",
         "commits": { "a1": [], "m1": ["a1"] }
       },
-      "expect": { "verdict": "held" }
+      "expect": { "verdict": "up-to-date" }
     },
     {
-      "name": "the branch already at the commit needs no landing",
+      "name": "the branch already at the commit has nothing to push",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -440,7 +440,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "canonicalTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
-      "expect": { "verdict": "held" }
+      "expect": { "verdict": "up-to-date" }
     },
     {
       "name": "an absent branch with no canonical head waits",
@@ -473,7 +473,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "wait", "reason": "missing-commit" }
     },
     {
-      "name": "a newer revision by the patch author that only the fetch before landing brings refuses",
+      "name": "a newer revision by the patch author that only the fetch before the push brings refuses",
       "executorOnly": true,
       "facts": {
         "status": "open",
@@ -490,7 +490,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
     },
     {
-      "name": "a fetch before landing that reaches no node waits",
+      "name": "a fetch before the push that reaches no node waits",
       "executorOnly": true,
       "facts": {
         "status": "open",
@@ -524,7 +524,7 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
       "expect": { "verdict": "wait", "reason": "scope-followed" }
     },
     {
-      "name": "a merge from a node the writing node does not list waits",
+      "name": "a merge from a carrier not added with rad carry add waits",
       "executorOnly": true,
       "facts": {
         "status": "open",
@@ -532,13 +532,13 @@ sha256: 2d049c178780fc128dda590c2f21f24e74b3e4bf0788195060c7e00b58a96f67
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "carrier": "unlisted",
+        "carrier": "not-added",
         "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
-      "expect": { "verdict": "wait", "reason": "unlisted-carrier" }
+      "expect": { "verdict": "wait", "reason": "not-added" }
     }
   ]
 }

@@ -42,11 +42,6 @@ fi
 # or an upper-case letter, so a word that only starts or ends with the letters, as in island or
 # landscape, is not one.
 word='((^|[^[:alpha:]])([Rr][Ee]|[Uu][Nn])?[Ll]|[[:lower:][:digit:]]L)[Aa][Nn][Dd]([Ss]|[Ee][Dd]|[Ii][Nn][Gg]|[Ii][Nn][Gg][Ss])?($|[^[:lower:]])'
-# The one exception is Grove's vendored case list, which names a verdict with the word and is
-# held byte for byte to Grove's copy, so it is not read, and the one line of src/rule.rs that
-# maps that verdict. Both go when Grove renames the verdict in its own sweep.
-vendored=tests/fixtures/carrier-merge-cases.vendored
-allowed='^src/rule\.rs:[0-9]+:[[:space:]]*Verdict::Push => expect\("[l]and", None, None\),$'
 # The lines of the files given, relative to `root`, that carry the word, as `file:line:text`.
 # `LC_ALL=C` so the letter classes mean the same on every machine. `-I` skips a binary file.
 word_hits() {
@@ -57,7 +52,7 @@ word_hits() {
 		cd "$root" || exit 2
 		LC_ALL=C grep -nHIE "$word" -- "$@" || [ $? -eq 1 ]
 	)
-	printf '%s\n' "$found" | grep -vE "$allowed" || [ $? -eq 1 ]
+	printf '%s\n' "$found"
 }
 control_dir=$(mktemp -d)
 trap 'rm -rf "$control_dir"' EXIT
@@ -88,16 +83,16 @@ for planted in "It ${w}s once a carrier writes." "${W}ed at the start of a line.
 	"Verdict::${W} => expect(\"${w}\", None, None)," "it was re${w}ed" "un${w}ed"; do
 	control catch README.md "$planted"
 done
-# The exception holds only in src/rule.rs, and only for that exact line
-control catch src/run.rs "            Verdict::Push => expect(\"${w}\", None, None),"
-control catch src/rule.rs "            Verdict::Push => expect(\"${w}\", None, None), // ${w}s"
 for allowed_line in 'let islanded = 1;' 'the landscape' 'Highlands' 'a landmark' 'an Island' \
 	'and, hand, bland'; do
 	control allow README.md "$allowed_line"
 done
-control allow src/rule.rs "            Verdict::Push => expect(\"${w}\", None, None),"
-files=$(git -c core.quotePath=false ls-files -co --exclude-standard | grep -vxF "$vendored" ||
-	[ $? -eq 1 ])
+files=$(git -c core.quotePath=false ls-files -co --exclude-standard)
+# Grove's vendored case list is read like any other file, so it has to be in the list
+if ! printf '%s\n' "$files" | grep -qxF tests/fixtures/carrier-merge-cases.vendored; then
+	echo "the word check no longer reads the vendored case list" | complain
+	exit 1
+fi
 if [ -z "$files" ]; then
 	echo "the word check listed no files, so it checked nothing" | complain
 	exit 1
