@@ -35,7 +35,7 @@ Invariants:
 Two checks to run:
 
 ```sh
-just repro                              # build it twice, get one binary
+just repro                              # build the release binary twice, get one (needs cross 0.2.5 and docker)
 ./packaging/release/verify.sh <dir>     # what you downloaded is what was signed
 ```
 

@@ -130,20 +130,25 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
 
+  # The release ships the cross builds, so the x86_64 one is built twice
   reproducible:
     name: reproducible build
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-      # No cache, because a build that reproduces only by reusing the last one proves nothing
-      - name: Build it twice and compare
+      - name: Install cross
+        run: cargo install cross --version 0.2.5 --locked
+      # No cache, because a fresh toolchain is what the release builds on, and cross adds
+      # `rust-src` only from its second run, so the two builds see the two states the release
+      # and a rebuilder do
+      - name: Build the x86_64 musl binary twice and compare
         run: just repro
 
-  # The release ships the musl and aarch64 builds, not the host build `just repro` checks
+  # The flake is its own installable artifact, so it is built twice apart from the release binary
   nix:
     name: nix build
     if: github.event_name != 'schedule'

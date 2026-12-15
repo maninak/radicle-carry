@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro-musl` fails on a binary that names the builder's std source or checkout.
+- The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro` fails on a binary that names the builder's std source or checkout.
 
 ## [0.1.0] - 2026-12-15
 

@@ -68,9 +68,11 @@ jobs:
         if: matrix.cross
         run: cargo install cross --version 0.2.5 --locked
 
-      # Every release binary is built the way `just repro` builds one, so a rebuilder gets the
-      # announced bytes. A cross build goes through `just build-cross`, the recipe
-      # `just repro-musl` checks.
+      # Every release binary has its paths remapped so a rebuilder gets the announced bytes. A
+      # host build inlines the remaps, and a cross build goes through `just build-cross`, which
+      # `just repro` checks. The sysroot prefix puts std's source at the path rustc writes when
+      # the `rust-src` component is not installed.
+      # `LIBZ_SYS_STATIC`, because libz-sys links the builder's zlib when one is installed.
       - name: Pin the build to the commit, not to this machine
         shell: bash
         run: |
