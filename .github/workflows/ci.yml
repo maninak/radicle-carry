@@ -39,10 +39,6 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # TODO: `just integration` (tests/two_nodes.sh) starts real radicle-node processes, so it
-      # needs `rad`, `radicle-node` and `git-remote-rad` on PATH at the release `radicle` is
-      # pinned to (rad 1.10.3 for radicle 0.25.1), plus `jq` and `ss`. Add that install step and
-      # a `just integration` step here on the first real run. Until then it runs by hand.
       - name: Formatting
         run: cargo fmt --check
       # The justfile runs these same `ci/` scripts. Each reads only tracked text, so one
@@ -76,6 +72,41 @@ jobs:
       # There is no non-unix build to check.
       - name: Tests
         run: cargo test --locked
+
+  # tests/two_nodes.sh against real radicle-node processes on 127.0.0.1, because only it drives
+  # the binaries the `radicle` crate pin stands for, and its checks match the CLI's copy word for
+  # word. The release is the one the pin names (radicle 0.25.1 is Radicle 1.10.3), so the two move
+  # in one commit, and README's install section names the same version (ci/pins.sh holds them).
+  integration:
+    name: integration
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      RADICLE_VERSION: 1.10.3
+      # files.radicle.xyz's own .sha256 for the tarball, copied here so a changed file fails
+      RADICLE_SHA256: 3d78e3ffc17f9e6eca7fcd3acc439f2252060532eb457cf17f2747fed4cc6751
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - name: Install Radicle ${{ env.RADICLE_VERSION }}
+        run: |
+          name="radicle-$RADICLE_VERSION-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.xz" "https://files.radicle.xyz/releases/$RADICLE_VERSION/$name.tar.xz"
+          echo "$RADICLE_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum --check --strict
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - name: Integration
+        run: just integration "$RUNNER_TEMP/two-nodes"
+      # The nodes' logs, since a failure here usually needs them
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-nodes
+          path: ${{ runner.temp }}/two-nodes
+          retention-days: 14
 
   msrv:
     name: msrv
