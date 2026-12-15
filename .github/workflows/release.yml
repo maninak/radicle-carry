@@ -145,10 +145,13 @@ jobs:
         if: ${{ steps.signing.outputs.available == 'true' }}
         run: ./packaging/release/verify.sh release
 
-      - name: Say so when a release goes out unsigned
+      # A tag pushed by accident (push.followTags carries one along with a branch push) must
+      # not become an unsigned release, so a missing key stops it before anything is published
+      - name: Refuse to release unsigned
         if: ${{ steps.signing.outputs.available != 'true' }}
         run: |
-          echo "::warning::RELEASE_SIGNING_KEY is not set, so this release carries no signature"
+          echo "::error::RELEASE_SIGNING_KEY is not set, so no release is published"
+          exit 1
 
       # Added after signing, so the checksums cover neither file. A verifier cannot vouch for
       # itself, and a downloader obtains `allowed_signers` from the repository.
