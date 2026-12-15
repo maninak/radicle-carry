@@ -111,12 +111,18 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
         };
         if refname == TAKEOVER {
             match signed_blob(repo, target, user, TAKEOVER_BLOB) {
-                Ok((_, body)) => read.notices.push(Notice {
-                    by,
-                    commit: target.into(),
-                    act: body.as_deref().and_then(|body| notice_act(body, &by)),
-                }),
-                Err(reason) => read.ignored.push(format!("{name} at {target}: {reason}")),
+                Ok((_, body)) => match notice_act(&body, &by) {
+                    Ok(act) => read.notices.push(Notice {
+                        by,
+                        commit: target.into(),
+                        act,
+                    }),
+                    Err(reason) => read.ignored.push(format!("{name} at {target}: {reason}")),
+                },
+                Err(Rejected::Shape(reason)) => {
+                    read.ignored.push(format!("{name} at {target}: {reason}"));
+                }
+                Err(Rejected::Storage(err)) => return Err(storage(name, target, &err)),
             }
             continue;
         }
@@ -129,24 +135,26 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
         };
         let (tree, body) = match signed_blob(repo, target, user, HOLD_BLOB) {
             Ok(signed) => signed,
+            Err(Rejected::Shape(reason)) => {
+                read.ignored.push(format!("{name} at {target}: {reason}"));
+                continue;
+            }
+            Err(Rejected::Storage(err)) => return Err(storage(name, target, &err)),
+        };
+        let is_unread = match hold_body(&body, &by, &node) {
+            Ok(Body::V1) => false,
+            Ok(Body::Unread) => true,
             Err(reason) => {
                 read.ignored.push(format!("{name} at {target}: {reason}"));
                 continue;
             }
         };
-        // Only now, so a ref signed by someone else raises no alarm
+        // Only now, so a ref someone else signed, or a body the user signed for another ref,
+        // raises no alarm
         if node == *user {
             read.alarms.push(by);
             continue;
         }
-        let is_unread = match body.as_deref().map(|body| hold_body(body, &by, &node)) {
-            Some(Ok(Body::V1)) => false,
-            Some(Ok(Body::Unread)) | None => true,
-            Some(Err(reason)) => {
-                read.ignored.push(format!("{name} at {target}: {reason}"));
-                continue;
-            }
-        };
         read.requests.push(Request {
             by,
             node,
@@ -185,13 +193,23 @@ fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static s
     Ok(Body::V1)
 }
 
-fn notice_act(body: &[u8], by: &NodeId) -> Option<String> {
+/// A notice's act, `None` for a body this build cannot read. A v1 body that names another
+/// writer, an unknown act or a malformed id is refused, so a copy of a notice the user signed
+/// for another node shows nothing.
+fn notice_act(body: &[u8], by: &NodeId) -> Result<Option<String>, &'static str> {
     let Ok(Version { v: 1 }) = serde_json::from_slice::<Version>(body) else {
-        return None;
+        return Ok(None);
     };
-    let fields = serde_json::from_slice::<NoticeBody>(body).ok()?;
-    let is_known = matches!(fields.act.as_str(), "writer" | "new-key");
-    (is_known && fields.by == by.to_human() && is_id(&fields.id)).then_some(fields.act)
+    let Ok(fields) = serde_json::from_slice::<NoticeBody>(body) else {
+        return Ok(None);
+    };
+    if fields.by != by.to_human() {
+        return Err("its body names another node as its writer");
+    }
+    if !matches!(fields.act.as_str(), "writer" | "new-key") || !is_id(&fields.id) {
+        return Err("its body is not a v1 notice");
+    }
+    Ok(Some(fields.act))
 }
 
 /// 16 bytes as 32 lowercase hex digits.
@@ -202,51 +220,167 @@ fn is_id(id: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The tree and the `blob` entry of a commit the user signed, the entry `None` when the tree
-/// has no such blob. A commit that is not the user's alone fails.
+/// Why a ref under `refs/carry/` does not count.
+enum Rejected {
+    /// Its commit is not one a node of the user's writes, so it is logged and ignored.
+    Shape(&'static str),
+    /// Storage could not read what it holds, so the repo counts as unread and every push
+    /// waits, as what it holds could be a stop request.
+    Storage(raw::Error),
+}
+
+/// A storage error with the ref it was reading, for the unread repo's log line.
+fn storage(name: &str, target: raw::Oid, err: &raw::Error) -> raw::Error {
+    raw::Error::new(
+        err.code(),
+        err.class(),
+        format!("{name} at {target}: {}", err.message()),
+    )
+}
+
+/// The tree and the one `blob` entry of a commit the user signed. Only the shape a node of the
+/// user's writes counts: no parent, one SSH signature by the user over the tree, and a tree of
+/// exactly one regular blob named `blob`. Anything else the user signed, such as a COB change,
+/// is rejected by shape, since a stranger can point a ref of its own at any of them.
 fn signed_blob(
     repo: &raw::Repository,
     commit: raw::Oid,
     user: &PublicKey,
     blob: &str,
-) -> Result<(Oid, Option<Vec<u8>>), &'static str> {
-    let signed = repo
-        .find_commit(commit)
-        .map_err(|_| "it is not a commit held here")?;
-    let tree = signed.tree_id();
-    let (signature, _) = repo
-        .extract_signature(&commit, Some("gpgsig"))
-        .map_err(|_| "it carries no gpgsig")?;
-    let pem = signature
-        .as_str()
-        .map_err(|_| "its gpgsig is not text")?
-        .to_owned();
+) -> Result<(Oid, Vec<u8>), Rejected> {
+    let bytes = object(repo, commit, raw::ObjectType::Commit, None)?;
+    let (tree, parents, signature) =
+        commit_header(&bytes).ok_or(Rejected::Shape("its commit header does not parse"))?;
+    if parents != 0 {
+        return Err(Rejected::Shape("its commit has a parent"));
+    }
+    let signature = signature.ok_or(Rejected::Shape("it carries no gpgsig"))?;
+    let pem =
+        String::from_utf8(signature).map_err(|_| Rejected::Shape("its gpgsig is not text"))?;
     // One SSH signature, as a COB change carries. Two would make which one counts a choice
     if pem.matches("-----BEGIN SSH SIGNATURE-----").count() != 1 {
-        return Err("it does not carry exactly one SSH signature");
+        return Err(Rejected::Shape(
+            "it does not carry exactly one SSH signature",
+        ));
     }
     let (key, sig) = ExtendedSignature::from_pem(pem.as_bytes())
-        .map_err(|_| "its gpgsig is not an SSH signature")?
+        .map_err(|_| Rejected::Shape("its gpgsig is not an SSH signature"))?
         .into_pair();
     if key != *user {
-        return Err("another key signed it");
+        return Err(Rejected::Shape("another key signed it"));
     }
     if !crate::stamp::verify(&key, tree.as_bytes(), &sig.to_bytes()) {
-        return Err("its signature does not verify");
+        return Err(Rejected::Shape("its signature does not verify"));
     }
-    let tree_object = repo
-        .find_tree(tree)
-        .map_err(|_| "its tree is not held here")?;
-    let body = match tree_object.get_name(blob) {
-        Some(entry) if entry.filemode() & 0o170000 == 0o100000 => Some(
-            repo.find_blob(entry.id())
-                .map_err(|_| "its blob is not held here")?
-                .content()
-                .to_vec(),
-        ),
-        _ => None,
-    };
+    let tree_bytes = object(
+        repo,
+        tree,
+        raw::ObjectType::Tree,
+        Some("its tree is not held here"),
+    )?;
+    // The one tree a node writes: the regular blob the ref names, and nothing else
+    let entry = format!("100644 {blob}\0");
+    let id = tree_bytes
+        .strip_prefix(entry.as_bytes())
+        .filter(|id| id.len() == 20)
+        .and_then(|id| raw::Oid::from_bytes(id).ok())
+        .ok_or(Rejected::Shape(
+            "its tree is not the one regular blob its ref names",
+        ))?;
+    let body = object(
+        repo,
+        id,
+        raw::ObjectType::Blob,
+        Some("its blob is not held here"),
+    )?;
     Ok((tree.into(), body))
+}
+
+/// The most bytes a request's commit, tree or blob is read at. One a node writes is well under
+/// a kibibyte, and the cap keeps a stranger's object, which deflates from a small pack to
+/// gibibytes, from failing the read for want of memory.
+const MAX_OBJECT: usize = 64 * 1024;
+
+/// Reads `oid`'s bytes once, after its header says it is within `MAX_OBJECT`, and checks it is
+/// a `kind`. A stranger chooses the type, size and bytes, so those are shapes, and storage
+/// failing to read is storage's. The type is judged after the read, as the read checks the
+/// hash and the header alone does not, so a fault in a pack entry's type fails the read. An
+/// object storage does not hold is `missing` when a commit names it, as whoever wrote the
+/// commit chose that too. A ref's own target is held, as a fetch refuses a ref to an absent
+/// object, so one missing there is storage's. Two faults read as shapes: one that raises the
+/// size past the cap, and a pack storage cannot open, which libgit2 reports as not holding
+/// what is in it.
+fn object(
+    repo: &raw::Repository,
+    oid: raw::Oid,
+    kind: raw::ObjectType,
+    missing: Option<&'static str>,
+) -> Result<Vec<u8>, Rejected> {
+    let odb = repo.odb().map_err(Rejected::Storage)?;
+    let (size, _) = odb.read_header(oid).map_err(|err| match missing {
+        Some(reason) if err.code() == raw::ErrorCode::NotFound => Rejected::Shape(reason),
+        _ => Rejected::Storage(err),
+    })?;
+    if size > MAX_OBJECT {
+        return Err(Rejected::Shape(match kind {
+            raw::ObjectType::Commit => "its commit is too large",
+            raw::ObjectType::Tree => "its tree is too large",
+            _ => "its blob is too large",
+        }));
+    }
+    let read = odb.read(oid).map_err(Rejected::Storage)?;
+    if read.kind() != kind {
+        return Err(Rejected::Shape(match kind {
+            raw::ObjectType::Commit => "it is not a commit",
+            raw::ObjectType::Tree => "its tree is not a tree",
+            _ => "its blob is not a blob",
+        }));
+    }
+    Ok(read.data().to_vec())
+}
+
+/// The tree, the parent count and the first `gpgsig` header of a commit's bytes, the signature
+/// unfolded as git does: each continuation line without its leading space, joined by newlines.
+/// `None` when it has no tree, or more than one, or one that is not 40 hex digits. Read
+/// more leniently than git otherwise, which gives a stranger nothing, as the signature binds
+/// only the tree.
+fn commit_header(bytes: &[u8]) -> Option<(raw::Oid, usize, Option<Vec<u8>>)> {
+    let end = bytes
+        .windows(2)
+        .position(|pair| pair == b"\n\n")
+        .map_or(bytes.len(), |at| at + 1);
+    let mut tree = None;
+    let mut parents = 0;
+    let mut signature: Option<Vec<u8>> = None;
+    let mut in_signature = false;
+    for line in bytes[..end].split(|byte| *byte == b'\n') {
+        if let Some(rest) = line.strip_prefix(b" ") {
+            if in_signature {
+                let value = signature.as_mut()?;
+                value.push(b'\n');
+                value.extend_from_slice(rest);
+            }
+            continue;
+        }
+        in_signature = false;
+        if let Some(hex) = line.strip_prefix(b"tree ") {
+            if tree.is_some() {
+                return None;
+            }
+            if hex.len() != 40 {
+                return None;
+            }
+            tree = Some(raw::Oid::from_str(std::str::from_utf8(hex).ok()?).ok()?);
+        } else if line.starts_with(b"parent ") {
+            parents += 1;
+        } else if let Some(value) = line.strip_prefix(b"gpgsig ")
+            && signature.is_none()
+        {
+            signature = Some(value.to_vec());
+            in_signature = true;
+        }
+    }
+    Some((tree?, parents, signature))
 }
 
 /// The canonical v1 hold body.
@@ -602,5 +736,306 @@ mod tests {
         assert_eq!(paused, vec![(by, node, false), (other, other, true)]);
         assert_eq!(read.alarms, vec![other]);
         assert_eq!(read.ignored.len(), 2, "{:?}", read.ignored);
+    }
+
+    /// Writes a commit `key` signs over a tree of `entries` (name, mode, blob bytes, or an
+    /// empty tree for mode 040000), with `parents`.
+    fn shaped(
+        repo: &raw::Repository,
+        key: &ed25519_dalek::SigningKey,
+        entries: &[(&str, i32, &[u8])],
+        parents: &[raw::Oid],
+    ) -> raw::Oid {
+        let mut builder = repo.treebuilder(None).expect("a tree");
+        for (name, mode, bytes) in entries {
+            let oid = if *mode == 0o040000 {
+                repo.treebuilder(None)
+                    .expect("a tree")
+                    .write()
+                    .expect("an empty tree")
+            } else {
+                repo.blob(bytes).expect("a blob")
+            };
+            builder.insert(name, oid, *mode).expect("an entry");
+        }
+        let tree_oid = builder.write().expect("the tree");
+        let tree = repo.find_tree(tree_oid).expect("the tree");
+        let parents: Vec<raw::Commit<'_>> = parents
+            .iter()
+            .map(|oid| repo.find_commit(*oid).expect("a parent"))
+            .collect();
+        let parents: Vec<&raw::Commit<'_>> = parents.iter().collect();
+        let who = raw::Signature::new("kostis", "did:key:z", &raw::Time::new(1, 0)).expect("who");
+        let buffer = repo
+            .commit_create_buffer(&who, &who, "Change\n", &tree, &parents)
+            .expect("a buffer");
+        let pem = signer(key)(tree_oid.as_bytes())
+            .expect("signed")
+            .to_pem()
+            .expect("pem");
+        repo.commit_signed(
+            buffer.as_str().expect("text"),
+            pem.trim_end(),
+            Some("gpgsig"),
+        )
+        .expect("a commit")
+    }
+
+    /// A stranger can point a ref of its own at any commit the user signed over its tree, as a
+    /// COB change is, so only the one shape a stop ref has may count.
+    #[test]
+    fn a_commit_the_user_signed_of_another_shape_is_ignored_at_every_carry_ref() {
+        let vector = vector();
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
+        let user = PublicKey::from(key.verifying_key().to_bytes());
+        let node: NodeId = vector.node.parse().expect("node");
+        let stranger: NodeId = "z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi"
+            .parse()
+            .expect("nid");
+        let (_dir, repo) = repo();
+        let set = |name: &str, oid: raw::Oid| {
+            repo.reference(
+                &format!("refs/namespaces/{}/{name}", stranger.to_human()),
+                oid,
+                true,
+                "test",
+            )
+            .expect("ref");
+        };
+        let change = shaped(
+            &repo,
+            &key,
+            &[
+                ("manifest", 0o100644, b"{}"),
+                ("0", 0o100644, b"{\"type\":\"merge\"}"),
+            ],
+            &[],
+        );
+        let body = hold_json(&stranger, &vector.id, &node);
+        let well_shaped = shaped(&repo, &key, &[("hold", 0o100644, body.as_bytes())], &[]);
+        let parented = shaped(
+            &repo,
+            &key,
+            &[("hold", 0o100644, body.as_bytes())],
+            &[well_shaped],
+        );
+        let executable = shaped(&repo, &key, &[("hold", 0o100755, body.as_bytes())], &[]);
+        let subtree = shaped(&repo, &key, &[("hold", 0o040000, b"")], &[]);
+        let beside = shaped(
+            &repo,
+            &key,
+            &[
+                ("hold", 0o100644, body.as_bytes()),
+                ("manifest", 0o100644, b"{}"),
+            ],
+            &[],
+        );
+        let notice = format!(
+            r#"{{"act":"writer","by":"{}","id":"{}","v":1}}"#,
+            stranger.to_human(),
+            vector.id
+        );
+        let parented_notice = shaped(
+            &repo,
+            &key,
+            &[("takeover", 0o100644, notice.as_bytes())],
+            &[change],
+        );
+        let at = |node: &NodeId| format!("{PREFIX}{}", node.to_human());
+        set(&at(&node), change);
+        set(TAKEOVER, change);
+        set(&at(&user), change);
+        let others = [parented, executable, subtree, beside];
+        let nodes: Vec<NodeId> = (1..=4u8)
+            .map(|byte| {
+                let key = ed25519_dalek::SigningKey::from_bytes(&[byte; 32]);
+                PublicKey::from(key.verifying_key().to_bytes())
+            })
+            .collect();
+        for (commit, node) in others.iter().zip(&nodes) {
+            set(&at(node), *commit);
+        }
+        let read_all = |repo: &raw::Repository| read(repo, &user).expect("read");
+        let read = read_all(&repo);
+        assert_eq!(read.requests, Vec::new());
+        assert_eq!(read.alarms, Vec::<NodeId>::new());
+        assert_eq!(read.notices, Vec::new());
+        assert_eq!(read.ignored.len(), 7, "{:?}", read.ignored);
+
+        // A takeover with a parent is ignored, and the same one without counts
+        set(TAKEOVER, parented_notice);
+        assert_eq!(read_all(&repo).notices, Vec::new());
+        let unparented = shaped(
+            &repo,
+            &key,
+            &[("takeover", 0o100644, notice.as_bytes())],
+            &[],
+        );
+        set(TAKEOVER, unparented);
+        assert_eq!(read_all(&repo).notices.len(), 1);
+    }
+
+    /// Writes a commit object as raw bytes, with `tree` as its tree line and `gpgsig` as its
+    /// signature header, which nothing checks the way `commit_signed` does.
+    fn raw_commit(repo: &raw::Repository, tree: &str, gpgsig: &str) -> raw::Oid {
+        let who = "kostis <did:key:z> 1 +0000";
+        let bytes = format!("tree {tree}\nauthor {who}\ncommitter {who}\n{gpgsig}");
+        repo.odb()
+            .expect("odb")
+            .write(raw::ObjectType::Commit, bytes.as_bytes())
+            .expect("a commit")
+    }
+
+    /// A stranger's ref must not fail the read, as that holds every push, and must raise
+    /// nothing with what the user signed for another ref.
+    #[test]
+    fn a_stranger_cannot_fail_the_read_or_raise_anything_with_what_the_user_signed() {
+        let vector = vector();
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
+        let user = PublicKey::from(key.verifying_key().to_bytes());
+        let carrier: NodeId = vector.by.parse().expect("by");
+        let node: NodeId = vector.node.parse().expect("node");
+        let stranger: NodeId = "z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi"
+            .parse()
+            .expect("nid");
+        let (_dir, repo) = repo();
+        let set = |name: &str, oid: raw::Oid| {
+            repo.reference(
+                &format!("refs/namespaces/{}/{name}", stranger.to_human()),
+                oid,
+                true,
+                "test",
+            )
+            .expect("ref");
+        };
+        let at = |node: &NodeId| format!("{PREFIX}{}", node.to_human());
+        let gpgsig = |signed: &[u8]| {
+            let pem = signer(&key)(signed).expect("signed").to_pem().expect("pem");
+            format!("gpgsig {}\n\nChange\n", pem.trim_end().replace('\n', "\n "))
+        };
+        let empty = repo
+            .treebuilder(None)
+            .and_then(|builder| builder.write())
+            .expect("an empty tree");
+        // A signature header that libgit2 cannot unfold, no key needed
+        let malformed = raw_commit(&repo, &empty.to_string(), "gpgsig x\n y");
+        // The user's signature over a blob, as an identity document carries, named as a tree
+        let blob = repo.blob(b"{}").expect("a blob");
+        let blob_as_tree = raw_commit(&repo, &blob.to_string(), &gpgsig(blob.as_bytes()));
+        // A tree storage does not hold
+        let absent = raw::Oid::from_bytes(&[0x11; 20]).expect("an oid");
+        let missing_tree = raw_commit(&repo, &absent.to_string(), &gpgsig(absent.as_bytes()));
+        // Objects whose bytes do not parse, which a fetch stores unchecked
+        let odb = repo.odb().expect("odb");
+        let garbage = odb
+            .write(raw::ObjectType::Commit, b"garbage")
+            .expect("an object");
+        let bad_tag = odb
+            .write(raw::ObjectType::Tag, b"object zz\n")
+            .expect("an object");
+        for (commit, byte) in [
+            (malformed, 1u8),
+            (blob_as_tree, 2),
+            (missing_tree, 3),
+            (garbage, 4),
+            (bad_tag, 5),
+        ] {
+            let key = ed25519_dalek::SigningKey::from_bytes(&[byte; 32]);
+            set(
+                &at(&PublicKey::from(key.verifying_key().to_bytes())),
+                commit,
+            );
+        }
+        // This node's own final report about `node`, copied to the ref naming the user
+        let report = request(&repo, &key, HOLD_BLOB, &hold_json(&user, &vector.id, &node));
+        set(&at(&user), report);
+        // A carrier's takeover notice, copied
+        let notice = format!(
+            r#"{{"act":"writer","by":"{}","id":"{}","v":1}}"#,
+            carrier.to_human(),
+            vector.id
+        );
+        set(TAKEOVER, request(&repo, &key, TAKEOVER_BLOB, &notice));
+        let read = read(&repo, &user).expect("a stranger's refs do not fail the read");
+        assert_eq!(read.requests, Vec::new());
+        assert_eq!(read.alarms, Vec::<NodeId>::new());
+        assert_eq!(read.notices, Vec::new());
+        assert_eq!(read.ignored.len(), 7, "{:?}", read.ignored);
+    }
+
+    /// An object storage cannot read could be the stop request that names the node about to be
+    /// pushed for, so the read fails and the push with it.
+    #[test]
+    fn a_stop_ref_whose_objects_storage_cannot_read_fails_the_read() {
+        let vector = vector();
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
+        let user = PublicKey::from(key.verifying_key().to_bytes());
+        let by: NodeId = vector.by.parse().expect("by");
+        let node: NodeId = vector.node.parse().expect("node");
+        // A flipped type in a pack entry's header, which only the hash catches, in the commit,
+        // the tree and the blob in turn
+        for which in 0..3 {
+            let (dir, repo) = repo();
+            let commit = request(&repo, &key, HOLD_BLOB, &vector.body);
+            repo.reference(
+                &format!(
+                    "refs/namespaces/{}/{PREFIX}{}",
+                    by.to_human(),
+                    node.to_human()
+                ),
+                commit,
+                true,
+                "test",
+            )
+            .expect("ref");
+            let tree = repo
+                .find_commit(commit)
+                .and_then(|commit| commit.tree())
+                .expect("the tree");
+            let target = [commit, tree.id(), tree.get(0).expect("the hold entry").id()][which];
+            drop(tree);
+            drop(repo);
+            let git = |args: &[&str]| {
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(dir.path())
+                    .args(args)
+                    .output()
+                    .expect("git")
+            };
+            assert!(git(&["repack", "-a", "-d", "-q"]).status.success());
+            let pack_dir = dir.path().join("objects/pack");
+            let index = std::fs::read_dir(&pack_dir)
+                .expect("the packs")
+                .map(|entry| entry.expect("an entry").path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "idx"))
+                .expect("the index");
+            let shown = std::process::Command::new("git")
+                .arg("show-index")
+                .stdin(std::fs::File::open(&index).expect("the index"))
+                .output()
+                .expect("git show-index");
+            let offset: usize = String::from_utf8(shown.stdout)
+                .expect("text")
+                .lines()
+                .find(|line| line.contains(&target.to_string()))
+                .and_then(|line| line.split_whitespace().next()?.parse().ok())
+                .expect("the offset");
+            let pack = index.with_extension("pack");
+            let mut permissions = std::fs::metadata(&pack).expect("the pack").permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&pack, permissions).expect("writable");
+            let mut bytes = std::fs::read(&pack).expect("the pack");
+            // Commit 1, tree 2, blob 3 in the entry's type bits, swapped for another
+            let flipped = match (bytes[offset] >> 4) & 7 {
+                1 | 2 => 3,
+                _ => 1,
+            };
+            bytes[offset] = (bytes[offset] & 0x8f) | (flipped << 4);
+            std::fs::write(&pack, &bytes).expect("corrupted");
+            let repo = raw::Repository::open_bare(dir.path()).expect("the repo");
+            assert!(read(&repo, &user).is_err(), "object {which}");
+        }
     }
 }

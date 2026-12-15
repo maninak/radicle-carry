@@ -46,11 +46,11 @@ A change with no `node` entry is unstamped. A stamp of a higher version makes a 
 - `node`: the Node ID the ref name gives.
 - `v`: `1`.
 
-In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit another key signed is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
+In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that another key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by` and `node`, and a reader that knows it checks them against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
 
 ### Takeover notice, version 1
 
-`refs/namespaces/<namespace>/refs/carry/takeover`, the same kind of commit with one blob, `takeover`:
+`refs/namespaces/<namespace>/refs/carry/takeover`, the same kind of commit, read the same way, with one blob, `takeover`:
 
 ```json
 {"act":"writer","by":"z6Mk…","id":"<32 hex digits>","v":1}
@@ -59,7 +59,7 @@ In another node's namespace it is a stop request: the node it names is paused un
 - `act`: `writer` (that node plans to take over writing) or `new-key` (it plans to move to a new key).
 - `by`, `id`, `v`: as above.
 
-`rad carry` only shows it, and `rad carry status` exits 3 while one stands.
+A v1 body whose `by` differs from its namespace, or whose `act` this reader does not know, is ignored and logged. `rad carry` only shows it, and `rad carry status` exits 3 while one stands.
 
 ## In `<RAD_HOME>/carry/`
 
