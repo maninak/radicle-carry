@@ -636,6 +636,10 @@ mod tests {
     fn storage() -> (tempfile::TempDir, Repository) {
         let dir = tempfile::tempdir().expect("a temp dir");
         let backend = raw::Repository::init_bare(dir.path()).expect("a repo");
+        // heartwood commits a COB as the repo's git user, which CI does not configure
+        let mut config = backend.config().expect("the config");
+        config.set_str("user.name", "x").expect("a name");
+        config.set_str("user.email", "x@x").expect("an email");
         let id = RID.parse().expect("a RID");
         (dir, Repository { id, backend })
     }
