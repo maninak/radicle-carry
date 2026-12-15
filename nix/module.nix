@@ -189,6 +189,26 @@ in
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+        # It holds the user's key, so it gets no more of the system than a push needs. No
+        # MemoryDenyWriteExecute, because the VM test drives no push, so nothing shows that
+        # `git` and `git-remote-rad` still run under it
+        CapabilityBoundingSet = "";
+        PrivateDevices = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        # The node's control socket, and the seeds `git push rad` and a fetch reach
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+        ];
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        SystemCallFilter = [ "@system-service" ];
+        UMask = "0077";
         # Storage and the signed refs are written by the push, and `carry/` holds its own state
         ReadWritePaths = [ radHome ];
       };
