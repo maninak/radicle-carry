@@ -1,4 +1,4 @@
-# Turns on when rad-carry is first published (0.1, after multi-device leaves Labs). The same key
+# Turns on when rad-carry is first published. The same key
 # as radicle-backup's, copied from there.
 #
 # Keys that sign radicle.tools releases, in ssh allowed_signers format. `verify.sh` accepts a

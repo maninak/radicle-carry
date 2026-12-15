@@ -1,7 +1,7 @@
 {
   # The reference reproducible build, producing the same bytes on any machine. Nothing here has
   # been built yet: it turns on with the rest of the release pipeline when rad-carry is first
-  # published (0.1, after multi-device leaves Labs), and the first build may need the native
+  # published, and the first build may need the native
   # inputs below adjusted, since the `radicle` crate pulls in C (libgit2, sqlite).
   description = "Push a Radicle merge you signed on another device, from the computer that holds your key";
 

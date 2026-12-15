@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 #
 # Render the AUR PKGBUILD for a released version, for the `rad-carry-bin` package.
-# Turns on when rad-carry is first published (0.1, after multi-device leaves Labs). Nothing
+# Turns on when rad-carry is first published. Nothing
 # here has run, and it is run by no job until then.
 #
 #   ./packaging/aur/render.sh 0.1.0 > PKGBUILD
 set -euo pipefail
 
 VERSION="${1:?usage: render.sh <version>}"
-# TODO: the repository is not decided. Set its release URL here before the first publication.
-BASE="https://REPOSITORY-NOT-SET/releases/download/v$VERSION"
+BASE="https://github.com/maninak/rad-carry/releases/download/v$VERSION"
 
 sums="$(curl -fsSL "$BASE/sha256sums.txt")"
 digest() { echo "$sums" | awk -v f="rad-carry-$1.tar.gz" '$2 == f || $2 == "*"f { print $1; exit }'; }
@@ -22,7 +21,7 @@ pkgver=$VERSION
 pkgrel=1
 pkgdesc="A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network"
 arch=('x86_64' 'aarch64')
-url="https://REPOSITORY-NOT-SET"
+url="https://github.com/maninak/rad-carry"
 license=('MIT' 'Apache-2.0' 'OFL-1.1')
 depends=('git')
 optdepends=('radicle: the node this runs beside, and the rad and git-remote-rad it needs')

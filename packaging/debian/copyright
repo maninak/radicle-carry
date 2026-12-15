@@ -1,14 +1,14 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: rad-carry
 Upstream-Contact: Konstantinos Maninakis <info@radicle.tools>
-# Source: not set, because rad-carry has no repository yet
+Source: https://github.com/maninak/rad-carry
 
 Files: *
 Copyright: 2026 Konstantinos Maninakis
 License: MIT or Apache-2.0
 
 # The diagram embeds a subset of the Recursive font, which keeps its own licence
-Files: docs/how-it-works.svg docs/recursive-OFL.txt
+Files: docs/how-it-works.svg docs/recursive-OFL.txt docs/fonts/*
 Copyright: 2020 The Recursive Project Authors (https://github.com/arrowtype/recursive)
  2026 Konstantinos Maninakis
 License: OFL-1.1 and (MIT or Apache-2.0)

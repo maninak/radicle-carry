@@ -35,7 +35,7 @@ fi
 # The word for a push that rhymes with hand (written l-a-n-d here, so this file passes its own
 # check) never appears in the repo, in prose, strings, comments or identifiers, because it reads
 # as machine-written. Say push, or name the branch. Every file git tracks or would track is read
-# whole, and CLAUDE.md too when it is there, because a global gitignore keeps it untracked.
+# whole, and a local, untracked CLAUDE.md too when one is there.
 #
 # A whole word in any case, or one part of an identifier: `x_l-a-n-d`, `L-a-n-dedWithout`,
 # `MAX_L-A-N-D`, `isL-a-n-ded`, with a `re` or `un` before it too. A part ends at a non-letter
@@ -105,6 +105,7 @@ if [ -z "$(printf '%s\n' "docs/${w}ing.txt" | name_hits)" ]; then
 	echo "the word check no longer catches a file name it was written for: docs/${w}ing.txt" | complain
 	exit 1
 fi
+# A local, untracked CLAUDE.md is read too when one is there
 if [ -f CLAUDE.md ] && ! printf '%s\n' "$files" | grep -qxF CLAUDE.md; then
 	files="$files
 CLAUDE.md"

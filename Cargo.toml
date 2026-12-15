@@ -7,12 +7,11 @@ rust-version = "1.88"
 description = "Handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when a carrier node, such as Grove on your phone, signs changes with your key."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
-# Nothing of rad-carry is published, and the first publication (0.1) waits until multi-device
-# leaves Labs. `publish = false` makes `cargo publish`, and so the release workflow's crate job,
-# refuse until then. Delete this line, and uncomment and fill the two below, to publish.
+# Nothing of rad-carry is published yet. `publish = false` makes `cargo publish`, and so the
+# release workflow's crate job, refuse until the first release. Delete this line to publish.
 publish = false
-# repository = ""
-# homepage = ""
+repository = "https://github.com/maninak/rad-carry"
+homepage = "https://radicle.tools"
 readme = "README.md"
 keywords = ["radicle", "git", "patch", "merge", "service"]
 categories = ["command-line-utilities"]
@@ -68,7 +67,7 @@ all = { level = "deny", priority = -1 }
 unwrap_used = "deny"
 
 # Debian packaging, used by `just deb` and by the release workflow alike. It turns on when
-# rad-carry is first published (0.1, after multi-device leaves Labs).
+# rad-carry is first published.
 [package.metadata.deb]
 maintainer = "Konstantinos Maninakis <info@radicle.tools>"
 copyright = "2026, Konstantinos Maninakis"

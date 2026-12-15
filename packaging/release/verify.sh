@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Turns on when rad-carry is first published (0.1, after multi-device leaves Labs).
+# Turns on when rad-carry is first published.
 #
 # Check a downloaded release against its checksum file, signed by a key this project names.
 #

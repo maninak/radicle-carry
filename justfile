@@ -13,7 +13,7 @@ audit-map:
     ci/audit-map.sh
 
 # No user-facing message has a run of spaces left by a dropped line continuation, and no file
-# says the word CLAUDE.md bans for a push
+# says the word `ci/messages.sh` bans for a push
 messages:
     ci/messages.sh
 
@@ -94,7 +94,7 @@ cases-drift grove:
 # Needs rad, radicle-node and git-remote-rad at the pinned release, jq, ss and sqlite3. A
 # scratch dir keeps the run's nodes and logs there. About ten minutes.
 
-# Run tests/two_nodes.sh, six local nodes on 127.0.0.1 (spec intents 5, 10, 11)
+# Run tests/two_nodes.sh, six local nodes on 127.0.0.1
 integration scratch="":
     cargo build --locked --bin rad-carry --example carry_sim
     tests/two_nodes.sh {{quote(target_dir / "debug" / "rad-carry")}} {{quote(target_dir / "debug" / "examples" / "carry_sim")}} {{ if scratch == "" { "" } else { quote(scratch) } }}
@@ -131,9 +131,6 @@ lint:
 test:
     RUSTFLAGS="-D warnings" cargo test --locked
 
-# TODO: the changelog line below names no URL, because rad-carry has no repository yet. Point it
-# at CHANGELOG.md in the repository when the first publication gives it one.
-
 # `cargo build` writes here, and CARGO_TARGET_DIR moves it, so the recipe asks for the same place
 target_dir := env("CARGO_TARGET_DIR", "target")
 bin := target_dir / "release" / "rad-carry"
@@ -145,7 +142,7 @@ generated: build
     {{quote(bin)}} completions bash > packaging/generated/rad-carry.bash
     {{quote(bin)}} completions zsh > packaging/generated/_rad-carry
     {{quote(bin)}} completions fish > packaging/generated/rad-carry.fish
-    printf 'rad-carry (%s-1) stable; urgency=medium\n\n  * Upstream release %s. The changelog for it is CHANGELOG.md in the source.\n\n -- Konstantinos Maninakis <info@radicle.tools>  %s\n' "$(just version)" "$(just version)" "$(just rfc-date)" > packaging/generated/changelog.Debian
+    printf 'rad-carry (%s-1) stable; urgency=medium\n\n  * Upstream release %s. The changelog for it is CHANGELOG.md at https://github.com/maninak/rad-carry.\n\n -- Konstantinos Maninakis <info@radicle.tools>  %s\n' "$(just version)" "$(just version)" "$(just rfc-date)" > packaging/generated/changelog.Debian
 
 # The version in Cargo.toml, which names every artifact
 version:
@@ -256,8 +253,8 @@ clean:
     rm -rf packaging/generated dist
 
 # Pushing the tag starts the publish, and crates.io cannot take one back, so this stops
-# before the push. Nothing of rad-carry is published yet (0.1 waits until multi-device leaves
-# Labs), so no tag exists and none is to be pushed before that.
+# before the push. Nothing of rad-carry is published yet , so no tag
+# exists and none is to be pushed before the first release.
 
 # Bump the version, stamp the changelog and tag the release locally
 release version:

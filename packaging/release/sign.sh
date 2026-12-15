@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Turns on when rad-carry is first published (0.1, after multi-device leaves Labs), and signs
+# Turns on when rad-carry is first published, and signs
 # with the same radicle.tools release key as radicle-backup. Nothing has been signed yet.
 #
 # Sign a release's checksum file with an ssh key named in packaging/release/allowed_signers.

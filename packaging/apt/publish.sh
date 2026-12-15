@@ -2,7 +2,7 @@
 #
 # Publish .deb files into the signed apt repository at https://apt.radicle.tools.
 #
-# Turns on when rad-carry is first published (0.1, after multi-device leaves Labs). Nothing
+# Turns on when rad-carry is first published. Nothing
 # here has run, and it is run by no job until then.
 #
 # The repository is shared with radicle-backup, and each publish rebuilds the indexes from the
