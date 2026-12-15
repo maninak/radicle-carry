@@ -24,13 +24,13 @@ This program runs unattended on the computer that holds your Radicle key, and it
 | `src/state.rs` | `status` and `log` say what was pushed, what is waiting and why, and what failed, so a push nobody watched can be found afterwards. |
 | `src/main.rs` | The command line does what its help says: `add` and `forget` are the only commands that change the list, and `run` is the only one that pushes anything. |
 
-Five invariants those files exist to hold:
+Invariants:
 
-- A merge is pushed only if the rule says so on a view fetched after the merge was seen. A failed fetch waits and retries, and never pushes on a stale view.
-- It never pushes while the node is stopped. Stopping the node or `systemctl --user stop rad-carry` stops it from writing as you. Under the NixOS module `sudo systemctl stop rad-carry` lasts only until the node next starts, so turn it off with `services.radicle.carry.enable = false` and a rebuild.
-- It changes no heartwood configuration and no seeding policy. The only policy it changes is the follow `add` makes and the unfollow `forget` makes, through the node's control socket, which keeps them in the node's own policy database. It writes nothing in storage beyond what `git push rad` writes (your branch, your signed refs, a Merge on each patch whose revision head the push brings into your branch, and the canonical refs heartwood updates from them), and putting your branch back when that push moved it unsigned (the `src/push.rs` row). Before each push it asks the node to fetch the repository, as `rad sync --fetch` does, and the node writes what that fetch brings.
-- A passphrase is never in `argv` and never in a log. The key is read the way the Radicle CLI reads it, from `RAD_PASSPHRASE` or the ssh agent.
-- `unsafe` is forbidden crate-wide, `unwrap` is a denied lint, and CI fails on either. No telemetry, no update check, no upload.
+1. A merge is pushed only if the rule says so on a view fetched after the merge was seen. A failed fetch waits and retries, and never pushes on a stale view.
+2. It never pushes while the node is stopped. Stopping the node or `systemctl --user stop rad-carry` stops it from writing as you. Under the NixOS module `sudo systemctl stop rad-carry` lasts only until the node next starts, so turn it off with `services.radicle.carry.enable = false` and a rebuild.
+3. It changes no heartwood configuration and no seeding policy. The only policy it changes is the follow `add` makes and the unfollow `forget` makes, through the node's control socket, which keeps them in the node's own policy database. It writes nothing in storage beyond what `git push rad` writes (your branch, your signed refs, a Merge on each patch whose revision head the push brings into your branch, and the canonical refs heartwood updates from them), and putting your branch back when that push moved it unsigned (the `src/push.rs` row). Before each push it asks the node to fetch the repository, as `rad sync --fetch` does, and the node writes what that fetch brings.
+4. A passphrase is never in `argv` and never in a log. The key is read the way the Radicle CLI reads it, from `RAD_PASSPHRASE` or the ssh agent.
+5. `unsafe` is forbidden crate-wide, `unwrap` is a denied lint, and CI fails on either. No telemetry, no update check, no upload.
 
 Two checks to run:
 
