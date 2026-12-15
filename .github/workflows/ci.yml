@@ -143,6 +143,7 @@ jobs:
       - name: Build it twice and compare
         run: just repro
 
+  # The release ships the musl and aarch64 builds, not the host build `just repro` checks
   nix:
     name: nix build
     if: github.event_name != 'schedule'

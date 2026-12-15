@@ -180,6 +180,46 @@ repro:
     echo "second $b"
     [ "$a" = "$b" ] && echo "reproducible" || { echo "NOT reproducible" >&2; exit 1; }
 
+# Each build runs from its own copy of the tracked tree, the second at a longer path with its own
+# CARGO_HOME. Needs cross 0.2.5 and docker, as a release build does.
+
+# Build the x86_64 musl release binary through cross twice from one clean checkout path, the
+# second with its own cargo home, and prove the two are the same file. They differ today
+# (packaging/README.md), so no CI job runs it.
+repro-musl:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=x86_64-unknown-linux-musl
+    # The copy has no history to take the epoch from
+    SOURCE_DATE_EPOCH="$(just epoch)"
+    export SOURCE_DATE_EPOCH
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/rad-carry" "$work/cargo"
+    git ls-files -z | tar --null -T - -cf - | tar -xf - -C "$work/rad-carry"
+    (cd "$work/rad-carry" && just build-cross "$target")
+    cp "$work/rad-carry/target/$target/release/rad-carry" "$work/first"
+    rm -rf "$work/rad-carry/target"
+    (cd "$work/rad-carry" && CARGO_HOME="$work/cargo" just build-cross "$target")
+    a=$(sha256sum "$work/first" | cut -d" " -f1)
+    b=$(sha256sum "$work/rad-carry/target/$target/release/rad-carry" | cut -d" " -f1)
+    echo "first  $a"
+    echo "second $b"
+    [ "$a" = "$b" ] && echo "reproducible" || { echo "NOT reproducible" >&2; exit 1; }
+
+# cross mounts the checkout at its own path, and target/ inside it, so without the remap that
+# path reaches the binary through code crates generate into OUT_DIR. Cross.toml passes these
+# on.
+
+# A release build for a cross target, as the release ships it
+build-cross target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export SOURCE_DATE_EPOCH="$(just epoch)" LIBZ_SYS_STATIC=1
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/build"
+    export CFLAGS="-ffile-prefix-map=$PWD=/build"
+    cross build --release --locked --target "{{target}}"
+
 # A release build with every source of build-machine noise removed
 build-repro:
     #!/usr/bin/env bash

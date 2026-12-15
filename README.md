@@ -51,6 +51,8 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when y
 
 <!-- Debian, Ubuntu, prebuilt binaries and Homebrew join here once release.yml has published a version. The pipelines in .github/workflows and packaging/ build them already. -->
 
+A build from source is reproducible (`just repro`). The prebuilt release binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
+
 ### From source
 
 ```sh
