@@ -63,15 +63,24 @@ sudo apt install rad-carry
 ### Prebuilt binary
 
 ```sh
-curl -fsSL https://github.com/maninak/rad-carry/releases/latest/download/rad-carry-x86_64-unknown-linux-musl.tar.gz | tar -xz &&
-sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
+mkdir rad-carry-download && cd rad-carry-download &&
+for f in rad-carry-x86_64-unknown-linux-musl.tar.gz sha256sums.txt sha256sums.txt.sig; do
+  curl -fsSLO "https://github.com/maninak/rad-carry/releases/latest/download/$f"
+done
 ```
 
-Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release checks both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone:
+Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release checks both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone, from the directory you downloaded into:
 
 ```sh
-rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P &&
-rad-carry/packaging/release/verify.sh <the directory you downloaded into>
+rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P ../rad-carry-src &&
+../rad-carry-src/packaging/release/verify.sh .
+```
+
+Once it passes, install:
+
+```sh
+tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
+sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
 ### From source
