@@ -2,6 +2,7 @@
 
 mod carried;
 mod config;
+mod credits;
 mod error;
 mod node;
 mod push;
@@ -38,7 +39,8 @@ use crate::term::Style;
                   but it does not move your default branch. Only a node that holds your full repository and is online can push it. \
                   rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
                   the node fetches it, checks it, and pushes it with `git push rad`. Today the \
-                  changes it pushes are patch merges."
+                  changes it pushes are patch merges.",
+    after_long_help = credits::help_footer()
 )]
 struct Cli {
     #[command(subcommand)]
@@ -227,6 +229,8 @@ fn render_man(mut command: clap::Command, page: &mut Vec<u8>) -> std::io::Result
             );
         }
     }
+    // Written here and not by clap_mangen's own section, which would title it EXTRA
+    writeln!(page, ".SH SECURITY\n{}", credits::help_footer())?;
     Ok(())
 }
 
@@ -802,6 +806,20 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A finder reads `--help` or the man page before anything else, and an issue is public for
+    /// good, so both must send a vulnerability somewhere else.
+    #[test]
+    fn help_and_the_man_page_send_a_vulnerability_away_from_the_issues() {
+        let footer = credits::help_footer();
+        assert!(footer.contains(credits::SECURITY), "{footer}");
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains(&footer), "{help}");
+        assert!(!Cli::command().render_help().to_string().contains(&footer));
+        let mut page = Vec::new();
+        render_man(Cli::command(), &mut page).expect("the page renders");
+        assert!(String::from_utf8_lossy(&page).contains(&footer));
+    }
 
     #[test]
     fn a_name_with_a_control_character_or_no_text_is_refused_and_an_alias_falls_back() {
