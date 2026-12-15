@@ -71,16 +71,20 @@ jobs:
 
       # Every release binary is built the way `just repro` builds one, so a rebuilder gets the
       # announced bytes. Inside a cross container the source is already at a fixed path, so
-      # only the epoch travels.
+      # only the epoch and the zlib choice travel.
       - name: Pin the build to the commit, not to this machine
         shell: bash
         run: |
           set -euo pipefail
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "LIBZ_SYS_STATIC=1" >> "$GITHUB_ENV"
           if [ "${{ matrix.cross }}" != "true" ]; then
+            sysroot="$(rustc --print sysroot)"
+            hash="$(rustc -vV | sed -n 's/^commit-hash: //p')"
+            [ -n "$hash" ] || { echo "::error::rustc -vV printed no commit-hash"; exit 1; }
             printf 'CARGO_ENCODED_RUSTFLAGS=%s\n' \
-              "$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo' \
-                 "$PWD" "${CARGO_HOME:-$HOME/.cargo}")" >> "$GITHUB_ENV"
+              "$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo\x1f--remap-path-prefix=%s/lib/rustlib/src/rust=/rustc/%s' \
+                 "$PWD" "${CARGO_HOME:-$HOME/.cargo}" "$sysroot" "$hash")" >> "$GITHUB_ENV"
           fi
 
       - name: Build
@@ -151,7 +155,9 @@ jobs:
       # cargo-deb stamps SOURCE_DATE_EPOCH inside the archive, so two builds of one tag produce
       # the same .deb
       - name: Pin the build to the commit, not to this machine
-        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "LIBZ_SYS_STATIC=1" >> "$GITHUB_ENV"
 
       - name: Build
         run: cross build --release --locked --target ${{ matrix.target }}

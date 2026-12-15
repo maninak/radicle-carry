@@ -179,8 +179,16 @@ build-repro:
     set -euo pipefail
     export SOURCE_DATE_EPOCH="$(just epoch)"
     # CARGO_ENCODED_RUSTFLAGS, because RUSTFLAGS splits on whitespace and a checkout path with
-    # a space in it would break the flags
-    export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo' "$PWD" "${CARGO_HOME:-$HOME/.cargo}")"
+    # a space in it would break the flags. The third prefix puts the std source back at the
+    # path rustc writes when the `rust-src` component is not installed, because with it
+    # installed the binary names the builder's rustup directory instead.
+    sysroot="$(rustc --print sysroot)"
+    hash="$(rustc -vV | sed -n 's/^commit-hash: //p')"
+    [ -n "$hash" ] || { echo "rustc -vV printed no commit-hash" >&2; exit 1; }
+    export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo\x1f--remap-path-prefix=%s/lib/rustlib/src/rust=/rustc/%s' "$PWD" "${CARGO_HOME:-$HOME/.cargo}" "$sysroot" "$hash")"
+    # libz-sys links the host's zlib when pkg-config finds one and builds its own copy
+    # otherwise, so without this the bytes depend on what the builder has installed
+    export LIBZ_SYS_STATIC=1
     cargo build --release --locked
 
 build:
