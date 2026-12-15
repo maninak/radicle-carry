@@ -654,21 +654,20 @@ fn stamped_merges(
     Ok(found)
 }
 
-/// The trees of every stop request in storage that names `nid`, which `add` answers so none
-/// of them pauses it again.
-fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<String>, Failure> {
-    let mut trees = Vec::new();
+/// Every stop request in storage that names `nid`, which `add` answers so none of them pauses
+/// it again.
+fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<hold::Request>, Failure> {
+    let mut requests = Vec::new();
     for rid in run::repos(profile.storage.path())? {
         let read = run::read_repo_stops(profile, rid)
             .map_err(|err| Error::msg(format!("reading the stop requests in {rid}"), err))?;
-        trees.extend(
+        requests.extend(
             read.requests
                 .into_iter()
-                .filter(|request| request.node == *nid)
-                .map(|request| request.tree.to_string()),
+                .filter(|request| request.node == *nid),
         );
     }
-    Ok(trees)
+    Ok(requests)
 }
 
 fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
@@ -757,14 +756,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         node = Some(running);
     }
     let before = config.clone();
-    if let Some(held) = &held {
-        config.held.retain(|other| other.nid != nid);
-        for tree in answered.iter().chain([&held.hold]) {
-            if !config.answered.contains(tree) {
-                config.answered.push(tree.clone());
-            }
-        }
-    }
+    run::answer(&mut config, &nid, &answered);
     for (rid, merge) in &set_aside {
         let key = merge.key(*rid);
         if !config.refused.contains(&key) {

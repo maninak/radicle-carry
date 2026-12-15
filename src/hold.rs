@@ -38,12 +38,21 @@ const TAKEOVER_BLOB: &str = "takeover";
 pub struct Request {
     pub by: NodeId,
     pub node: NodeId,
-    /// The tree the user signed, which `add` answers.
+    /// The tree the user signed.
     pub tree: Oid,
+    /// The body's `id`, `None` when it carries none this build reads.
+    pub id: Option<String>,
     pub commit: Oid,
     /// Whether the body is a v1 body this build reads in full. One it cannot read pauses all
     /// the same, since a stop that loosens nothing is the safe reading.
     pub is_unread: bool,
+}
+
+impl Request {
+    /// What `add` answers it by, as in [`crate::config::Answered`].
+    pub fn answer_id(&self) -> String {
+        self.id.clone().unwrap_or_else(|| self.tree.to_string())
+    }
 }
 
 /// A takeover notice from the node `by`.
@@ -77,6 +86,12 @@ struct HoldBody {
     by: String,
     id: String,
     node: String,
+}
+
+/// The `id` a body of any version carries, which a later version keeps.
+#[derive(Deserialize)]
+struct IdOnly {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -141,9 +156,9 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             }
             Err(Rejected::Storage(err)) => return Err(storage(name, target, &err)),
         };
-        let is_unread = match hold_body(&body, &by, &node) {
-            Ok(Body::V1) => false,
-            Ok(Body::Unread) => true,
+        let (id, is_unread) = match hold_body(&body, &by, &node) {
+            Ok(Body::V1 { id }) => (Some(id), false),
+            Ok(Body::Unread { id }) => (id, true),
             Err(reason) => {
                 read.ignored.push(format!("{name} at {target}: {reason}"));
                 continue;
@@ -159,6 +174,7 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             by,
             node,
             tree,
+            id,
             commit: target.into(),
             is_unread,
         });
@@ -167,19 +183,29 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
 }
 
 enum Body {
-    V1,
-    /// A version above 1, or a body this build cannot read.
-    Unread,
+    V1 {
+        id: String,
+    },
+    /// A version above 1, or a body this build cannot read, with the `id` it carries if any.
+    Unread {
+        id: Option<String>,
+    },
 }
 
 /// Reads a hold body in the namespace of `by` under the ref naming `node`. A v1 body whose
 /// `by` or `node` differs is refused, and any other body pauses as one this build cannot read.
 fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static str> {
+    let unread = || Body::Unread {
+        id: serde_json::from_slice::<IdOnly>(body)
+            .ok()
+            .map(|fields| fields.id)
+            .filter(|id| is_id(id)),
+    };
     let Ok(Version { v: 1 }) = serde_json::from_slice::<Version>(body) else {
-        return Ok(Body::Unread);
+        return Ok(unread());
     };
     let Ok(fields) = serde_json::from_slice::<HoldBody>(body) else {
-        return Ok(Body::Unread);
+        return Ok(unread());
     };
     if fields.by != by.to_human() {
         return Err("its body names another node as its writer");
@@ -188,9 +214,9 @@ fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static s
         return Err("its body names another node than its ref");
     }
     if !is_id(&fields.id) {
-        return Ok(Body::Unread);
+        return Ok(Body::Unread { id: None });
     }
-    Ok(Body::V1)
+    Ok(Body::V1 { id: fields.id })
 }
 
 /// A notice's act, `None` for a body this build cannot read. A v1 body that names another
@@ -699,12 +725,9 @@ mod tests {
                 &hold_json(&other, &vector.id, &node),
             ),
         );
-        // A body of a later version pauses the node its ref names
-        set(
-            &other,
-            &at(&other),
-            request(&repo, &key, HOLD_BLOB, r#"{"v":2}"#),
-        );
+        // A body of a later version pauses the node its ref names, answered by the id it keeps
+        let later = format!(r#"{{"id":"{}","v":2}}"#, "ab".repeat(16));
+        set(&other, &at(&other), request(&repo, &key, HOLD_BLOB, &later));
         // A request naming the user's own key raises the alarm and pauses nothing
         set(
             &other,
@@ -728,12 +751,25 @@ mod tests {
             ),
         );
         let read = read(&repo, &user).expect("read");
-        let paused: Vec<(NodeId, NodeId, bool)> = read
+        let paused: Vec<(NodeId, NodeId, bool, Option<String>)> = read
             .requests
             .iter()
-            .map(|request| (request.by, request.node, request.is_unread))
+            .map(|request| {
+                (
+                    request.by,
+                    request.node,
+                    request.is_unread,
+                    request.id.clone(),
+                )
+            })
             .collect();
-        assert_eq!(paused, vec![(by, node, false), (other, other, true)]);
+        assert_eq!(
+            paused,
+            vec![
+                (by, node, false, Some(vector.id.clone())),
+                (other, other, true, Some("ab".repeat(16))),
+            ]
+        );
         assert_eq!(read.alarms, vec![other]);
         assert_eq!(read.ignored.len(), 2, "{:?}", read.ignored);
     }

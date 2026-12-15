@@ -56,14 +56,25 @@ pub struct Held {
     pub name: Option<String>,
     /// The node whose namespace holds the request.
     pub by: NodeId,
-    /// The request's tree, which `add` answers so a replay of it pauses nothing.
-    pub hold: String,
+    /// The request's id, or its tree when its body carries no id this build reads, which `add`
+    /// answers.
+    pub id: String,
     /// When this node read the request, in seconds since the epoch.
     pub seen: u64,
     /// Set when the request's body is of a version this build cannot read in full. It pauses
     /// all the same.
     #[serde(default, rename = "unread", skip_serializing_if = "std::ops::Not::not")]
     pub is_unread: bool,
+}
+
+/// A stop request `add` answered: the node it paused and its id, or its tree when its body
+/// carries no id this build reads. Keyed by the request's id and not its tree, because a node of
+/// the user's that changes its key writes the same request again in its new namespace, which
+/// is a new tree.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Answered {
+    pub nid: NodeId,
+    pub id: String,
 }
 
 /// A node reported stolen, which is final.
@@ -122,9 +133,9 @@ pub struct Config {
     /// Nodes reported stolen.
     #[serde(default)]
     pub reported: Vec<Reported>,
-    /// The trees of stop requests `add` answered, which pause nothing again.
+    /// The stop requests `add` answered, which pause nothing again.
     #[serde(default)]
-    pub answered: Vec<String>,
+    pub answered: Vec<Answered>,
     /// Acts queued while the node was down.
     #[serde(default)]
     pub pending: Vec<Pending>,

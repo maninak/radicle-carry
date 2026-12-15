@@ -15,7 +15,7 @@ use radicle::node::{Event, Handle as _, Node, NodeId};
 use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::carried::{self, Carried};
-use crate::config::{self, Act, Config, Held};
+use crate::config::{self, Act, Answered, Config, Held};
 use crate::error::{Context as _, Error};
 use crate::hold;
 use crate::node::{self, Fetched, Seeding};
@@ -1685,8 +1685,12 @@ fn apply_requests(config: &mut Config, requests: Vec<hold::Request>, now: u64) -
             applied.from_reported.push(request.by);
             continue;
         }
-        let tree = request.tree.to_string();
-        if config.answered.contains(&tree)
+        let id = request.answer_id();
+        let answered = Answered {
+            nid: request.node,
+            id: id.clone(),
+        };
+        if config.answered.contains(&answered)
             || config.standing(&request.node) == Standing::Reported
             || config.held(&request.node).is_some()
         {
@@ -1700,12 +1704,28 @@ fn apply_requests(config: &mut Config, requests: Vec<hold::Request>, now: u64) -
             nid: request.node,
             name,
             by: request.by,
-            hold: tree,
+            id,
             seen: now,
             is_unread: request.is_unread,
         });
     }
     applied
+}
+
+/// Lifts the pause on `nid` and answers the request that paused it and every one of `requests`,
+/// so none of them pauses it again. Nothing when `nid` is not paused.
+pub fn answer(config: &mut Config, nid: &NodeId, requests: &[hold::Request]) {
+    let Some(held) = config.held(nid).cloned() else {
+        return;
+    };
+    config.held.retain(|other| other.nid != *nid);
+    let ids = requests.iter().map(hold::Request::answer_id);
+    for id in ids.chain([held.id]) {
+        let answered = Answered { nid: *nid, id };
+        if !config.answered.contains(&answered) {
+            config.answered.push(answered);
+        }
+    }
 }
 
 /// Unfollows `nid` unless the user blocked it, since an unfollow deletes the row whatever it
@@ -2588,12 +2608,15 @@ mod tests {
         NodeId::from(radicle::crypto::PublicKey::from([byte; 32]))
     }
 
-    fn request(by: u8, node: u8, tree: &str) -> hold::Request {
-        let tree = Oid::from_str(tree).expect("an oid");
+    /// A v1 request from `by` naming `node`, with its tree and its id each `tree` and `id`
+    /// repeated.
+    fn request(by: u8, node: u8, tree: u8, id: u8) -> hold::Request {
+        let tree = Oid::from_str(&format!("{tree:02x}").repeat(20)).expect("an oid");
         hold::Request {
             by: nid(by),
             node: nid(node),
             tree,
+            id: Some(format!("{id:02x}").repeat(16)),
             commit: tree,
             is_unread: false,
         }
@@ -2618,11 +2641,10 @@ mod tests {
     fn the_push_time_read_takes_every_repos_stop_requests_and_one_unreadable_repo_fails_it() {
         let one: RepoId = "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ".parse().expect("a rid");
         let two: RepoId = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5".parse().expect("a rid");
-        let tree = "1111111111111111111111111111111111111111";
         let read = |rid: RepoId| {
             Ok(hold::Read {
                 requests: if rid == two {
-                    vec![request(1, 2, tree)]
+                    vec![request(1, 2, 1, 1)]
                 } else {
                     Vec::new()
                 },
@@ -2651,10 +2673,8 @@ mod tests {
 
     #[test]
     fn a_stop_request_pauses_until_add_and_a_reported_writer_or_an_answered_one_pauses_nothing() {
-        let first = "1111111111111111111111111111111111111111";
-        let second = "2222222222222222222222222222222222222222";
         let mut config = Config::default();
-        let applied = apply_requests(&mut config, vec![request(1, 2, first)], 10);
+        let applied = apply_requests(&mut config, vec![request(1, 2, 1, 1)], 10);
         assert_eq!(applied.paused.len(), 1);
         assert_eq!(config.standing(&nid(2)), Standing::Held);
 
@@ -2662,17 +2682,16 @@ mod tests {
         apply_requests(&mut config, Vec::new(), 20);
         assert_eq!(config.standing(&nid(2)), Standing::Held);
 
-        // `add` lifted it and answered its tree, so the same request replayed pauses nothing,
-        // while a new request does
-        config.held.clear();
-        config.answered.push(first.to_owned());
+        // `add` lifted it and answered it, so the same request replayed pauses nothing, while
+        // a new report of the same node does
+        answer(&mut config, &nid(2), &[]);
         assert!(
-            apply_requests(&mut config, vec![request(1, 2, first)], 30)
+            apply_requests(&mut config, vec![request(1, 2, 1, 1)], 30)
                 .paused
                 .is_empty()
         );
         assert_eq!(
-            apply_requests(&mut config, vec![request(1, 2, second)], 40)
+            apply_requests(&mut config, vec![request(1, 2, 2, 2)], 40)
                 .paused
                 .len(),
             1
@@ -2687,11 +2706,33 @@ mod tests {
             id: "00".repeat(16),
             published: Vec::new(),
         });
-        let applied = apply_requests(&mut config, vec![request(1, 3, second)], 50);
+        let applied = apply_requests(&mut config, vec![request(1, 3, 2, 2)], 50);
         assert!(applied.paused.is_empty());
         assert_eq!(applied.from_reported, vec![nid(1)]);
-        apply_requests(&mut config, vec![request(3, 1, first)], 60);
+        apply_requests(&mut config, vec![request(3, 1, 1, 1)], 60);
         assert_eq!(config.standing(&nid(1)), Standing::Reported);
+    }
+
+    /// A node of the user's whose key changed writes its request again with the same id in its
+    /// new namespace, so under a new tree, and the user answered it already.
+    #[test]
+    fn an_answered_request_written_again_by_another_writer_pauses_nothing() {
+        let mut config = Config::default();
+        apply_requests(&mut config, vec![request(1, 2, 1, 1)], 10);
+        answer(&mut config, &nid(2), &[request(1, 2, 1, 1)]);
+        assert!(
+            apply_requests(&mut config, vec![request(3, 2, 3, 1)], 20)
+                .paused
+                .is_empty()
+        );
+        assert!(config.held.is_empty());
+        // The answer is the paused node's alone, so the same id naming another node pauses it
+        assert_eq!(
+            apply_requests(&mut config, vec![request(3, 4, 3, 1)], 30)
+                .paused
+                .len(),
+            1
+        );
     }
 
     #[test]

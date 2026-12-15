@@ -46,7 +46,9 @@ A change with no `node` entry is unstamped. A stamp of a higher version makes a 
 - `node`: the Node ID the ref name gives.
 - `v`: `1`.
 
-In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that another key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by` and `node`, and a reader that knows it checks them against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
+In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that another key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by`, `node` and `id` (as 32 lowercase hex digits), and a reader that knows it checks `by` and `node` against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
+
+`rad carry add <NID>` answers a request by the node it names and its `id`, and an answered request pauses nothing again, whichever namespace or tree holds it. So a writer that sends the same request again, even from a new namespace after its key changed, keeps its `id`, and a writer that reports the node again after the user lifted the pause writes a new `id`, since one already answered pauses nothing. A body with no `id` this reader can read is answered by its tree.
 
 ### Takeover notice, version 1
 
@@ -72,18 +74,18 @@ Written by `add`, `rm` and `report`, and by `run` when it pauses a node or runs 
   "version": 2,
   "carriers": [{"nid": "z6Mk…", "name": "phone", "added": 0, "followedBefore": false}],
   "removed": ["z6Mk…"],
-  "held": [{"nid": "z6Mk…", "name": "phone", "by": "z6Mk…", "hold": "<request tree oid>", "seen": 0, "unread": true}],
+  "held": [{"nid": "z6Mk…", "name": "phone", "by": "z6Mk…", "id": "<32 hex digits>", "seen": 0, "unread": true}],
   "reported": [{"nid": "z6Mk…", "name": "phone", "at": 0, "id": "<32 hex digits>", "published": ["rad:…"]}],
-  "answered": ["<request tree oid>"],
+  "answered": [{"nid": "z6Mk…", "id": "<32 hex digits>"}],
   "pending": [{"act": "block", "nid": "z6Mk…"}, {"act": "publish", "nid": "z6Mk…", "rid": "rad:…"}],
   "refused": ["rad:…/<patch>/<revision>/<commit>/z6Mk…"]
 }
 ```
 
 - `removed`: nodes `rm` removed. Their Merges are refused.
-- `held`: paused nodes. `hold` is the request's tree, `unread` is present when its body was of a version this build cannot read.
+- `held`: paused nodes. `id` is the request's `id`, or its tree's oid when its body carries no `id` this build reads, and `unread` is present when its body was of a version this build cannot read.
 - `reported`: nodes reported stolen, which is final. `published` lists the repos the final report reached.
-- `answered`: request trees `add` answered, which pause nothing again.
+- `answered`: the requests `add` answered, by the node paused and the request's `id` (or tree oid) as in `held`. A request naming an answered node and `id` pauses nothing again.
 - `pending`: acts `rm` or `report` could not run with the node down: `block`, `unfollow`, or `publish` (with no `rid`, every repo where the user is a delegate). `run` tries them before it pushes anything, and keeps one that fails queued for the next pass. Pushes do not wait on it, because the standing alone already refuses what that node signed.
 - `refused`: the Merges set aside when `add` took a node back from a pause or a removal, never pushed. They are every Merge that node had stamped on a patch still open or that cannot be read, as far as this node and the seeds it reached held them when `add` ran. A Merge that arrives after the `add` is judged as usual. Each is `<RID>/<patch>/<revision>/<commit>/<node>`, what the Merge asks, `<node>` being a NID, `none` or `newer`, so a copy of it under another change id is set aside too, and only a Merge from another node pushes that revision. An entry of any other shape fails the read.
 
