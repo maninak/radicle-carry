@@ -159,7 +159,7 @@ STEP_ARROW = 44  # room between the two steps for the arrow
 s1 = Block([
     (0, 0, [("c", "rad carry")]),
     (0, LH, [("b", "checks the Merge")]),
-    (0, 2 * LH, [("b", "against five rules")]),
+    (0, 2 * LH, [("b", "against its rules")]),
 ])
 s2 = Block([
     (0, 0, [("c", "git push rad")]),
@@ -291,7 +291,7 @@ for name, (fam, wght, _) in FACES.items():
 
 desc = ("You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge "
         "with your key but cannot move the default branch on its own. Radicle seeds carry the Merge to your "
-        "computer, where the Radicle CLI's node fetches it and rad carry checks it against five rules, then "
+        "computer, where the Radicle CLI's node fetches it and rad carry checks it against its rules, then "
         "runs git push rad. The default branch moves and is announced to the peers that seed it. If a Merge "
         "waits or is refused, rad carry status says why.")
 

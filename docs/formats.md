@@ -1,0 +1,106 @@
+# Formats
+
+`rad carry` reads and writes three small formats that live in a repository, and any client may write them. It also keeps three files of its own in `<RAD_HOME>/carry/`. Each has a version. A reader that meets a version it does not know never loosens anything.
+
+Writers write the JSON in a repository canonically: keys sorted, no whitespace, UTF-8. Readers accept any valid JSON. Node IDs are written the one way they print, `z6Mk…`. Times are seconds since the epoch.
+
+## In a repository
+
+### Node stamp, version 1
+
+A blob named `node` at the top of a COB change's tree, beside `manifest`, says which node made the change:
+
+```json
+{"nid":"z6Mk…","sig":"z…","v":1}
+```
+
+- `nid`: the node's Node ID.
+- `sig`: the node key's Ed25519 signature, 64 bytes as multibase base58btc (`z…`), over the payload below.
+- `v`: `1`.
+
+The payload is these lines, each ending in a newline:
+
+```
+radicle-node-stamp/1
+<RID, rad:…>
+<COB type name, e.g. xyz.radicle.patch>
+<the COB's object id, or an empty line for the change that creates it>
+<the manifest blob's oid>
+<each action blob's oid, in the order of their numeric tree names>
+```
+
+The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. The user key's signature over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
+
+A change with no `node` entry is unstamped. A stamp of a higher version makes a merge it decides wait. A stamp that does not parse, is spelled another way than above, or does not verify counts as no stamp, and the log says why.
+
+### Pause or final report, version 1
+
+`refs/namespaces/<namespace>/refs/carry/hold/<NID>` points at a commit with no parent, signed with the user's key the way a COB change is (one SSH signature over the raw 20-byte tree oid, in `gpgsig`). Its tree holds one blob, `hold`:
+
+```json
+{"by":"z6Mk…","id":"<32 hex digits>","node":"z6Mk…","v":1}
+```
+
+- `by`: the Node ID whose namespace holds the ref.
+- `id`: 16 random bytes as lowercase hex.
+- `node`: the Node ID the ref name gives.
+- `v`: `1`.
+
+In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit another key signed is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
+
+### Takeover notice, version 1
+
+`refs/namespaces/<namespace>/refs/carry/takeover`, the same kind of commit with one blob, `takeover`:
+
+```json
+{"act":"writer","by":"z6Mk…","id":"<32 hex digits>","v":1}
+```
+
+- `act`: `writer` (that node plans to take over writing) or `new-key` (it plans to move to a new key).
+- `by`, `id`, `v`: as above.
+
+`rad carry` only shows it, and `rad carry status` exits 3 while one stands.
+
+## In `<RAD_HOME>/carry/`
+
+### `config.json`, version 2
+
+Written by `add`, `rm` and `report`, and by `run` when it pauses a node or runs a queued act. Pretty-printed, with fields a later version wrote kept on a rewrite. A version 1 file reads as version 2 with no pause, report or queued act. A higher version is refused.
+
+```json
+{
+  "version": 2,
+  "carriers": [{"nid": "z6Mk…", "name": "phone", "added": 0, "followedBefore": false}],
+  "removed": ["z6Mk…"],
+  "held": [{"nid": "z6Mk…", "name": "phone", "by": "z6Mk…", "hold": "<request tree oid>", "seen": 0, "unread": true}],
+  "reported": [{"nid": "z6Mk…", "name": "phone", "at": 0, "id": "<32 hex digits>", "published": ["rad:…"]}],
+  "answered": ["<request tree oid>"],
+  "pending": [{"act": "block", "nid": "z6Mk…"}, {"act": "publish", "nid": "z6Mk…", "rid": "rad:…"}],
+  "refused": ["rad:…/<patch>/<revision>/<commit>/z6Mk…"]
+}
+```
+
+- `removed`: nodes `rm` removed. Their Merges are refused.
+- `held`: paused nodes. `hold` is the request's tree, `unread` is present when its body was of a version this build cannot read.
+- `reported`: nodes reported stolen, which is final. `published` lists the repos the final report reached.
+- `answered`: request trees `add` answered, which pause nothing again.
+- `pending`: acts `rm` or `report` could not run with the node down: `block`, `unfollow`, or `publish` (with no `rid`, every repo where the user is a delegate). `run` tries them before it pushes anything, and keeps one that fails queued for the next pass. Pushes do not wait on it, because the standing alone already refuses what that node signed.
+- `refused`: the Merges set aside when `add` took a node back from a pause or a removal, never pushed. They are every Merge that node had stamped on a patch still open, as far as this node and the seeds it reached held them when `add` ran. A Merge that arrives after the `add` is judged as usual. Each is `<RID>/<patch>/<revision>/<commit>/<node>`, what the Merge asks, `<node>` being a NID, `none` or `newer`, so a copy of it under another change id is set aside too, and only a Merge from another node pushes that revision. An entry of any other shape fails the read.
+
+### `status.json`
+
+Written by `run` after each pass and read by `status`. camelCase. Besides the merges and problems it shows:
+
+- `firstSeen`: when this node first held each merge, by `<RID>/<patch>/<revision>/<commit>/<node>`. A merge that waits for a second node may go ahead a day after this.
+- `sweep`: `{"state":"reading"}`, `{"state":"unread","rids":["rad:…"]}` or `{"state":"done"}`. Nothing is pushed until it is `done`. It goes back to `reading` whenever `rad carry`'s subscription to the node's events ends, as when the node stops or restarts, and reaches `done` only by a sweep that started while subscribed. Separately, every push reads every repository's stop refs from storage under the lock right before it writes, so a request the node holds stops it whatever the events said. A watched repository counts as read once it was fetched and its stop refs read, or, with no seed of it known, when storage holds no namespace but yours, as for one `rad init` made and never published. Every other repository counts once its stop refs are read.
+- `alarms`: `[{"rid","by"}]`, stop refs that named the user's own key.
+- `notices`: `[{"rid","by","act"}]`, takeover notices read.
+- `stalled`: present only while the sweep cannot read though the node answers (`status` ignores it once the node is stopped), saying why, for example that the node's events cannot be subscribed to.
+
+### `lock`
+
+An advisory file lock (`flock`). `run` holds it from the last read of standing before a push until the push is done, and `add`, `rm` and `report` hold it while they change standing, so a stop typed at a given moment is seen by every push that starts after it. While a push holds it the file names that push, so a command that waited prints what finished first.
+
+## Exit code 3
+
+`rad carry status` exits 3 when anything in it is marked `!` or `✗`: a paused or reported node, a stop ref that named your key, a takeover notice, a refused merge, or a sweep that could not read a repository or cannot read yet though the node answers. `rad carry report` exits 3 when revisions the node pushed are still open or a repository could not be read to list them, and when you are a delegate of no repository, so the report reached nobody.

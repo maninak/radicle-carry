@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 461 427" width="567" height="526" role="img" aria-labelledby="t d">
 <title id="t">How rad carry works</title>
-<desc id="d">You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your key but cannot move the default branch on its own. Radicle seeds carry the Merge to your computer, where the Radicle CLI's node fetches it and rad carry checks it against five rules, then runs git push rad. The default branch moves and is announced to the peers that seed it. If a Merge waits or is refused, rad carry status says why.</desc>
+<desc id="d">You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your key but cannot move the default branch on its own. Radicle seeds carry the Merge to your computer, where the Radicle CLI's node fetches it and rad carry checks it against its rules, then runs git push rad. The default branch moves and is announced to the peers that seed it. If a Merge waits or is refused, rad carry status says why.</desc>
 <!-- Generated so every card's padding comes from the font's real glyph bounds.
      Font: Recursive, Copyright 2020 The Recursive Project Authors (https://github.com/arrowtype/recursive),
      licensed under the SIL Open Font License 1.1, see docs/recursive-OFL.txt. Embedded as subset static
@@ -37,7 +37,7 @@ text{font-family:"RC Recursive";font-size:13px;font-weight:400;font-kerning:norm
 <text class="s" x="179.09" y="295.97">with the Radicle CLI's node</text>
 <text class="c" x="66.89" y="321.97">rad carry</text>
 <text class="b" x="66.89" y="340.97">checks the Merge</text>
-<text class="b" x="66.89" y="359.97">against five rules</text>
+<text class="b" x="66.89" y="359.97">against its rules</text>
 <text class="c" x="224.07" y="321.97">git push rad</text>
 <text class="k" x="224.07" y="340.97">the default branch moves</text>
 <text class="s" x="66.89" y="389.97">Waiting or refused?</text>
