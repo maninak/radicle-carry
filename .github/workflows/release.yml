@@ -76,6 +76,11 @@ jobs:
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit
 
+      # Needs no token. It fails while `publish = false` is set, and when crates.io would
+      # refuse the package, so a crate it would refuse stops the run before anything publishes.
+      - name: Crates.io dry run
+        run: cargo publish --dry-run --locked
+
   # The same jobs CI runs on every push to master, so a tag builds nothing new
   artifacts:
     name: artifacts
