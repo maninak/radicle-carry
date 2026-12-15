@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn a_sentence_never_gets_a_second_full_stop() {
         assert_eq!(
-            sentence("waiting for the key. Run rad auth."),
-            "Waiting for the key. Run rad auth."
+            sentence("waiting for your Radicle CLI's private key. Run rad auth."),
+            "Waiting for your Radicle CLI's private key. Run rad auth."
         );
         assert_eq!(sentence("waiting for a fetch"), "Waiting for a fetch.");
         assert_eq!(clause("Run rad auth."), "Run rad auth");

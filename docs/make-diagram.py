@@ -145,13 +145,14 @@ def emit_block(block, ox, oy):
 
 A = Block([
     (0, 0, [("t", "Grove"), ("s", "your carrier, in a phone or laptop browser")]),
-    (0, TITLE_GAP, [("b", "You merge a patch, and Grove signs the Merge with your key.")]),
-    (0, TITLE_GAP + LH, [("b", "On its own it cannot move the default branch.")]),
+    (0, TITLE_GAP, [("b", "You merge a patch, and Grove signs the Merge")]),
+    (0, TITLE_GAP + LH, [("b", "with your Radicle CLI's private key.")]),
+    (0, TITLE_GAP + 2 * LH, [("b", "Grove cannot move the default branch without rad carry.")]),
 ])
 B = Block([
-    (0, 0, [("t", "Radicle seeds")]),
-    (0, TITLE_GAP, [("b", "carry the Merge to your node,")]),
-    (0, TITLE_GAP + LH, [("b", "and the moved branch to the peers that seed it.")]),
+    (0, 0, [("t", "Seed nodes")]),
+    (0, TITLE_GAP, [("b", "replicate the Merge to the Radicle CLI's node,")]),
+    (0, TITLE_GAP + LH, [("b", "and the moved branch to the other nodes seeding the repo.")]),
 ])
 
 # Your computer: a header line, two steps side by side joined by an arrow, and the side note
@@ -290,9 +291,9 @@ for name, (fam, wght, _) in FACES.items():
                   f'src:url(data:font/woff2;base64,{base64.b64encode(data).decode()}) format("woff2")}}\n')
 
 desc = ("You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge "
-        "with your key but cannot move the default branch on its own. Radicle seeds carry the Merge to your "
-        "computer, where the Radicle CLI's node fetches it and rad carry checks it against its rules, then "
-        "runs git push rad. The default branch moves and is announced to the peers that seed it. If a Merge "
+        "with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to "
+        "the Radicle CLI's node on your computer, and rad carry checks it against its rules, then "
+        "runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge "
         "waits or is refused, rad carry status says why.")
 
 css = f"""{faces_css}svg{{--bg:#e8eee9;--panel:#f5f8f5;--line:#bdcbc1;--fg:#182019;--dim:#4f6258;--code:#0f4560;--accent:#0c6844}}

@@ -73,24 +73,26 @@ pub fn rad_command(unit: Unit, args: &str) -> String {
     }
 }
 
-/// What to do when there is no key to sign with. `rad auth` makes a key for a user's own
+/// What to do when rad carry cannot reach your Radicle CLI's private key. `rad auth` makes a key for a user's own
 /// profile, but under the NixOS module the node takes its key from `services.radicle`.
 pub fn key_fix(unit: Unit, problem: KeyProblem) -> KeyFix {
     match unit {
         Unit::System => KeyFix::Instruction(match problem {
-            KeyProblem::Absent => "Set services.radicle's privateKey to your key and rebuild",
+            KeyProblem::Absent => {
+                "Set services.radicle's privateKey and publicKey to the key pair of your Radicle CLI and rebuild"
+            }
             KeyProblem::NeedsPassphrase => {
-                "Your key has a passphrase and no credential holds it. Store it as the systemd credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
+                "Your Radicle CLI's private key has a passphrase and no credential holds it. Store it as the systemd credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
             }
             KeyProblem::WrongPassphrase => {
-                "The passphrase does not unlock your key. Correct the credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
+                "The passphrase does not unlock your Radicle CLI's private key. Correct the credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
             }
         }),
         Unit::Missing | Unit::TiedToNode | Unit::AtLogin => KeyFix::Command("rad auth"),
     }
 }
 
-/// Why there is no key to sign with, which decides what a hint tells the user to set.
+/// Why rad carry cannot reach your Radicle CLI's private key, which decides what a hint tells the user to set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyProblem {
     /// There is no key, or it cannot be read.
@@ -607,7 +609,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         };
         blocks.push(Block {
             mark: Mark::Warn,
-            text: "Your key is not reachable from this shell.".to_owned(),
+            text: "Your Radicle CLI's private key is not reachable from this shell.".to_owned(),
             notes,
             commands,
         });
@@ -892,7 +894,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for notice in standings.notices {
         let act = match notice.act.as_deref() {
             Some("writer") => "make itself your writing node",
-            Some("new-key") => "move you to a new key",
+            Some("new-key") => "move you to a new identity",
             _ => "take over",
         };
         blocks.push(Block {
@@ -1063,7 +1065,10 @@ mod tests {
     fn a_detail_ending_in_a_full_stop_gets_no_second_one_before_the_next_try() {
         let mut waiting = merge(
             "waiting",
-            said("R1 \"x\" from Pixel", "Waiting for the key. Run rad auth."),
+            said(
+                "R1 \"x\" from Pixel",
+                "Waiting for your Radicle CLI's private key. Run rad auth.",
+            ),
         );
         waiting.next_try = Some(10_000 + 60);
         let status = running(vec![waiting], Vec::new());
@@ -1072,7 +1077,9 @@ mod tests {
         let text = report.lines.join("\n");
         assert!(!text.contains(".,"), "{text}");
         assert!(
-            text.contains("Waiting for the key. Run rad auth, next try in 1 min."),
+            text.contains(
+                "Waiting for your Radicle CLI's private key. Run rad auth, next try in 1 min."
+            ),
             "{text}"
         );
     }
@@ -1336,7 +1343,10 @@ mod tests {
         assert_eq!(text.matches("R1 \"x\" from Pixel").count(), 1, "{text}");
         assert!(!text.contains("Done"));
         // A merge of the same subject that waits for something else still shows beside it
-        let mut key_wait = merge("waiting", said(subject, "Waiting for the key"));
+        let mut key_wait = merge(
+            "waiting",
+            said(subject, "Waiting for your Radicle CLI's private key"),
+        );
         key_wait.said.fix = Some("rad auth".to_owned());
         key_wait.said.is_user_needed = true;
         let status = running(

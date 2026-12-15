@@ -1,4 +1,4 @@
-//! `rad carry`: pushes Radicle changes a carrier node signed with this node's key.
+//! `rad carry`: pushes Radicle changes a carrier node signed with your Radicle CLI's private key.
 
 mod carried;
 mod config;
@@ -40,7 +40,7 @@ use crate::term::Style;
     version,
     about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.",
     long_about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.\n\n\
-                  A carrier node, such as Grove on your phone, can sign changes with your key, \
+                  A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, \
                   but it does not move your default branch. Only a node that holds your full repository and is online can push it. \
                   rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
                   the node fetches it, checks it, and pushes it with `git push rad`. Today the \
@@ -388,7 +388,7 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
                 "{} {}",
                 style.warn_mark(),
                 style.bold(
-                    "rad carry is installed, but it cannot start until it can reach your key. Start an ssh-agent that holds your key, or run:"
+                    "rad carry is installed, but it cannot start until it can reach your Radicle CLI's private key. Start an ssh-agent that holds that key, or run:"
                 )
             );
             println!("    {}", style.command("rad auth"));
@@ -1561,8 +1561,8 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         && env::var_os("RAD_PASSPHRASE").is_none()
     {
         let message = match view::key_fix(service::unit_from_env(), service::key_problem_from_env(profile)) {
-            view::KeyFix::Command(_) => "There is no key to sign with. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth".to_owned(),
-            view::KeyFix::Instruction(step) => format!("There is no key to sign with. {step}"),
+            view::KeyFix::Command(_) => "rad carry cannot reach your Radicle CLI's private key. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth".to_owned(),
+            view::KeyFix::Instruction(step) => format!("rad carry cannot reach your Radicle CLI's private key. {step}"),
         };
         return Err(Failure::Refused(
             Refusal::new(message).note(error.to_string()),

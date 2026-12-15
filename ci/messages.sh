@@ -127,3 +127,31 @@ fi
 if [ -n "$named" ] || [ -n "$hits" ]; then
 	exit 1
 fi
+
+# A carrier node holds two private keys, its own node key and a locked copy of your Radicle CLI's
+# private key, so "your key", "your unlocked key" or "that node's key" names no key in particular.
+# Say "your Radicle CLI's private key" for the one rad carry and the Radicle CLI sign with, and
+# "that node's private key" for a carrier's own. This file spells the phrases it bans, and the
+# vendored vectors must stay byte-equal to Grove's, so both are skipped.
+key_phrase="your ([a-z']+ ){0,2}keys?([^[:alnum:]_]|$)|node'?s (own )?key([^[:alnum:]_]|$)|identity keys?([^[:alnum:]_]|$)|user'?s? (own )?key|no key to sign|waiting for the key|writing node.s (private )?key"
+for planted in 'signs with your key.' 'A carrier holding your unlocked key' 'with your Radicle key' \
+	"signed by that node's own key" 'a Radicle identity key' "the user key's signature" \
+	'waiting for the key' "the writing node's private key" "the user's key" 'your own private key' \
+	'There is no key to sign with.'; do
+	if ! printf '%s\n' "$planted" | grep -Eiq "$key_phrase"; then
+		echo "the key check no longer catches a line it was written for: $planted" | complain
+		exit 1
+	fi
+done
+for allowed_line in "your Radicle CLI's private key" "that node's private key" 'your keyring' \
+	'make itself your writing node'; do
+	if printf '%s\n' "$allowed_line" | grep -Eiq "$key_phrase"; then
+		echo "the key check now flags a line it must allow: $allowed_line" | complain
+		exit 1
+	fi
+done
+key_hits=$(git grep -n -I -i -E "$key_phrase" -- . ':!ci/messages.sh' ':!*.vendored' || [ $? -eq 1 ])
+if [ -n "$key_hits" ]; then
+	echo "$key_hits" | sed 's/$/: name the key by its owner, since a carrier node holds two private keys/' | complain
+	exit 1
+fi

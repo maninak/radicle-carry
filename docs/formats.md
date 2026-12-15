@@ -29,13 +29,13 @@ radicle-node-stamp/1
 <each action blob's oid, in the order of their numeric tree names>
 ```
 
-The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. Neither it nor the user key's signature covers the change's parents, so the same change committed again under other parents still verifies. The user key's signature over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
+The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. Neither it nor the signature made with your Radicle CLI's private key covers the change's parents, so the same change committed again under other parents still verifies. The signature made with your Radicle CLI's private key over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
 
 A change with no `node` entry is unstamped. A stamp of a higher version makes a merge it decides wait. A stamp that does not parse, is spelled another way than above, or does not verify counts as no stamp, and the log says why.
 
 ### Pause or final report, version 1
 
-`refs/namespaces/<namespace>/refs/carry/hold/<NID>` points at a commit with no parent, signed with the user's key the way a COB change is (one SSH signature over the raw 20-byte tree oid, in `gpgsig`). Its tree holds one blob, `hold`:
+`refs/namespaces/<namespace>/refs/carry/hold/<NID>` points at a commit with no parent, signed with your Radicle CLI's private key the way a COB change is (one SSH signature over the raw 20-byte tree oid, in `gpgsig`). Its tree holds one blob, `hold`:
 
 ```json
 {"by":"z6Mk…","id":"<32 hex digits>","node":"z6Mk…","v":1}
@@ -46,7 +46,7 @@ A change with no `node` entry is unstamped. A stamp of a higher version makes a 
 - `node`: the Node ID the ref name gives.
 - `v`: `1`.
 
-In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the writing node's final report, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that another key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by`, `node` and `id` (as 32 lowercase hex digits), and a reader that knows it checks `by` and `node` against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the user's own key is ignored and shown as an alarm, since a carrier cannot stop the writing node.
+In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the final report of the Radicle CLI's node, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that a key other than your Radicle CLI's private key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by`, `node` and `id` (as 32 lowercase hex digits), and a reader that knows it checks `by` and `node` against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the Radicle CLI's own node is ignored and shown as an alarm, since a carrier cannot stop the Radicle CLI's node.
 
 `rad carry add <NID>` answers a request by the node it names and its `id`, and an answered request pauses nothing again, whichever namespace or tree holds it. So a writer that sends the same request again, even from a new namespace after its key changed, keeps its `id`, and a writer that reports the node again after the user lifted the pause writes a new `id`, since one already answered pauses nothing. A body with no `id` this reader can read is answered by its tree.
 
@@ -58,7 +58,7 @@ In another node's namespace it is a stop request: the node it names is paused un
 {"act":"writer","by":"z6Mk…","id":"<32 hex digits>","v":1}
 ```
 
-- `act`: `writer` (that node plans to take over writing) or `new-key` (it plans to move to a new key).
+- `act`: `writer` (that node plans to take over writing) or `new-key` (it plans to move you to a new identity).
 - `by`, `id`, `v`: as above.
 
 A v1 body whose `by` differs from its namespace, or whose `act` this reader does not know, is ignored and logged. `rad carry` only shows it, and `rad carry status` exits 3 while one stands.
@@ -95,7 +95,7 @@ Written by `run` after each pass and read by `status`. camelCase. Besides the me
 
 - `firstSeen`: when this node first held each merge, by `<RID>/<patch>/<revision>/<commit>/<node>`. A merge that waits for a second node may go ahead a day after this.
 - `sweep`: `{"state":"reading"}`, `{"state":"unread","rids":["rad:…"]}` or `{"state":"done"}`. Nothing is pushed until it is `done`. It goes back to `reading` whenever `rad carry`'s subscription to the node's events ends, as when the node stops or restarts, and reaches `done` only by a sweep that started while subscribed. Separately, every push reads every repository's stop refs from storage under the lock right before it writes, so a request the node holds stops it whatever the events said. A watched repository counts as read once it was fetched and its stop refs read, or, with no seed of it known, when storage holds no namespace but yours, as for one `rad init` made and never published. Every other repository counts once its stop refs are read.
-- `alarms`: `[{"rid","by"}]`, stop refs that named the user's own key.
+- `alarms`: `[{"rid","by"}]`, stop refs that named the Radicle CLI's own node.
 - `notices`: `[{"rid","by","act"}]`, takeover notices read.
 - `stalled`: present only while the sweep cannot read though the node answers (`status` ignores it once the node is stopped), saying why, for example that the node's events cannot be subscribed to.
 
@@ -105,4 +105,4 @@ An advisory file lock (`flock`). `run` holds it from the last read of standing b
 
 ## Exit code 3
 
-`rad carry status` exits 3 when anything in it is marked `!` or `✗`: a paused or reported node, a stop ref that named your key, a takeover notice, a refused merge, or a sweep that could not read a repository or cannot read yet though the node answers. `rad carry report` exits 3 when revisions the node pushed are still open or a repository could not be read to list them, and when you are a delegate of no repository, so the report reached nobody.
+`rad carry status` exits 3 when anything in it is marked `!` or `✗`: a paused or reported node, a stop ref that named the Radicle CLI's own node, a takeover notice, a refused merge, or a sweep that could not read a repository or cannot read yet though the node answers. `rad carry report` exits 3 when revisions the node pushed are still open or a repository could not be read to list them, and when you are a delegate of no repository, so the report reached nobody.

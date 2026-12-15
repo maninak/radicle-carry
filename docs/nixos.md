@@ -13,7 +13,7 @@ For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs 
       modules = [
         rad-carry.nixosModules.default
         {
-          # your node's existing settings, which the carry service needs
+          # the existing services.radicle settings, which the carry service needs
           services.radicle = { enable = true; publicKey = "ssh-ed25519 AAAA..."; };
           services.radicle.carry.enable = true;
         }
@@ -23,7 +23,7 @@ For a node that nixpkgs' `services.radicle` runs, the flake's NixOS module runs 
 }
 ```
 
-The service `rad-carry.service` runs as the `radicle` user with `RAD_HOME=/var/lib/radicle`, and starts and stops with `radicle-node.service`. The node reads its private key from a systemd credential, never from its home, so the service is handed the same credential. A passphrase on the key works the same way. The service gets the node's passphrase credential (`dev.radicle.node.passphrase`, or the name `services.radicle.privateKeyPassphrase` sets) and passes it to `rad-carry` as `RAD_PASSPHRASE`. With no such credential the key is taken as unencrypted, and an encrypted one then makes the service exit with the fix in `journalctl -u rad-carry` and retry every 30 s. `rad-carry-system` runs inside the service while it runs, and runs `rm`, `report`, `list` and `status` directly while it does not. `journalctl -u rad-carry` shows what it does.
+The service `rad-carry.service` runs as the `radicle` user with `RAD_HOME=/var/lib/radicle`, and starts and stops with `radicle-node.service`. The node reads its private key from a systemd credential, never from its home, so the service is handed the same credential. That key must be your Radicle CLI's private key, the one your carriers sign Merges with, or no Merge is ever found to push. A passphrase on the key works the same way. The service gets the node's passphrase credential (`dev.radicle.node.passphrase`, or the name `services.radicle.privateKeyPassphrase` sets) and passes it to `rad-carry` as `RAD_PASSPHRASE`. With no such credential the key is taken as unencrypted, and an encrypted one then makes the service exit with the fix in `journalctl -u rad-carry` and retry every 30 s. `rad-carry-system` runs inside the service while it runs, and runs `rm`, `report`, `list` and `status` directly while it does not. `journalctl -u rad-carry` shows what it does.
 
 Your carriers are not part of the configuration. The module installs `rad-carry-system`, which runs `rad-carry` as the `radicle` user with that `RAD_HOME`, inside the running service, because the node's `config.json` and public key exist only there:
 

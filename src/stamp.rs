@@ -4,7 +4,7 @@
 //! The blob is `{"nid":"z6Mk…","sig":"z…","v":1}`. `sig` is the node key's Ed25519 signature
 //! over the payload [`payload`] builds, which binds the repo, the COB type, the object, the
 //! manifest and the actions in order, so a stamp lifted onto another change does not verify.
-//! The user key's signature over the change's tree covers the stamp in turn.
+//! The signature made with your Radicle CLI's private key over the change's tree covers the stamp in turn.
 
 use radicle::crypto::PublicKey;
 use radicle::git::Oid;

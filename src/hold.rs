@@ -1,9 +1,9 @@
 //! Stop requests, final reports and takeover notices: the refs under `refs/carry/` a node of
-//! the user's publishes, signed with the user's key.
+//! the user's publishes, signed with the profile's private key.
 //!
 //! `refs/carry/hold/<NID>` points at a commit with no parent whose tree holds one blob, `hold`:
 //! `{"by":"<namespace NID>","id":"<16 random bytes, hex>","node":"<NID>","v":1}`, canonical JSON,
-//! signed with the user's key as a COB change is (one SSH signature over the raw tree oid in
+//! signed with the profile's private key as a COB change is (one SSH signature over the raw tree oid in
 //! `gpgsig`). In another node's namespace it is a stop request, which pauses the node the ref
 //! name gives. In the user's namespace it is the writing node's final report.
 //!
@@ -68,7 +68,7 @@ pub struct Notice {
 #[derive(Debug, Default)]
 pub struct Read {
     pub requests: Vec<Request>,
-    /// Stop refs naming the user's own key, which is this writing node: ignored, and an alarm,
+    /// Stop refs naming this node, the writing node: ignored, and an alarm,
     /// since a carrier cannot stop the writing node. Each is the namespace that tried.
     pub alarms: Vec<NodeId>,
     pub notices: Vec<Notice>,
@@ -293,7 +293,9 @@ fn signed_blob(
         .map_err(|_| Rejected::Shape("its gpgsig is not an SSH signature"))?
         .into_pair();
     if key != *user {
-        return Err(Rejected::Shape("another key signed it"));
+        return Err(Rejected::Shape(
+            "a key other than your Radicle CLI's private key signed it",
+        ));
     }
     if !crate::stamp::verify(&key, tree.as_bytes(), &sig.to_bytes()) {
         return Err(Rejected::Shape("its signature does not verify"));
@@ -562,7 +564,7 @@ pub fn publish_report(
     let scratch_repo = raw::Repository::open_bare(&scratch).context("opening the scratch repo")?;
     let signer = profile
         .signer()
-        .context("unlocking the key to sign the report")?;
+        .context("unlocking your Radicle CLI's private key to sign the report")?;
     let alias = profile.config.alias().to_string();
     let commit = write_report(
         &scratch_repo,
@@ -728,7 +730,7 @@ mod tests {
         // A body of a later version pauses the node its ref names, answered by the id it keeps
         let later = format!(r#"{{"id":"{}","v":2}}"#, "ab".repeat(16));
         set(&other, &at(&other), request(&repo, &key, HOLD_BLOB, &later));
-        // A request naming the user's own key raises the alarm and pauses nothing
+        // A request naming this node raises the alarm and pauses nothing
         set(
             &other,
             &at(&user),

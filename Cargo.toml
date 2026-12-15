@@ -5,7 +5,7 @@ edition = "2024"
 # The oldest Rust `radicle` 0.25.1 compiles on. It declares 1.88, which heartwood does not
 # maintain, and 1.90 fails on its `cob/identity.rs` (found by bisecting 1.89 to 1.97).
 rust-version = "1.91"
-description = "Handy helper automatically pushing with your Radicle CLI node's changes you've signed with your carrier nodes, so they reach the Radicle network. Helpful when a carrier node, such as Grove on your phone/laptop, signs changes with your \"writing node's\" key."
+description = "Handy helper automatically pushing, from the Radicle CLI's node, changes you've signed on your carrier nodes, so they reach the network. Helpful when a carrier node, such as Grove on your phone/laptop, signs changes with your Radicle CLI's private key."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
 # Nothing of rad-carry is published yet. `publish = false` makes `cargo publish`, and so the
@@ -83,11 +83,11 @@ changelog = "packaging/generated/changelog.Debian"
 section = "utils"
 priority = "optional"
 extended-description = """\
-rad-carry is a handy helper that runs beside the Radicle CLI's node on the computer that \
-holds your Radicle key, for when a carrier node, such as Grove on your phone/laptop, signs changes with your writing node's key. \
-When a carrier node signs a patch merge with that key and publishes it, \
+rad-carry is a handy helper that runs beside the Radicle CLI's node, \
+for when a carrier node, such as Grove on your phone/laptop, signs changes with your Radicle CLI's private key. \
+When a carrier node signs a patch merge with your Radicle CLI's private key and publishes it, \
 rad-carry sees it arrive, checks that it is a fast-forward of the newest revision, \
-from a carrier you added, in a repository your node seeds, and then pushes it with heartwood's \
+from a carrier you added, in a repository the Radicle CLI's node seeds, and then pushes it with heartwood's \
 own `git push rad`, the last step before the merge reaches the network. It pushes nothing while \
 the node is stopped.
 

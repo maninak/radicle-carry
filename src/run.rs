@@ -308,7 +308,9 @@ fn no_key_line(fix: view::KeyFix, error: &str) -> String {
         view::KeyFix::Command(command) => format!("Run {command}"),
         view::KeyFix::Instruction(step) => step.to_owned(),
     };
-    format!("The key cannot sign yet, so nothing is pushed. {step}. ({error})")
+    format!(
+        "Your Radicle CLI's private key cannot sign yet, so nothing is pushed. {step}. ({error})"
+    )
 }
 
 /// Forwards the node's events, and says when the node comes and goes. Every subscribe says
@@ -745,7 +747,7 @@ impl Service {
         for notice in &read.notices {
             let act = match notice.act.as_deref() {
                 Some("writer") => "make itself the writing node",
-                Some("new-key") => "move you to a new key",
+                Some("new-key") => "move you to a new identity",
                 _ => "take over",
             };
             self.log_once(
@@ -1293,14 +1295,24 @@ impl Service {
             let (line, said) =
                 match view::key_fix(self.unit, service::key_problem_from_env(&self.profile)) {
                     view::KeyFix::Command(command) => (
-                        format!("{name}: waiting for the key. Run {command}."),
-                        said(name, "Waiting for the key", Some(command)),
+                        format!(
+                            "{name}: waiting for your Radicle CLI's private key. Run {command}."
+                        ),
+                        said(
+                            name,
+                            "Waiting for your Radicle CLI's private key",
+                            Some(command),
+                        ),
                     ),
                     view::KeyFix::Instruction(step) => (
-                        format!("{name}: waiting for the key. {step}."),
+                        format!("{name}: waiting for your Radicle CLI's private key. {step}."),
                         Said {
                             is_user_needed: true,
-                            ..said(name, &format!("Waiting for the key. {step}"), None)
+                            ..said(
+                                name,
+                                &format!("Waiting for your Radicle CLI's private key. {step}"),
+                                None,
+                            )
                         },
                     ),
                 };
@@ -1463,12 +1475,12 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             state: State::Pushed,
             level: Level::Error,
             message: format!(
-                "{name}: the {branch} branch moved to the revision's head but no Merge by this node's key was written"
+                "{name}: the {branch} branch moved to the revision's head but no Merge signed with your Radicle CLI's private key was written"
             ),
             said: said(
                 name,
                 &format!(
-                    "The {branch} branch moved to the revision's head, but no Merge by this node's key was written"
+                    "The {branch} branch moved to the revision's head, but no Merge signed with your Radicle CLI's private key was written"
                 ),
                 None,
             ),
@@ -2573,7 +2585,7 @@ fn refusal_detail(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> St
 
 fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> String {
     match refusal {
-        Refusal::NotUser => "another key signed it".to_owned(),
+        Refusal::NotUser => "it was signed with a key other than your Radicle CLI's private key".to_owned(),
         Refusal::NoStamp => {
             "the node that merged it doesn't name itself in each change, so update that node and merge again".to_owned()
         }
@@ -2592,7 +2604,7 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
         Refusal::Redacted => "its revision was redacted".to_owned(),
         Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),
         Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
-        Refusal::NotAllowed => "this key is not allowed to move the default branch".to_owned(),
+        Refusal::NotAllowed => "your identity is not allowed to move the default branch".to_owned(),
         Refusal::NotFastForward => format!("the {branch} branch moved past the patch's base"),
     }
 }
@@ -2791,7 +2803,10 @@ mod tests {
     fn the_start_line_for_a_key_that_cannot_sign_carries_its_fix_and_cause() {
         let wrong = view::key_fix(Unit::System, view::KeyProblem::WrongPassphrase);
         let line = no_key_line(wrong, "unlock failed");
-        assert!(line.contains("does not unlock your key"), "{line}");
+        assert!(
+            line.contains("does not unlock your Radicle CLI's private key"),
+            "{line}"
+        );
         assert!(line.ends_with("(unlock failed)"), "{line}");
         let line = no_key_line(
             view::key_fix(Unit::AtLogin, view::KeyProblem::Absent),

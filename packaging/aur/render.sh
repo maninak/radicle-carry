@@ -19,7 +19,7 @@ cat <<EOF
 pkgname=rad-carry-bin
 pkgver=$VERSION
 pkgrel=1
-pkgdesc="A handy helper automatically pushing with your Radicle CLI node's changes you've signed with your carrier nodes, so they reach the Radicle network"
+pkgdesc="A handy helper automatically pushing, from the Radicle CLI's node, changes you've signed on your carrier nodes, so they reach the Radicle network"
 arch=('x86_64' 'aarch64')
 url="https://github.com/maninak/rad-carry"
 license=('MIT' 'Apache-2.0' 'OFL-1.1')

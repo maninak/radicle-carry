@@ -20,7 +20,7 @@ use crate::stamp;
 
 const PATCH_REFS: &str = "refs/cobs/xyz.radicle.patch";
 
-/// A patch Merge signed with the user's key, found in any namespace's history of the patch.
+/// A patch Merge signed with the profile's private key, found in any namespace's history of the patch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Carried {
     pub patch: PatchId,
@@ -173,7 +173,7 @@ pub fn every_patch_ref(repo: &Repository) -> Result<BTreeMap<PatchId, Vec<(NodeI
 
 /// Every Merge `user` signed in the repo, from every namespace's tips of every patch, each
 /// with the stamp of its change. None is folded per author or per node, because the stamp binds
-/// a change's content and not its parents or time, so a holder of the user's key can replay a
+/// a change's content and not its parents or time, so a holder of the profile's private key can replay a
 /// live node's older Merge with a later time and hide that node's newer one behind it.
 ///
 /// An unstamped Merge the user's own history holds is left out, because the Radicle CLI on

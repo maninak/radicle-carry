@@ -15,7 +15,7 @@
 //! it at `refs/carry/hold/<node>` in its own namespace.
 //!
 //! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment` and `revise` stamp
-//! the change with that node's key, as a carrier node names itself in each change it writes,
+//! the change with that node's private key, as a carrier node names itself in each change it writes,
 //! and sign the change again with the profile's key over its new tree.
 
 use std::env;

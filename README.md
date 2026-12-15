@@ -10,7 +10,7 @@
 
 **Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node. `rad carry`.**
 
-A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change fetched from the laptop's node that a carrier signed, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
+A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change a carrier signed once the Radicle CLI's node has fetched it, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
 
 ```sh
 rad carry add z6Mk<your carrier NID> --name chrome-phone # add the carrier and follow its NID
@@ -72,18 +72,18 @@ With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the fla
 
 ## How it works
 
-![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your key but cannot move the default branch on its own. Radicle seeds carry the Merge to your computer, where the Radicle CLI's node fetches it and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the peers that seed it. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
+![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
 
 `rad carry` pushes a merge only when all of these pass, in this order:
 
-1. The merge was signed with your key, and the change that holds it names a node you added, signed by that node's own key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
+1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
 2. The patch is open or a draft, and targets the default branch.
 3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added, so a lost node cannot cancel your merge by pushing a newer one. An unstamped one counts, since the Radicle CLI does not stamp.
-4. The merge names that revision's head, and your key is allowed to move the default branch.
+4. The merge names that revision's head, and your identity is allowed to move the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
 6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
 
-A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories your node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
+A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 
 ## Running in the background
 
@@ -93,7 +93,7 @@ A merge that is not ready yet waits and is retried. One that fails a check is re
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running, so the two start and stop together. Otherwise the service starts at every login and waits while the node is down, which suits a node started with `rad node start`. Run `rad carry service install` again after you enable or disable `radicle-node.service`, or after you start it if it was stopped at install, so the service follows.
 
-`rad carry` reads your key the way the Radicle CLI does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in.
+`rad carry` reads your Radicle CLI's private key as `rad` does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in.
 
 <details>
 <summary>Push before you log in</summary>
@@ -118,7 +118,7 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 
 ## If you lose a phone
 
-Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your key to sign a merge. A carrier node keeps that key encrypted once you protect it with a passkey or a passphrase.
+Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.
 
 Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes stop trusting it too. `rad carry rm <NID>` is for a node you wiped yourself.
 
@@ -126,7 +126,7 @@ Another node of yours can pause a lost one from afar, by publishing a stop reque
 
 ## Formats
 
-`rad carry` reads and writes three small formats, which any client may write: a node stamp in each change, which names the node that made it and is signed by that node's key, a pause or a final report under `refs/carry/hold/<NID>`, and a takeover notice under `refs/carry/takeover`. Each has a version. A reader that meets a version it does not know never loosens anything. A stamp it cannot read makes the merge wait, and a pause or report it cannot read still pauses the node its ref name gives. [docs/formats.md](docs/formats.md) gives every field, and the files `rad carry` keeps in `<RAD_HOME>/carry/`.
+`rad carry` reads and writes three small formats, which any client may write: a node stamp in each change, which names the node that made it and is signed with that node's private key, a pause or a final report under `refs/carry/hold/<NID>`, and a takeover notice under `refs/carry/takeover`. Each has a version. A reader that meets a version it does not know never loosens anything. A stamp it cannot read makes the merge wait, and a pause or report it cannot read still pauses the node its ref name gives. [docs/formats.md](docs/formats.md) gives every field, and the files `rad carry` keeps in `<RAD_HOME>/carry/`.
 
 ## Development
 

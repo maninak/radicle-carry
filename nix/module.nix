@@ -85,7 +85,8 @@ in
       example = true;
       description = ''
         Run rad carry beside the node `services.radicle` runs. It starts and stops with
-        `radicle-node.service` and signs with the node's own key.
+        `radicle-node.service` and signs with the private key `services.radicle` gives the node,
+        which must be your Radicle CLI's private key, the one your carriers sign Merges with.
 
         Your carriers are not set here. Add each carrier once, with the `rad-carry-system`
         command this option installs, which runs `rad-carry` as the `radicle` user with
@@ -189,7 +190,7 @@ in
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
-        # It holds the user's key, so it gets no more of the system than a push needs. No
+        # It holds your Radicle CLI's private key, so it gets no more of the system than a push needs. No
         # MemoryDenyWriteExecute, because the VM test drives no push, so nothing shows that
         # `git` and `git-remote-rad` still run under it
         CapabilityBoundingSet = "";

@@ -18,7 +18,7 @@ ROOT=$(realpath "$ROOT")
 BASE_PORT=${BASE_PORT:-18810}
 SLEEP_SECS=${SLEEP_SECS:-150}
 
-# The run must never see the user's own key, agent, node or git config. HOME and RAD_HOME
+# The run must never see the developer's own Radicle profile, agent, node or git config. HOME and RAD_HOME
 # point at paths that do not exist, so a call that forgets `as` fails here instead of
 # falling back to ~/.radicle.
 unset SSH_AUTH_SOCK SSH_AGENT_PID RAD_SOCKET
@@ -174,7 +174,7 @@ open_patch() {
         || { fail "the phone never got patch $label"; exit 1; }
 }
 
-# Signs a Merge of the patch's first revision with the user's key, stamped by node `$2` (the
+# Signs a Merge of the patch's first revision with the test identity's private key, stamped by node `$2` (the
 # phone by default), and publishes it in that node's namespace, as phone Grove does. Sets TIP.
 carry_merge() {
     local label=$1 by=${2:-phone} scratch="$ROOT/sim/$1"
@@ -234,7 +234,7 @@ else
     fail "A: the carried merge was not pushed"
 fi
 wait_for 30 log_has "Pushed R1 of \"patch a\" in $RID from phone (node ${NID[phone]: -8})" || fail "A: no Pushed line in the log"
-log_has "no Merge by this node's key" && fail "A: the push wrote no Merge"
+log_has "no Merge signed with your Radicle CLI's private key" && fail "A: the push wrote no Merge"
 if wait_for 60 bash -c "RAD_HOME='$ROOT/observer' rad patch show $PATCH --repo $RID 2>/dev/null | grep -qi merged"; then
     say "A: the scope-followed observer reads merged $(( $(ms) - t0 )) ms after the phone published"
 else
@@ -370,20 +370,20 @@ carry_merge k
 wait_for 30 laptop_has_merge || { fail "F: the laptop never got the phone's merge"; exit 1; }
 main_k=$(laptop_main)
 RAD_PASSPHRASE=not-the-passphrase start_carry
-if wait_for 60 log_has "R1 of \"patch k\" in $RID from phone (node ${NID[phone]: -8}): waiting for the key"; then
+if wait_for 60 log_has "R1 of \"patch k\" in $RID from phone (node ${NID[phone]: -8}): waiting for your Radicle CLI's private key"; then
     fetches=$(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true)
     sleep 75
     fetches=$(( $(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true) - fetches ))
     # The backoff steps are 30 s then 60 s, so 75 s hold at most two retries
-    [ "$fetches" -le 2 ] || fail "F: $fetches fetches in 75 s while waiting for the key"
-    say "F: $fetches fetches in 75 s while waiting for the key"
+    [ "$fetches" -le 2 ] || fail "F: $fetches fetches in 75 s while waiting for your Radicle CLI's private key"
+    say "F: $fetches fetches in 75 s while waiting for your Radicle CLI's private key"
 else
     fail "F: no key wait line with the wrong passphrase"
 fi
-[ "$(laptop_main)" = "$main_k" ] || fail "F: main moved with the key out of reach"
+[ "$(laptop_main)" = "$main_k" ] || fail "F: main moved with your Radicle CLI's private key out of reach"
 stop_carry
 start_carry
-pushed k 60 || fail "F: the merge was not pushed once the key was reachable"
+pushed k 60 || fail "F: the merge was not pushed once your Radicle CLI's private key was reachable"
 
 # --- G: a push that wrote no Merge stays in status across a restart -----------------------
 
@@ -461,7 +461,7 @@ main_h=$(laptop_main)
 scratch="$ROOT/sim/h-hold"
 mkdir -p "$scratch"
 cp -a "$(storage tablet)" "$scratch/"
-# The tablet is a node of the user's, so it signs the request with the user's key
+# The tablet is a node of the user's, so it signs the request with the test identity's private key
 hold=$(as laptop "$SIM" hold "$RID" "${NID[tablet]}" "${NID[phone]}" "$scratch")
 as tablet "$SIM" publish-hold "$RID" "${NID[phone]}" "$hold" "$scratch"
 hold_ref="refs/namespaces/${NID[tablet]}/refs/carry/hold/${NID[phone]}"
