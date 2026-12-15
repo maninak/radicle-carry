@@ -84,7 +84,7 @@ pkgs.testers.runNixOSTest {
     machine.fail("test -e /var/lib/radicle/keys/radicle")
 
     # The profile loads where the service runs, which takes config.json, the public key and
-    # the carrier list's directory
+    # the carriers' directory
     machine.succeed("rad-carry-system list")
 
     # A restart of the node restarts the service (PartOf), as a new process
@@ -98,7 +98,7 @@ pkgs.testers.runNixOSTest {
     machine.fail("systemctl is-active --quiet rad-carry.service")
 
     # Started alone, it runs and leaves the node down, since nothing in it starts the node, and
-    # the carrier list still answers there
+    # your carriers still answer there
     machine.succeed("systemctl start rad-carry.service")
     machine.fail("systemctl is-active --quiet radicle-node.service")
     machine.succeed("rad-carry-system list")

@@ -48,7 +48,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List a carrier node, so rad carry pushes the changes it signs, and follow it
+    /// Add a carrier node, so rad carry pushes the changes it signs, and follow it
     Add {
         /// The carrier node's Node ID
         nid: NodeId,
@@ -56,12 +56,12 @@ enum Command {
         #[arg(long, value_parser = parse_name)]
         name: Option<String>,
     },
-    /// Unlist a carrier node, and unfollow it unless you followed it before `add`
-    Forget {
+    /// Remove a carrier node, and unfollow it unless you followed it before `add`
+    Rm {
         /// The carrier node's Node ID
         nid: NodeId,
     },
-    /// Show the listed carrier nodes
+    /// Show the carrier nodes you added
     List,
     /// Show whether all is well, what waits and why (the default)
     Status,
@@ -252,7 +252,7 @@ fn main() -> ExitCode {
         Command::Completions { shell } => generated(&Generated::Completions(shell)),
         Command::Man => generated(&Generated::Man),
         Command::Add { nid, name } => add(nid, name).map(|()| ExitCode::SUCCESS),
-        Command::Forget { nid } => forget(nid).map(|()| ExitCode::SUCCESS),
+        Command::Rm { nid } => rm(nid).map(|()| ExitCode::SUCCESS),
         Command::List => list().map(|()| ExitCode::SUCCESS),
         Command::Status => status(),
         Command::Log => log().map(|()| ExitCode::SUCCESS),
@@ -479,7 +479,7 @@ fn print_service_hint(style: Style, dir: &std::path::Path) {
 fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
-    let mut config = config::load(&dir).context("reading the carrier list")?;
+    let mut config = config::load(&dir).context("reading your carriers")?;
     let name = name.unwrap_or_else(|| {
         carrier_name(
             profile
@@ -491,14 +491,14 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let style = Style::for_stdout_from_env();
     if nid == *profile.id() {
         return Err(refused(
-            "That is this node's own NID, which rad carry never lists",
+            "That is this node's own NID, which rad carry never adds",
         ));
     }
-    if let Some(listed) = config.carrier(&nid) {
+    if let Some(added) = config.carrier(&nid) {
         println!(
-            "{} {} is already listed.",
+            "{} {} is already added.",
             style.dot_mark(),
-            style.bold(&state::printable(&listed.name))
+            style.bold(&state::printable(&added.name))
         );
         return Ok(());
     }
@@ -518,7 +518,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     {
         return Err(Failure::Refused(
             Refusal::new(format!(
-                "This node blocks {nid}, so rad carry won't list it. If this carrier node is yours, unblock it first"
+                "This node blocks {nid}, so rad carry won't add it. If this carrier node is yours, unblock it first"
             ))
             .run(view::rad_command(
                 service::unit_from_env(),
@@ -530,22 +530,22 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         .is_following(&nid)
         .context("reading the follow policy")?;
     drop(policies);
-    // The list is written before the follow, so a follow never happens without its record
-    let was_forgotten = config.forgotten.contains(&nid);
-    config.forgotten.retain(|forgotten| *forgotten != nid);
+    // The carrier is recorded before the follow, so a follow never happens without its record
+    let was_removed = config.removed.contains(&nid);
+    config.removed.retain(|removed| *removed != nid);
     config.carriers.push(Carrier {
         nid,
         name: name.clone(),
         added: state::now(),
         was_followed_before,
     });
-    config::save(&dir, &config).context("writing the carrier list")?;
+    config::save(&dir, &config).context("writing your carriers")?;
     if !was_followed_before && let Err(err) = node.follow(nid, None) {
         config.carriers.retain(|carrier| carrier.nid != nid);
-        if was_forgotten {
-            config.forgotten.push(nid);
+        if was_removed {
+            config.removed.push(nid);
         }
-        config::save(&dir, &config).context("writing the carrier list")?;
+        config::save(&dir, &config).context("writing your carriers")?;
         return Err(Failure::Error(Error::msg(
             "following the carrier",
             err.to_string(),
@@ -554,19 +554,19 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     state::record(
         &dir,
         Level::Info,
-        &format!("Listed {name} (node {})", short(&nid)),
+        &format!("Added {name} (node {})", short(&nid)),
     );
     let shown = state::printable(&name);
     // Said once, and only while it is true: a stopped service pushes nothing yet
     let outlook = if is_service_running(&dir) {
-        " rad carry pushes the merges it carries from now on."
+        " rad carry pushes the merges it signs from now on."
     } else {
         ""
     };
     println!(
         "{} {}{outlook}",
         style.ok_mark(),
-        style.bold(&format!("Listed {shown}."))
+        style.bold(&format!("Added {shown}."))
     );
     if !was_followed_before {
         println!(
@@ -576,48 +576,48 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             ))
         );
     }
-    if was_forgotten {
+    if was_removed {
         println!(
             "  {}",
-            style.dim("Merges it signed while it was forgotten can be pushed again.")
+            style.dim("Merges it signed while it was removed can be pushed again.")
         );
     }
     print_service_hint(style, &dir);
     Ok(())
 }
 
-fn forget(nid: NodeId) -> Result<(), Failure> {
+fn rm(nid: NodeId) -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
-    let mut config = config::load(&dir).context("reading the carrier list")?;
+    let mut config = config::load(&dir).context("reading your carriers")?;
     let Some(carrier) = config.carrier(&nid).cloned() else {
         return Err(Failure::Refused(
-            Refusal::new(format!("No carrier with the node ID {nid} is listed"))
+            Refusal::new(format!("No carrier with the node ID {nid} is added"))
                 .run(view::carry_command(service::unit_from_env(), "list")),
         ));
     };
-    // Unlisting comes first and needs no node, because it is what stops a lost carrier's merges
-    config.carriers.retain(|listed| listed.nid != nid);
-    if !config.forgotten.contains(&nid) {
-        config.forgotten.push(nid);
+    // Removing comes first and needs no node, because it is what stops a lost carrier's merges
+    config.carriers.retain(|carrier| carrier.nid != nid);
+    if !config.removed.contains(&nid) {
+        config.removed.push(nid);
     }
-    config::save(&dir, &config).context("writing the carrier list")?;
+    config::save(&dir, &config).context("writing your carriers")?;
     state::record(
         &dir,
         Level::Info,
-        &format!("Forgot {} (node {})", carrier.name, short(&nid)),
+        &format!("Removed {} (node {})", carrier.name, short(&nid)),
     );
     let style = Style::for_stdout_from_env();
     let shown = state::printable(&carrier.name);
-    let unlisted = |style: Style| {
+    let report_removed = |style: Style| {
         println!(
             "{} {} rad carry no longer pushes merges from its node.",
             style.ok_mark(),
-            style.bold(&format!("Unlisted {shown}."))
+            style.bold(&format!("Removed {shown}."))
         );
     };
     if carrier.was_followed_before {
-        unlisted(style);
+        report_removed(style);
         return Ok(());
     }
     // One read of the node's follow policy serves both branches. The database needs no node.
@@ -629,9 +629,9 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     let policy = match policy {
         Ok(policy) => policy,
         Err(err) => {
-            // The unlisting is done and is what matters for a lost carrier. Never claim a
+            // The removal is done and is what matters for a lost carrier. Never claim a
             // state that is unknown, and never unfollow blind, which could lift a block.
-            unlisted(style);
+            report_removed(style);
             let message = format!("Could not read your node's follow policy ({err})");
             state::record(
                 &dir,
@@ -651,10 +651,10 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
     };
     match policy {
         Some(Policy::Block) => {
-            unlisted(style);
+            report_removed(style);
             println!("  {}", style.dim("It stays blocked, as you set."));
         }
-        None => unlisted(style),
+        None => report_removed(style),
         Some(Policy::Allow) => match node::running(&profile) {
             // A node that is down leaves the unfollow to the user and is no failure. The `!`
             // only informs.
@@ -663,13 +663,13 @@ fn forget(nid: NodeId) -> Result<(), Failure> {
                     "{} {}",
                     style.warn_mark(),
                     style.bold(&format!(
-                        "Unlisted {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
+                        "Removed {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
                     ))
                 );
                 println!("    {}", style.command(&unfollow_command(&nid)));
             }
             Some(mut node) => {
-                unlisted(style);
+                report_removed(style);
                 node.unfollow(nid)
                     .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
                 println!(
@@ -692,7 +692,7 @@ fn unfollow_command(nid: &NodeId) -> String {
 fn list() -> Result<(), Failure> {
     let profile = profile()?;
     let config =
-        config::load(&config::dir(profile.home.path())).context("reading the carrier list")?;
+        config::load(&config::dir(profile.home.path())).context("reading your carriers")?;
     let carriers: Vec<view::Listed<'_>> = config
         .carriers
         .iter()
@@ -712,7 +712,7 @@ fn list() -> Result<(), Failure> {
 fn status() -> Result<ExitCode, Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
-    let config = config::load(&dir).context("reading the carrier list")?;
+    let config = config::load(&dir).context("reading your carriers")?;
     let status = state::read_status(&dir);
     let now = state::now();
     // The service's own record carries its retry times, but it only reflects what the service

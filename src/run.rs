@@ -64,7 +64,7 @@ struct Key {
 enum State {
     Waiting,
     Pushed,
-    Held,
+    UpToDate,
     Refused,
     /// The patch is merged, so the merge needs no word in the log or the status.
     Done,
@@ -76,7 +76,7 @@ impl State {
         match self {
             State::Waiting => "waiting",
             State::Pushed => "pushed",
-            State::Held => "held",
+            State::UpToDate => "up-to-date",
             State::Refused => "refused",
             State::Done => "done",
         }
@@ -93,9 +93,9 @@ struct Tracked {
     last_error: Option<String>,
 }
 
-/// The status of a merge only an unlisted node carries: the node, the log's line and the
+/// The status of a merge only a node that is not added carries: the node, the log's line and the
 /// status's own words.
-type Unlisted = (NodeId, String, Said);
+type NotAddedMerge = (NodeId, String, Said);
 
 struct Service {
     profile: Profile,
@@ -104,9 +104,9 @@ struct Service {
     unit: Unit,
     is_node_running: bool,
     tracked: BTreeMap<Key, Tracked>,
-    /// The status line of each merge only an unlisted node carries, never pushed (CM-12).
-    unlisted: BTreeMap<Key, Unlisted>,
-    unlisted_memo: HashMap<RepoId, carried::UnlistedMemo>,
+    /// The status line of each merge only a node that is not added carries, never pushed (CM-12).
+    not_added: BTreeMap<Key, NotAddedMerge>,
+    not_added_memo: HashMap<RepoId, carried::NotAddedMemo>,
     /// Pushes that went wrong, kept until a later push in that repo is clean, and across
     /// restarts through the status file.
     problems: Vec<Problem>,
@@ -127,8 +127,8 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         unit: service::unit_from_env(),
         is_node_running: false,
         tracked: BTreeMap::new(),
-        unlisted: BTreeMap::new(),
-        unlisted_memo: HashMap::new(),
+        not_added: BTreeMap::new(),
+        not_added_memo: HashMap::new(),
         problems,
     };
     state::log(&service.dir, Level::Info, "rad carry started");
@@ -272,10 +272,10 @@ impl Service {
             .min()
     }
 
-    /// The listed carriers and the forgotten ones. A config that fails to read lists none.
+    /// The added carriers and the removed ones. A config that fails to read adds none.
     fn carriers(&self) -> (Vec<Carrier>, Vec<NodeId>) {
         match config::load(&self.dir) {
-            Ok(config) => (config.carriers, config.forgotten),
+            Ok(config) => (config.carriers, config.removed),
             Err(err) => {
                 state::log(&self.dir, Level::Error, &err.to_string());
                 (Vec::new(), Vec::new())
@@ -289,33 +289,33 @@ impl Service {
         }
     }
 
-    /// Judges again every listed carrier's merges in `rid`.
+    /// Judges again every added carrier's merges in `rid`.
     fn pass_repo(&mut self, rid: RepoId, wake: &Wake) {
         self.is_node_running = node::running(&self.profile).is_some();
-        let (carriers, forgotten) = self.carriers();
-        let listed: BTreeSet<NodeId> = carriers.iter().map(|carrier| carrier.nid).collect();
+        let (carriers, removed) = self.carriers();
+        let added: BTreeSet<NodeId> = carriers.iter().map(|carrier| carrier.nid).collect();
         self.tracked
-            .retain(|key, tracked| key.rid != rid || listed.contains(&tracked.carried.carrier));
-        let memo = self.unlisted_memo.entry(rid).or_default();
+            .retain(|key, tracked| key.rid != rid || added.contains(&tracked.carried.carrier));
+        let memo = self.not_added_memo.entry(rid).or_default();
         let mut errors = Vec::new();
-        let found = discover(&self.profile, rid, &carriers, &forgotten, memo, &mut errors);
+        let found = discover(&self.profile, rid, &carriers, &removed, memo, &mut errors);
         for error in errors {
             state::log(&self.dir, Level::Error, &error);
         }
         let Some(Discovered {
             found,
             held_back,
-            unlisted,
+            not_added,
             default_branch,
         }) = found
         else {
             return;
         };
-        let lines: BTreeMap<Key, Unlisted> = unlisted
+        let lines: BTreeMap<Key, NotAddedMerge> = not_added
             .into_iter()
             .filter(|carried| !found.contains_key(&carried.patch))
             .filter_map(|carried| {
-                let (line, said) = unlisted_line(&self.profile, self.unit, rid, &carried)?;
+                let (line, said) = not_added_line(&self.profile, self.unit, rid, &carried)?;
                 let key = Key {
                     rid,
                     patch: carried.patch,
@@ -323,13 +323,13 @@ impl Service {
                 Some((key, (carried.carrier, line, said)))
             })
             .collect();
-        self.unlisted.retain(|key, (_, line, _)| {
+        self.not_added.retain(|key, (_, line, _)| {
             key.rid != rid || lines.get(key).is_some_and(|(_, new, _)| new == line)
         });
-        for (key, unlisted) in lines {
-            if !self.unlisted.contains_key(&key) {
-                state::log(&self.dir, Level::Info, &unlisted.1);
-                self.unlisted.insert(key, unlisted);
+        for (key, not_added) in lines {
+            if !self.not_added.contains_key(&key) {
+                state::log(&self.dir, Level::Info, &not_added.1);
+                self.not_added.insert(key, not_added);
             }
         }
         let repo_name = repo_name(&self.profile, rid);
@@ -353,7 +353,7 @@ impl Service {
                 Wake::Changed(changed) => changed.iter().any(|name| {
                     name.ends_with(&format!("/refs/cobs/xyz.radicle.patch/{}", carried.patch))
                         || Some(name) == default_branch.as_ref()
-                        || listed
+                        || added
                             .iter()
                             .any(|nid| name.starts_with(&format!("refs/namespaces/{nid}/")))
                 }),
@@ -458,7 +458,7 @@ impl Service {
             Local::Settled(outcome) => return Some(outcome),
             Local::Open { scope, name, .. } => (scope, name),
         };
-        if let Some(wait) = rule::judge_before_fetch(Listing::Listed, scope) {
+        if let Some(wait) = rule::judge_before_fetch(Listing::Added, scope) {
             if !is_due {
                 return None;
             }
@@ -493,7 +493,7 @@ impl Service {
         };
         let name = self::name(&about, self.unit, rid, &who);
         let verdict = verdict(&self.profile, rid, |objects| {
-            rule::judge_carried(Listing::Listed, scope, fetch, facts, objects)
+            rule::judge_carried(Listing::Added, scope, fetch, facts, objects)
         });
         match verdict {
             Ok(Verdict::Push) => Some(self.push(rid, carried, &name)),
@@ -647,14 +647,14 @@ impl Service {
     }
 
     fn write_status(&self) {
-        let unlisted = self
-            .unlisted
+        let not_added = self
+            .not_added
             .iter()
             .map(|(key, (carrier, line, said))| MergeStatus {
                 rid: key.rid.to_string(),
                 patch: key.patch.to_string(),
                 carrier: carrier.to_string(),
-                // An unlisted merge records no error, so status has none to match to its Merge
+                // A not-added merge records no error, so status has none to match to its Merge
                 entry: None,
                 state: "waiting".to_owned(),
                 message: line.clone(),
@@ -679,7 +679,7 @@ impl Service {
                 last_error: tracked.last_error.clone(),
                 said: tracked.said.clone(),
             })
-            .chain(unlisted)
+            .chain(not_added)
             .collect();
         state::write_status(
             &self.dir,
@@ -695,10 +695,10 @@ impl Service {
 
 /// What storage holds for one repo's carried merges.
 struct Discovered {
-    /// One merge per patch, the newest across the listed carriers.
+    /// One merge per patch, the newest across the added carriers.
     found: BTreeMap<PatchId, (Carried, Carrier)>,
     held_back: BTreeMap<PatchId, (Carried, Carrier)>,
-    unlisted: Vec<Carried>,
+    not_added: Vec<Carried>,
     default_branch: Option<String>,
 }
 
@@ -709,20 +709,20 @@ fn discover(
     profile: &Profile,
     rid: RepoId,
     carriers: &[Carrier],
-    forgotten: &[NodeId],
-    memo: &mut carried::UnlistedMemo,
+    removed: &[NodeId],
+    memo: &mut carried::NotAddedMemo,
     errors: &mut Vec<String>,
 ) -> Option<Discovered> {
     let user = *profile.id();
     let repo = profile.storage.repository(rid).ok()?;
-    // One merge per patch, the newest across the listed carriers. Two carriers often hold the
+    // One merge per patch, the newest across the added carriers. Two carriers often hold the
     // same Merge, as each COB change takes every tip it saw as a parent, and judging it
     // once per carrier would restart its backoff on every pass.
     let mut found: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
     let mut held_back: BTreeMap<PatchId, (Carried, Carrier)> = BTreeMap::new();
     let mut stops = HashMap::new();
     for carrier in carriers {
-        let read = carried::find(&repo, &carrier.nid, &user, forgotten, &mut stops);
+        let read = carried::find(&repo, &carrier.nid, &user, removed, &mut stops);
         let read = match read {
             Ok(read) => read,
             Err(err) => {
@@ -754,10 +754,10 @@ fn discover(
     let known: BTreeSet<NodeId> = carriers
         .iter()
         .map(|carrier| carrier.nid)
-        .chain(forgotten.iter().copied())
+        .chain(removed.iter().copied())
         .collect();
-    let unlisted = match carried::find_unlisted(&repo, &user, &known, forgotten, memo) {
-        Ok(unlisted) => unlisted,
+    let not_added = match carried::find_not_added(&repo, &user, &known, removed, memo) {
+        Ok(not_added) => not_added,
         Err(err) => {
             errors.push(format!("{rid}: {err}"));
             Vec::new()
@@ -770,7 +770,7 @@ fn discover(
     Some(Discovered {
         found,
         held_back,
-        unlisted,
+        not_added,
         default_branch,
     })
 }
@@ -817,7 +817,7 @@ fn held_back_outcome(
             repo_name,
             subject: None,
             detail: Some(format!(
-                "A merge of patch {} from {} is held back, because a forgotten carrier's history holds it. If you made this merge, sign it again on a listed carrier to push it",
+                "A merge of patch {} from {} is held back, because a removed carrier's history holds it. If you made this merge, sign it again on an added carrier to push it",
                 &patch.to_string()[..8],
                 who(carrier).short
             )),
@@ -832,13 +832,13 @@ fn held_back_outcome(
 
 fn held_back_message(carrier: &Carrier, patch: PatchId, rid: RepoId) -> String {
     format!(
-        "{}: a Merge of patch {} in {rid} is held back, because a forgotten carrier's history holds it. If you signed it on a listed carrier, sign it again there to push it.",
+        "{}: a Merge of patch {} in {rid} is held back, because a removed carrier's history holds it. If you signed it on an added carrier, sign it again there to push it.",
         who(carrier).log,
         &patch.to_string()[..8],
     )
 }
 
-/// What storage alone says of one merge from a listed carrier, before any fetch.
+/// What storage alone says of one merge from an added carrier, before any fetch.
 enum Local {
     /// Not worth a word, as the repo is not seeded or the merge no longer evaluates.
     Drop,
@@ -880,7 +880,7 @@ fn judge_local(profile: &Profile, unit: Unit, rid: RepoId, carried: &Carried, wh
                 canonical_error: about.canonical_error,
             }
         }
-        Ok(Verdict::Held) => Local::Settled(held(profile, rid, &name, &carried.carrier)),
+        Ok(Verdict::UpToDate) => Local::Settled(up_to_date(profile, rid, &name, &carried.carrier)),
         Ok(verdict) => Local::Settled(Outcome::settled(&verdict, &name, rid, &carried.carrier)),
         Err(err) => Local::Settled(Outcome::error(Some(&name), &err, Retry::Backoff)),
     }
@@ -888,11 +888,11 @@ fn judge_local(profile: &Profile, unit: Unit, rid: RepoId, carried: &Carried, wh
 
 /// The status of every merge storage holds, as `rad carry status` shows them while the service
 /// is down. It judges with `judge_local` as the service does, so no second rule decides, and
-/// reads the carrier list as it is now.
+/// reads your carriers as they are now.
 pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) -> Vec<MergeStatus> {
     let dir = config::dir(profile.home.path());
-    let (carriers, forgotten) = match config::load(&dir) {
-        Ok(config) => (config.carriers, config.forgotten),
+    let (carriers, removed) = match config::load(&dir) {
+        Ok(config) => (config.carriers, config.removed),
         Err(err) => {
             errors.push(err.to_string());
             (Vec::new(), Vec::new())
@@ -900,8 +900,8 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
     };
     let mut merges = Vec::new();
     for rid in repos(profile.storage.path()) {
-        let mut memo = carried::UnlistedMemo::default();
-        let Some(found) = discover(profile, rid, &carriers, &forgotten, &mut memo, errors) else {
+        let mut memo = carried::NotAddedMemo::default();
+        let Some(found) = discover(profile, rid, &carriers, &removed, &mut memo, errors) else {
             continue;
         };
         let status = |carried: &Carried, outcome: &Outcome| MergeStatus {
@@ -932,7 +932,7 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
                     name,
                     verdict,
                     canonical_error,
-                } => match (rule::judge_before_fetch(Listing::Listed, scope), verdict) {
+                } => match (rule::judge_before_fetch(Listing::Added, scope), verdict) {
                     (Some(wait), _) => Outcome::wait(
                         format!("{name}: {}", wait_message(&name, wait, rid)),
                         wait_said(&name, wait, rid, &carried.carrier),
@@ -961,11 +961,11 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
                 merges.push(status(carried, &outcome));
             }
         }
-        for carried in &found.unlisted {
+        for carried in &found.not_added {
             if found.found.contains_key(&carried.patch) {
                 continue;
             }
-            if let Some((line, said)) = unlisted_line(profile, unit, rid, carried) {
+            if let Some((line, said)) = not_added_line(profile, unit, rid, carried) {
                 let outcome = Outcome::wait(line, said, None, Retry::No);
                 merges.push(status(carried, &outcome));
             }
@@ -974,9 +974,9 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
     merges
 }
 
-/// The log line and the status's words for a merge only an unlisted node carries, `None` when
-/// it would not be pushed from a listed one either. It reads storage only: no fetch, no write.
-fn unlisted_line(
+/// The log line and the status's words for a merge only a node that is not added carries, `None` when
+/// it would not be pushed from an added one either. It reads storage only: no fetch, no write.
+fn not_added_line(
     profile: &Profile,
     unit: Unit,
     rid: RepoId,
@@ -985,8 +985,8 @@ fn unlisted_line(
     let nid = carried.carrier.to_string();
     let tail = &nid[nid.len().saturating_sub(8)..];
     let who = Who {
-        log: format!("an unlisted node (node {tail})"),
-        short: "a node you have not listed".to_owned(),
+        log: format!("a node that was not added (node {tail})"),
+        short: "a node you have not added".to_owned(),
     };
     // A failed read has no name for the merge, so it says only what failed
     let failed = |err: &dyn std::fmt::Display| {
@@ -1014,7 +1014,7 @@ fn unlisted_line(
         Ok(_) => return None,
         Err(err) => return failed(&err),
     }
-    let wait = rule::judge_before_fetch(Listing::Unlisted, scope)?;
+    let wait = rule::judge_before_fetch(Listing::NotAdded, scope)?;
     let name = name(&about, unit, rid, &who);
     Some((
         format!("{name}: {}", wait_message(&name, wait, rid)),
@@ -1049,7 +1049,7 @@ fn verdict(
 /// The default branch holds the commit. That is settled only if the user's signed refs say so
 /// too, because a push stopped half way, or a restore the node's stop prevented, leaves the
 /// branch moved unsigned, and the next Radicle write would sign it with nobody choosing it.
-fn held(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcome {
+fn up_to_date(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcome {
     let is_signed = profile
         .storage
         .repository(rid)
@@ -1057,7 +1057,7 @@ fn held(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcom
         .and_then(|repo| push::is_branch_signed(&repo, profile.id()));
     let branch = &name.branch;
     match is_signed {
-        Ok(true) => Outcome::settled(&Verdict::Held, name, rid, carrier),
+        Ok(true) => Outcome::settled(&Verdict::UpToDate, name, rid, carrier),
         Ok(false) => Outcome {
             state: State::Waiting,
             level: Level::Error,
@@ -1166,8 +1166,8 @@ impl Outcome {
 
     fn settled(verdict: &Verdict<Oid>, name: &Name, rid: RepoId, carrier: &NodeId) -> Self {
         let (state, message, said) = match verdict {
-            Verdict::Held => (
-                State::Held,
+            Verdict::UpToDate => (
+                State::UpToDate,
                 format!("{name}: already up to date"),
                 subject_only(name),
             ),
@@ -1246,7 +1246,7 @@ impl std::fmt::Display for Name {
 
 fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
     let revision = about.revision.map_or_else(
-        || "a withdrawn revision".to_owned(),
+        || "a redacted revision".to_owned(),
         |number| format!("R{number}"),
     );
     let title = state::printable(&about.title);
@@ -1309,12 +1309,12 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, carrier: &NodeId) -> Said {
             None,
         ),
         // The user cannot know from here whether the node is theirs, so no action is due
-        Wait::UnlistedCarrier => Said {
+        Wait::NotAdded => Said {
             is_user_needed: false,
             ..said(
                 name,
                 &format!(
-                    "It pushes only merges from a carrier you listed. If node {carrier} is your carrier, list it"
+                    "It pushes only merges from a carrier you added. If node {carrier} is your carrier, add it"
                 ),
                 Some(&view::carry_command(name.unit, "add <NID> --name <name>")),
             )
@@ -1342,9 +1342,9 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId) -> String {
         Wait::NoBase => format!(
             "waiting, as you have no default branch in {rid} and its canonical head cannot be computed, so there is nothing to fast-forward"
         ),
-        Wait::UnlistedCarrier => {
+        Wait::NotAdded => {
             format!(
-                "it pushes only merges from a carrier listed with `{}`",
+                "it pushes only merges from a carrier added with `{}`",
                 view::carry_command(name.unit, "add <NID>")
             )
         }
@@ -1370,7 +1370,7 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str) -> String {
         Refusal::Archived => "the patch is archived".to_owned(),
         Refusal::Merged => "the patch is already merged".to_owned(),
         Refusal::NotDefaultTarget => "the patch targets another branch".to_owned(),
-        Refusal::Withdrawn => "its revision was withdrawn".to_owned(),
+        Refusal::Redacted => "its revision was redacted".to_owned(),
         Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),
         Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
         Refusal::NotAllowed => "this key is not allowed to move the default branch".to_owned(),
@@ -1410,8 +1410,11 @@ mod tests {
         };
         let seed = wait_message(&name, Wait::ScopeFollowed, rid);
         assert!(seed.contains("`sudo rad-system seed "), "{seed}");
-        let list = wait_message(&name, Wait::UnlistedCarrier, rid);
-        assert!(list.contains("`sudo rad-carry-system add <NID>`"), "{list}");
+        let not_added = wait_message(&name, Wait::NotAdded, rid);
+        assert!(
+            not_added.contains("`sudo rad-carry-system add <NID>`"),
+            "{not_added}"
+        );
         assert!(node::not_running(Unit::System).contains("sudo systemctl start radicle-node"));
     }
 

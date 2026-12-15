@@ -124,7 +124,7 @@ pub struct MergeStatus {
     /// so a recorded error never carries over to it.
     #[serde(default)]
     pub entry: Option<String>,
-    /// `waiting`, `pushed`, `held` or `refused`.
+    /// `waiting`, `pushed`, `up-to-date`, `refused` or `done`.
     pub state: String,
     /// The line `rad carry status` prints for it.
     pub message: String,

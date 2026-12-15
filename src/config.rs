@@ -23,7 +23,7 @@ pub enum Error {
     Write { path: PathBuf, source: io::Error },
 }
 
-/// A carrier the user listed with `rad carry add`, whose carried merges may be pushed.
+/// A carrier the user added with `rad carry add`, whose carried merges may be pushed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Carrier {
@@ -31,7 +31,7 @@ pub struct Carrier {
     pub name: String,
     /// When `add` ran, in seconds since the epoch.
     pub added: u64,
-    /// Whether the node already followed the NID when `add` ran, so `forget` leaves that
+    /// Whether the node already followed the NID when `add` ran, so `rm` leaves that
     /// follow in place.
     #[serde(rename = "followedBefore")]
     pub was_followed_before: bool,
@@ -42,13 +42,15 @@ pub struct Config {
     pub version: u32,
     #[serde(default)]
     pub carriers: Vec<Carrier>,
-    /// carriers `forget` unlisted. A Merge their patch history holds is not pushed through a
-    /// listed carrier whose later change took it as a parent, as every COB change takes the tips
-    /// it saw. This reads the forgotten carrier's refs as they are now, so a holder of its
+    /// carriers `rm` removed. A Merge their patch history holds is not pushed through a
+    /// added carrier whose later change took it as a parent, as every COB change takes the tips
+    /// it saw. This reads the removed carrier's refs as they are now, so a holder of its
     /// unlock who rewinds them, or copies the Merge into another namespace first, gets past
     /// it. The unlock is the barrier, as the spec's CM-12 says.
-    #[serde(default)]
-    pub forgotten: Vec<NodeId>,
+    // `forgotten` is the key a build before the rename wrote, and dropping it would unblock
+    // every carrier it holds
+    #[serde(default, alias = "forgotten")]
+    pub removed: Vec<NodeId>,
 }
 
 impl Default for Config {
@@ -56,7 +58,7 @@ impl Default for Config {
         Self {
             version: VERSION,
             carriers: Vec::new(),
-            forgotten: Vec::new(),
+            removed: Vec::new(),
         }
     }
 }
@@ -76,7 +78,7 @@ fn path(dir: &Path) -> PathBuf {
     dir.join("config.json")
 }
 
-/// Reads the config, an absent file reading as an empty list.
+/// Reads the config, an absent file reading as no carriers.
 pub fn load(dir: &Path) -> Result<Config, Error> {
     let path = path(dir);
     let bytes = match fs::read(&path) {

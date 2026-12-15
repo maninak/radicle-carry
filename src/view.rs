@@ -56,7 +56,7 @@ pub fn node_fix(unit: Unit) -> &'static str {
 }
 
 /// `rad carry <args>` as the user types it. Under the NixOS module it is `rad-carry-system`,
-/// because the carrier list lives where only that command reaches.
+/// because your carriers live where only that command reaches.
 pub fn carry_command(unit: Unit, args: &str) -> String {
     match unit {
         Unit::System => format!("sudo rad-carry-system {args}"),
@@ -127,7 +127,7 @@ pub struct StatusInput<'a> {
     /// What storage holds, used when the service is not running and so not keeping `status`
     /// current.
     pub stored: &'a [MergeStatus],
-    /// The names of the listed carriers.
+    /// The names of the added carriers.
     pub carriers: &'a [String],
     pub unit: Unit,
     pub is_node_down: bool,
@@ -283,7 +283,7 @@ fn row_text(message: &str, said: &Said, state: &str, next_try: Option<u64>, now:
         )),
         (Some(subject), None) => match state {
             "pushed" => format!("{subject} pushed."),
-            "held" => format!("{subject} is already up to date."),
+            "up-to-date" => format!("{subject} is already up to date."),
             _ => format!("{subject}."),
         },
         (None, None) => state::printable(message),
@@ -349,7 +349,7 @@ fn is_problem_of(problems: &[Problem], merge: &MergeStatus) -> bool {
         problem.rid == merge.rid
             && merge.said.subject.is_some()
             && problem.said.subject == merge.said.subject
-            && (matches!(merge.state.as_str(), "pushed" | "held")
+            && (matches!(merge.state.as_str(), "pushed" | "up-to-date")
                 || merge.said.detail == problem.said.detail)
     })
 }
@@ -415,7 +415,7 @@ fn sections(
                 row.mark = Mark::Ok;
                 &mut sections.done
             }
-            "held" => {
+            "up-to-date" => {
                 row.mark = Mark::Ok;
                 row.is_dim = true;
                 &mut sections.done
@@ -607,7 +607,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     if !has_carriers && !is_first_run {
         blocks.push(Block {
             mark: Mark::Warn,
-            text: "No carrier node is listed, so nothing is pushed.".to_owned(),
+            text: "No carrier node is added, so nothing is pushed.".to_owned(),
             notes: Vec::new(),
             commands: vec![carry_command(input.unit, "add <NID> --name <name>")],
         });
@@ -656,7 +656,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         if !has_carriers {
             step += 1;
             lines.push(format!(
-                "  {step}. List your carrier node. The carrier shows its Node ID."
+                "  {step}. Add your carrier node. The carrier shows its Node ID."
             ));
             lines.push(format!(
                 "       {}",
@@ -722,7 +722,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     }
 }
 
-/// One listed carrier.
+/// One added carrier, as `list` shows it.
 pub struct Listed<'a> {
     pub name: &'a str,
     pub nid: String,
@@ -733,7 +733,7 @@ pub struct Listed<'a> {
 pub fn list(style: Style, unit: Unit, carriers: &[Listed<'_>], now: u64) -> Vec<String> {
     if carriers.is_empty() {
         return vec![
-            "No carrier node is listed yet. To list one, run:".to_owned(),
+            "No carrier node is added yet. To add one, run:".to_owned(),
             format!(
                 "    {}",
                 style.command(&carry_command(unit, "add <NID> --name <name>"))
@@ -887,7 +887,7 @@ mod tests {
             message: "m".to_owned(),
             said,
         };
-        // (merges, problems, node down, carriers listed, the verdict mark it must get)
+        // (merges, problems, node down, carriers added, the verdict mark it must get)
         let table = [
             (vec![], vec![], false, true, "✓"),
             (vec![waiting(false, None)], vec![], false, true, "✓"),
@@ -911,10 +911,10 @@ mod tests {
                 "✗",
             ),
         ];
-        for (merges, problems, is_node_down, is_listed, mark) in table {
+        for (merges, problems, is_node_down, is_added, mark) in table {
             let status = running(merges, problems);
-            let listed: &[String] = if is_listed { &carriers } else { &[] };
-            let mut asked = input(Some(&status), &[], listed);
+            let added: &[String] = if is_added { &carriers } else { &[] };
+            let mut asked = input(Some(&status), &[], added);
             asked.is_node_down = is_node_down;
             let report = status_of(&asked);
             let text = report.lines.join("\n");
@@ -1044,14 +1044,14 @@ mod tests {
         first.unit = Unit::Missing;
         let text = status_of(&first).lines.join("\n");
         assert!(text.contains("rad carry is not set up yet."));
-        assert!(text.contains("1. List your carrier node."));
+        assert!(text.contains("1. Add your carrier node."));
         assert!(text.contains("2. Run rad carry as a service"));
         let carriers = ["Pixel".to_owned()];
-        let mut listed = input(None, &[], &carriers);
-        listed.unit = Unit::Missing;
-        let text = status_of(&listed).lines.join("\n");
+        let mut added = input(None, &[], &carriers);
+        added.unit = Unit::Missing;
+        let text = status_of(&added).lines.join("\n");
         assert!(text.contains("1. Run rad carry as a service"), "{text}");
-        assert!(!text.contains("List your carrier node"));
+        assert!(!text.contains("Add your carrier node"));
     }
 
     #[test]

@@ -85,7 +85,7 @@ pub enum Refusal<O> {
     Archived,
     Merged,
     NotDefaultTarget,
-    Withdrawn,
+    Redacted,
     NewerRevision(O),
     NotHead,
     NotAllowed,
@@ -99,7 +99,7 @@ pub enum Wait {
     /// The user has no default branch and the repo no canonical head, so there is no old side
     /// to fast-forward from.
     NoBase,
-    UnlistedCarrier,
+    NotAdded,
     ScopeFollowed,
     NoFetch,
 }
@@ -109,7 +109,7 @@ pub enum Wait {
 pub enum Verdict<O> {
     Push,
     /// The user's branch already holds the commit, so the merge counts with nothing to push.
-    Held,
+    UpToDate,
     Wait(Wait),
     Refuse(Refusal<O>),
 }
@@ -117,8 +117,8 @@ pub enum Verdict<O> {
 /// Whether the writing node lists the carrier whose namespace published the merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listing {
-    Listed,
-    Unlisted,
+    Added,
+    NotAdded,
 }
 
 /// The seeding scope the writing node applies to the repo.
@@ -137,8 +137,8 @@ pub enum Fetch<P, O> {
 
 /// The executor's own conditions, judged before any fetch, the first failing one deciding.
 pub fn judge_before_fetch(listing: Listing, scope: Scope) -> Option<Wait> {
-    if listing == Listing::Unlisted {
-        return Some(Wait::UnlistedCarrier);
+    if listing == Listing::NotAdded {
+        return Some(Wait::NotAdded);
     }
     if scope == Scope::Followed {
         return Some(Wait::ScopeFollowed);
@@ -212,7 +212,7 @@ where
         .iter()
         .find(|revision| revision.id == merge.revision && revision.liveness == Liveness::Live)
     else {
-        return Ok(Verdict::Refuse(Refusal::Withdrawn));
+        return Ok(Verdict::Refuse(Refusal::Redacted));
     };
     if let Some(latest) = latest_revision(&facts.revisions, &facts.patch_author, &facts.user)
         && latest.id != signed.id
@@ -234,12 +234,12 @@ where
     let Some(base) = base else {
         return Ok(Verdict::Wait(Wait::NoBase));
     };
-    // Held is asked first and only of the user's branch, so a branch already at the commit is
+    // Up to date is asked first and only of the user's branch, so a branch already at the commit is
     // not pushed again, which would move nothing and retry forever
     if let Some(tip) = &facts.branch_tip
         && objects.is_ancestor(&merge.commit, tip)?
     {
-        return Ok(Verdict::Held);
+        return Ok(Verdict::UpToDate);
     }
     if objects.is_ancestor(base, &merge.commit)? {
         return Ok(Verdict::Push);
@@ -260,7 +260,7 @@ impl<O> Refusal<O> {
             Refusal::Archived => "archived",
             Refusal::Merged => "merged",
             Refusal::NotDefaultTarget => "not-default-target",
-            Refusal::Withdrawn => "redacted",
+            Refusal::Redacted => "redacted",
             Refusal::NewerRevision(_) => "newer-revision",
             Refusal::NotHead => "not-head",
             Refusal::NotAllowed => "not-allowed",
@@ -275,7 +275,7 @@ impl Wait {
         match self {
             Wait::MissingCommit => "missing-commit",
             Wait::NoBase => "no-base",
-            Wait::UnlistedCarrier => "not-added",
+            Wait::NotAdded => "not-added",
             Wait::ScopeFollowed => "scope-followed",
             Wait::NoFetch => "no-fetch",
         }
@@ -440,8 +440,8 @@ mod case_list {
             canonical_tip: facts.canonical_tip.clone(),
         };
         let listing = match facts.carrier.as_deref() {
-            None | Some("added") => Listing::Listed,
-            Some("not-added") => Listing::Unlisted,
+            None | Some("added") => Listing::Added,
+            Some("not-added") => Listing::NotAdded,
             Some(other) => panic!("{}: unknown carrier {other}", case.name),
         };
         let scope = match facts.scope.as_deref() {
@@ -467,7 +467,7 @@ mod case_list {
         };
         match verdict {
             Verdict::Push => expect("push", None, None),
-            Verdict::Held => expect("up-to-date", None, None),
+            Verdict::UpToDate => expect("up-to-date", None, None),
             Verdict::Wait(wait) => expect("wait", Some(wait.name()), None),
             Verdict::Refuse(refusal) => {
                 let newer = match &refusal {

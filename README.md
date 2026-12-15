@@ -14,7 +14,7 @@
 In the carrier-writer Multi-Device Identity scheme, a carrier node, such as Grove on your phone or laptop, can sign changes with your main Radicle key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change fetched from the laptop's node that a carrier signed, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
 
 ```sh
-rad carry add z6Mk<your carrier NID> --name chrome-phone # list the carrier and follow its NID
+rad carry add z6Mk<your carrier NID> --name chrome-phone # add the carrier and follow its NID
 rad carry service install                                # run it as a systemd user unit
 rad carry                                                # what was pushed, what waits and why
 ```
@@ -32,9 +32,9 @@ rad carry                                                # what was pushed, what
 ## Usage
 
 ```
-rad carry add <NID> [--name <name>]   list a carrier, follow its NID, record whether it was followed already
-rad carry forget <NID>                unlist it, and unfollow it unless you followed it before add
-rad carry list                        the listed carriers, when each was added
+rad carry add <NID> [--name <name>]   add a carrier, follow its NID, record whether it was followed already
+rad carry rm <NID>                    remove it, and unfollow it unless you followed it before add
+rad carry list                        the carriers you added, when each was added
 rad carry status                      the service and node, then the merges waiting, won't be pushed, went wrong and done (the default)
 rad carry log                         every push and every error, newest last
 rad carry run                         push merges until stopped (what the service runs)
@@ -60,7 +60,7 @@ cargo install --locked --path .
 <details>
 <summary>On NixOS</summary>
 
-With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the flake's module, set `services.radicle.carry.enable = true;`, and list a carrier with `sudo rad-carry-system add z6Mk<your carrier's NID> --name chrome-phone`. [docs/nixos.md](docs/nixos.md) covers the flake input, credentials, turning it off and forgetting a carrier.
+With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the flake's module, set `services.radicle.carry.enable = true;`, and add a carrier with `sudo rad-carry-system add z6Mk<your carrier's NID> --name chrome-phone`. [docs/nixos.md](docs/nixos.md) covers the flake input, credentials, turning it off and removing a carrier.
 
 </details>
 
@@ -70,7 +70,7 @@ With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the fla
 
 `rad carry` pushes a merge only when all of these pass, in this order:
 
-1. The merge was signed with your key, and a carrier you listed with `rad carry add` holds it. The list says where `rad carry` looks, not who may sign. A Merge signed with your key on a node you never listed can still be pushed. SECURITY.md has the details.
+1. The merge was signed with your key, and a carrier you added with `rad carry add` holds it. Your carriers say where `rad carry` looks, not who may sign. A Merge signed with your key on a node you never added can still be pushed. SECURITY.md has the details.
 2. The patch is open or a draft, and targets the default branch.
 3. The merged revision is the newest one by the patch's author or by you.
 4. The merge names that revision's head, and your key is allowed to move the default branch.
@@ -111,7 +111,7 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 
 Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your key to sign a merge. Grove keeps that key encrypted once you protect it with a passkey or a passphrase.
 
-Forget its node anyway, before anything else, because a key left unprotected lets a thief sign merges that `rad carry` would push. `rad carry forget <NID>` stops it taking merges from that node at once. SECURITY.md has the rest.
+Remove its node anyway, before anything else, because a key left unprotected lets a thief sign merges that `rad carry` would push. `rad carry rm <NID>` stops it taking merges from that node at once. SECURITY.md has the rest.
 
 ## Development
 

@@ -18,7 +18,7 @@ use crate::rule;
 
 const PATCH_REFS: &str = "refs/cobs/xyz.radicle.patch";
 
-/// A patch Merge signed with the user's key, found in a listed carrier's namespace.
+/// A patch Merge signed with the user's key, found in an added carrier's namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Carried {
     pub patch: PatchId,
@@ -124,17 +124,17 @@ fn merges_by(
 }
 
 /// The user's newest Merge of each patch in `carrier`'s namespace, as heartwood keeps one
-/// Merge per author. The history of every `forgotten` carrier's ref of that patch is not looked
-/// at, so a Merge a forgotten carrier published is not pushed through a listed one's history.
+/// Merge per author. The history of every `removed` carrier's ref of that patch is not looked
+/// at, so a Merge a removed carrier published is not pushed through an added one's history.
 ///
-/// Also returns the Merges that only the forgotten history kept out, so a Merge the user
-/// signed on a listed carrier that a forgotten one had already seen does not drop out without a
-/// word. `stops` caches each patch's forgotten history across the carriers of one pass.
+/// Also returns the Merges that only the removed history kept out, so a Merge the user
+/// signed on an added carrier that a removed one had already seen does not drop out without a
+/// word. `stops` caches each patch's removed history across the carriers of one pass.
 pub fn find(
     repo: &Repository,
     carrier: &NodeId,
     user: &PublicKey,
-    forgotten: &[NodeId],
+    removed: &[NodeId],
     stops: &mut HashMap<PatchId, HashSet<Oid>>,
 ) -> Result<Found, Error> {
     let mut newest: BTreeMap<PatchId, Carried> = BTreeMap::new();
@@ -143,7 +143,7 @@ pub fn find(
         let stop = match stops.get(&patch) {
             Some(stop) => stop,
             None => {
-                let stop = forgotten_changes(repo, &patch, forgotten)?;
+                let stop = removed_changes(repo, &patch, removed)?;
                 stops.entry(patch).or_insert(stop)
             }
         };
@@ -196,7 +196,7 @@ pub fn find(
 pub struct Found {
     /// The newest Merge of each patch.
     pub merges: Vec<Carried>,
-    /// Merges reachable only through a forgotten carrier's history.
+    /// Merges reachable only through a removed carrier's history.
     pub held_back: Vec<Carried>,
 }
 
@@ -226,30 +226,30 @@ fn every_patch_ref(repo: &Repository) -> Result<BTreeMap<PatchId, Vec<(NodeId, O
     Ok(refs)
 }
 
-/// What `find_unlisted` read last time, so a patch whose refs did not move is not walked again
+/// What `find_not_added` read last time, so a patch whose refs did not move is not walked again
 /// on every pass.
 #[derive(Default)]
-pub struct UnlistedMemo {
+pub struct NotAddedMemo {
     known: BTreeSet<NodeId>,
     patches: HashMap<PatchId, Read>,
 }
 
-/// One patch's refs as read, and the unlisted Merge found behind them.
+/// One patch's refs as read, and the not-added Merge found behind them.
 type Read = (Vec<(NodeId, Oid)>, Option<Carried>);
 
-/// The user's newest Merge of each patch that only namespaces in no list hold, never pushed and
-/// read only for `rad carry status` (CM-12). `known` is every listed and forgotten carrier. The
-/// history the user's own patch ref or a forgotten carrier's holds is not looked at.
+/// The user's newest Merge of each patch that only namespaces of nodes not added hold, never pushed and
+/// read only for `rad carry status` (CM-12). `known` is every added and removed carrier. The
+/// history the user's own patch ref or a removed carrier's holds is not looked at.
 ///
 /// A Merge's `carrier` is a namespace holding it: one whose patch ref points at the Merge
 /// itself when there is one, as that is the node that published it, else the first that
 /// reaches it, since every later change takes it as a parent wherever it was written.
-pub fn find_unlisted(
+pub fn find_not_added(
     repo: &Repository,
     user: &PublicKey,
     known: &BTreeSet<NodeId>,
-    forgotten: &[NodeId],
-    memo: &mut UnlistedMemo,
+    removed: &[NodeId],
+    memo: &mut NotAddedMemo,
 ) -> Result<Vec<Carried>, Error> {
     if memo.known != *known {
         memo.known = known.clone();
@@ -259,7 +259,7 @@ pub fn find_unlisted(
     for (patch, tips) in every_patch_ref(repo)? {
         let merge = match memo.patches.remove(&patch) {
             Some((read, merge)) if read == tips => merge,
-            _ => unlisted_merge(repo, user, &patch, &tips, known, forgotten)?,
+            _ => not_added_merge(repo, user, &patch, &tips, known, removed)?,
         };
         patches.insert(patch, (tips, merge));
     }
@@ -271,13 +271,13 @@ pub fn find_unlisted(
         .collect())
 }
 
-fn unlisted_merge(
+fn not_added_merge(
     repo: &Repository,
     user: &PublicKey,
     patch: &PatchId,
     tips: &[(NodeId, Oid)],
     known: &BTreeSet<NodeId>,
-    forgotten: &[NodeId],
+    removed: &[NodeId],
 ) -> Result<Option<Carried>, Error> {
     let mut carriers: Vec<(NodeId, Oid)> = tips
         .iter()
@@ -292,7 +292,7 @@ fn unlisted_merge(
         .find(|(nid, _)| nid == user)
         .map(|(_, tip)| *tip);
     let mut stop = reachable(repo, own)?;
-    stop.extend(forgotten_changes(repo, patch, forgotten)?);
+    stop.extend(removed_changes(repo, patch, removed)?);
     // A namespace whose tip is the user's Merge published it, so it walks first and is named
     let publishes = |tip: Oid| {
         repo.load(tip)
@@ -325,18 +325,18 @@ fn unlisted_merge(
     Ok(newest)
 }
 
-/// The changes reachable from any `forgotten` carrier's ref of `patch`.
-fn forgotten_changes(
+/// The changes reachable from any `removed` carrier's ref of `patch`.
+fn removed_changes(
     repo: &Repository,
     patch: &PatchId,
-    forgotten: &[NodeId],
+    removed: &[NodeId],
 ) -> Result<HashSet<Oid>, Error> {
     let mut changes = HashSet::new();
-    for nid in forgotten {
+    for nid in removed {
         let tip = match repo.backend.refname_to_id(&patch_ref(nid, patch)) {
             Ok(oid) => Some(oid.into()),
             Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => None,
-            Err(err) => return Err(err).context("reading a forgotten carrier's patch ref"),
+            Err(err) => return Err(err).context("reading a removed carrier's patch ref"),
         };
         changes.extend(reachable(repo, tip)?);
     }

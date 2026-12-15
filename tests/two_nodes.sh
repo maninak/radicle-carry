@@ -26,7 +26,7 @@ export GIT_AUTHOR_NAME=two-nodes GIT_AUTHOR_EMAIL=two-nodes@localhost
 export GIT_COMMITTER_NAME=two-nodes GIT_COMMITTER_EMAIL=two-nodes@localhost
 printf '[user]\n\tname = two-nodes\n\temail = two-nodes@localhost\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n' >"$GIT_CONFIG_GLOBAL"
 
-# The tablet is a node of the user's that is never listed, and also stands in for a carrier of
+# The tablet is a node of the user's that is never added, and also stands in for a carrier of
 # alice's that carries her newer revision
 NAMES=(seed laptop phone alice observer tablet)
 declare -A PORT NID PID
@@ -385,17 +385,17 @@ start_carry
 wait_for 30 status_has "R1 \"patch g\" from phone. Main moved" \
     || fail "G: status dropped the push problem after a restart"
 
-# --- E0: a never-listed node's merge waits, and is pushed once a listed carrier writes on top ---
-# (intent 11, CM-12). Kept as documented: the list decides where rad carry looks, and every
-# change takes all tips as parents, so cutting this would also cut the listed phone's own merges.
+# --- E0: a never-added node's merge waits, and is pushed once an added carrier writes on top ---
+# (intent 11, CM-12). Kept as documented: your carriers decide where rad carry looks, and every
+# change takes all tips as parents, so cutting this would also cut the added phone's own merges.
 
 open_patch f
 main_f=$(laptop_main)
 carry_merge f tablet
 wait_for 60 laptop_has_merge tablet || { fail "E0: the laptop never got the tablet's merge"; exit 1; }
-wait_for 30 status_has "R1 \"patch f\" from a node you have not listed" \
-    || fail "E0: status does not show the merge from an unlisted node"
-[ "$(laptop_main)" = "$main_f" ] || fail "E0: a never-listed node's merge was pushed on its own"
+wait_for 30 status_has "R1 \"patch f\" from a node you have not added" \
+    || fail "E0: status does not show the merge from a node that was not added"
+[ "$(laptop_main)" = "$main_f" ] || fail "E0: a never-added node's merge was pushed on its own"
 status_has "R1 \"patch g\"" || fail "E0: status dropped G's problem before a clean push"
 wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$PATCH")" "$TIP" \
     || { fail "E0: the phone never got the tablet's merge"; exit 1; }
@@ -404,20 +404,20 @@ mkdir -p "$scratch"
 cp -a "$(storage phone)" "$scratch/"
 TIP=$(as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
 as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
-pushed f 120 || fail "E0: the merge was not pushed once the listed phone wrote on top of it"
+pushed f 120 || fail "E0: the merge was not pushed once the added phone wrote on top of it"
 wait_for 30 status_lacks "R1 \"patch g\"" || fail "E0: a clean push did not clear G's problem"
 
-# --- E: a forgotten carrier's merge is never pushed (intent 11, CM-12) ------------------------
+# --- E: a removed carrier's merge is never pushed (intent 11, CM-12) ------------------------
 
-as laptop "$CARRY" forget "${NID[phone]}" >/dev/null
-follows_phone && fail "E: forget left the follow add made"
+as laptop "$CARRY" rm "${NID[phone]}" >/dev/null
+follows_phone && fail "E: rm left the follow add made"
 open_patch e
 main_e=$(laptop_main)
 carry_merge e
 wait_for 60 laptop_has_merge || fail "E: the laptop never got the phone's merge, so the case is not set up"
 sleep 10
-[ "$(laptop_main)" = "$main_e" ] || fail "E: a forgotten carrier's merge was pushed"
-log_has "patch e" && fail "E: rad carry judged a forgotten carrier's merge"
+[ "$(laptop_main)" = "$main_e" ] || fail "E: a removed carrier's merge was pushed"
+log_has "patch e" && fail "E: rad carry judged a removed carrier's merge"
 
 check_isolation
 stop_carry
