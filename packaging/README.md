@@ -2,21 +2,21 @@
 
 What ships, how it is built, and what is not wired up yet.
 
-CI builds the `.deb`, the tarballs and the Nix flake on every push to master. No version is released yet, so the release, signing, apt and crates.io steps have never run, and those states say what is expected to work, not what has been seen working.
+CI builds the `.deb`, the tarballs and the Nix flake on every push to master, and a version tag publishes the `.deb` and the tarballs.
 
 | Channel | State | Built by |
 |---|---|---|
-| `.deb` (amd64, arm64) | Built in CI, not yet released | `just deb` locally, the `packages` job on every push to master and on a tag |
-| Signed apt repository | Written, never run. Shared with radicle-backup | `packaging/apt/publish.sh`, run by the `apt` job |
-| Tarballs (linux musl, macOS, x86_64 and aarch64) | Built in CI, not yet released | the `binaries` job |
-| Signed `sha256sums.txt` | Written, never run | `packaging/release/sign.sh`, run by the `release` job |
+| `.deb` (amd64, arm64) | Released on every version tag | `just deb` locally, the `packages` job on every push to master and on a tag |
+| Signed apt repository | Published on every version tag. Shared with radicle-backup | `packaging/apt/publish.sh`, run by the `apt` job |
+| Tarballs (linux musl, macOS, x86_64 and aarch64) | Released on every version tag | the `binaries` job |
+| Signed `sha256sums.txt` | Signed on every version tag | `packaging/release/sign.sh`, run by the `release` job |
 | Nix flake | Built twice and its NixOS module VM-tested in CI | `nix build`, checked twice by the `nix` job |
-| crates.io | Blocked by `publish = false` in `Cargo.toml` | the `crate` job |
+| crates.io | Published on every version tag | the `crate` job |
 | `.rpm` | Metadata written, needs `cargo generate-rpm` in CI | `just rpm` locally |
 | Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |
 | AUR | Template only, needs an AUR account and repository | `packaging/aur/render.sh` |
 
-There is no Windows or FreeBSD build, because the node is reached on a unix control socket, and FreeBSD has no systemd. `rad carry service install` writes a systemd user unit and refuses on macOS, where `rad carry run` goes under your own service manager. The man page and the bash, zsh and fish completions (for `rad-carry`, the binary `rad carry` runs, since `rad carry <TAB>` is rad's own completion) come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs (in a `generated/` folder), Homebrew, the AUR package and `just install-local` install or ship them.
+There is no Windows or FreeBSD build, because the node is reached on a unix control socket, and FreeBSD has no systemd. `rad carry service install` writes a systemd user unit and refuses on macOS, where `rad carry run` goes under your own service manager. The man page and the bash, zsh and fish completions (for `rad-carry`, the binary `rad carry` runs, since `rad carry <TAB>` is rad's own completion) come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs (in a `generated/` folder), the Homebrew and AUR templates and `just install-local` install or ship them.
 
 ## The generated files
 

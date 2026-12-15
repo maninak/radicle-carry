@@ -70,7 +70,7 @@ docs: say why the unit is not enabled at install
 
 ## Releasing
 
-Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish, and with `push.followTags` on so is the next push of master: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. None of that has run yet, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
+Maintainer only. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish, and with `push.followTags` on so is the next push of master: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate.
 
 A released changelog carries no empty `## [Unreleased]` heading. The first change after a release opens one, in the same commit that adds the first entry under it.
 

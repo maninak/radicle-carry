@@ -4,8 +4,7 @@
 # writes, and none of them is a command substitution
 #
 # Render the Homebrew formula for a released version, with checksums from its sha256sums.txt.
-# Turns on when rad-carry is first published. Nothing
-# here has run, and it is run by no job until then.
+# No job runs it yet, since rad-carry has no Homebrew tap.
 #
 #   ./packaging/homebrew/render.sh 0.1.0 > rad-carry.rb
 set -euo pipefail

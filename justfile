@@ -299,7 +299,7 @@ clean:
 
 # Pushing the tag starts the publish, and crates.io cannot take one back, so this stops
 # before the push. With `push.followTags` on, the next push of master carries the tag too, so
-# that push is the publish. No tag exists yet, and none is pushed before the first release.
+# that push is the publish.
 
 # Bump the version, stamp the changelog and tag the release locally
 release version:
@@ -313,6 +313,9 @@ release version:
     rc=0; grep -nE 'TODO before publish' README.md || rc=$?
     [ "$rc" -eq 1 ] \
         || { echo "README.md still has the placeholders above, or could not be read. Fill them in before a release." >&2; exit 1; }
+    # The release workflow's crates.io dry run fails on it, after the tag is already public
+    ! grep -q '^publish = false' Cargo.toml \
+        || { echo "Cargo.toml has publish = false, so the crate job would refuse" >&2; exit 1; }
     [ "$(git branch --show-current)" = master ] \
         || { echo "releases are cut from master" >&2; exit 1; }
     git diff --quiet && git diff --cached --quiet \
@@ -349,4 +352,4 @@ release version:
     git tag -a "v$v" -m "v$v"
     echo
     echo "v$v is committed and tagged, and nothing has left this machine. Read it with"
-    echo "'git show v$v'. The release is its push, which waits on the first publication."
+    echo "'git show v$v'. Pushing the tag publishes it: crates.io, apt and the GitHub release."

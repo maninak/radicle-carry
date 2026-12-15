@@ -2,9 +2,6 @@
 #
 # Publish .deb files into the signed apt repository at https://apt.radicle.tools.
 #
-# Turns on when rad-carry is first published. Nothing
-# here has run, and it is run by no job until then.
-#
 # The repository is shared with radicle-backup, and each publish rebuilds the indexes from the
 # whole pool, pulled down first, so the two packages coexist. The index page below is written
 # whole by whichever repository publishes last, so it is kept word for word the same as

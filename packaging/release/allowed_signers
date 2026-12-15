@@ -1,5 +1,4 @@
-# Turns on when rad-carry is first published. The same key
-# as radicle-backup's, copied from there.
+# The same key as radicle-backup's, copied from there.
 #
 # Keys that sign radicle.tools releases, in ssh allowed_signers format. `verify.sh` accepts a
 # signature from any key listed here, so this file is the trusted set. Append-only rotation.

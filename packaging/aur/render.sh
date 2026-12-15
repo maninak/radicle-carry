@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # Render the AUR PKGBUILD for a released version, for the `rad-carry-bin` package.
-# Turns on when rad-carry is first published. Nothing
-# here has run, and it is run by no job until then.
+# No job runs it yet, since rad-carry has no AUR package.
 #
 #   ./packaging/aur/render.sh 0.1.0 > PKGBUILD
 set -euo pipefail
