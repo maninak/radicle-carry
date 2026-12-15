@@ -1,4 +1,4 @@
-//! Probe P5: does `Profile::signer()` find a signer here (for example inside a systemd user
+//! Probe: does `Profile::signer()` find a signer here (for example inside a systemd user
 //! unit)? It makes the same call `git-remote-rad` makes, then signs a fixed message.
 use radicle::crypto::signature::Signer as _;
 use radicle::profile::Profile;
@@ -19,7 +19,7 @@ fn main() {
         std::env::var_os("SSH_AUTH_SOCK").is_some(),
     );
     match profile.signer() {
-        Ok(signer) => match signer.try_sign(b"rad-carry probe P5") {
+        Ok(signer) => match signer.try_sign(b"rad-carry probe") {
             Ok(_) => println!("signer ok, signed"),
             Err(e) => {
                 println!("signer found, signing failed: {e}");

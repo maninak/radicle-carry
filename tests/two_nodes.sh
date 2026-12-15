@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# rad carry against local radicle-node processes, the carrier merge spec's test intents 5, 10
-# and 11 plus probes P1 and P2, the retry backoff and the push problems status keeps. Every node, key and repo is a throwaway under one temp dir,
-# listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
+# rad carry against local radicle-node processes: a carried merge is pushed, a newer revision or a
+# stopped node stops it, a removed carrier's merge is never pushed, the retries back off, a laptop
+# that slept pushes on waking, and the push problems status keeps. Every node, key and repo is a
+# throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
@@ -203,7 +204,7 @@ jq -e '.carriers[0].followedBefore == false' "$ROOT/laptop/carry/config.json" >/
     || fail "add did not record followedBefore false"
 start_carry
 
-# --- A: a carried merge is pushed (intent 5, P1, P2) ------------------------------------------
+# --- A: a carried merge is pushed ------------------------------------------
 
 # An unrelated open patch whose head the push brings into main, which the push marks merged
 open_patch u
@@ -229,7 +230,7 @@ wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $U_PATCH --repo $RID
     || fail "A: the unrelated patch whose head main now holds was not marked merged"
 say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
 
-# --- B: a newer revision only the fetch before the push brings refuses (intent 5, CM-6) --------
+# --- B: a newer revision only the fetch before the push brings refuses --------
 
 stop_carry
 open_patch b
@@ -260,7 +261,7 @@ else
     say "B: the fetch before the push brought R2 and R1's merge was refused"
 fi
 
-# --- B2: a newer revision only another node's namespace holds refuses (intent 5, CM-6) ------
+# --- B2: a newer revision only another node's namespace holds refuses ------
 
 stop_carry
 open_patch r
@@ -279,7 +280,7 @@ git --git-dir "$scratch/${RID#rad:}" fetch --quiet "$ROOT/work/alice" \
 newer=$(as alice "$SIM" revise "$RID" "$PATCH" "$main_r" \
     "$(git -C "$ROOT/work/alice" rev-parse HEAD)" "$scratch")
 # The tablet stands in for alice's own carrier: an alice-signed newer revision that lives only
-# in a namespace other than alice's (intent 5's R3 from her carrier namespace)
+# in a namespace other than alice's (a newer revision from her carrier namespace)
 as tablet "$SIM" publish "$RID" "$PATCH" "$newer" "$scratch"
 wait_for 60 has_ref laptop "$(patch_ref "${NID[tablet]}" "$PATCH")" "$newer" \
     || { fail "B2: the laptop never got the newer revision"; exit 1; }
@@ -288,7 +289,7 @@ wait_for 60 log_has "R1 of \"patch r\" in $RID from phone (node ${NID[phone]: -8
     || fail "B2: rad carry did not refuse R1's merge with a newer revision in the tablet's namespace"
 [ "$(laptop_main)" = "$main_r" ] || fail "B2: main moved to the older revision"
 
-# --- C: scope followed waits, and the backoff pushes it once scope is all (CM-6, CM-14) --------
+# --- C: scope followed waits, and the backoff pushes it once scope is all --------
 
 as laptop rad seed "$RID" --scope followed >/dev/null
 open_patch c
@@ -307,7 +308,7 @@ else
     fail "C: the merge was not pushed once the scope was all"
 fi
 
-# --- D: nothing is written while the node is stopped (intent 10, CM-9) ------------------------
+# --- D: nothing is written while the node is stopped ------------------------
 
 stop_carry
 open_patch d
@@ -332,7 +333,7 @@ else
     fail "D: the merge was not pushed once the node ran again"
 fi
 
-# --- P1b: the laptop sleeps through the merge and pushes it on waking --------------------------
+# --- D2: the laptop sleeps through the merge and pushes it on waking --------------------------
 
 open_patch w
 kill -STOP "${PID[laptop]}" "$CARRY_PID"
@@ -341,12 +342,12 @@ sleep "$SLEEP_SECS"
 kill -CONT "${PID[laptop]}" "$CARRY_PID"
 t0=$(ms)
 if pushed w 300; then
-    say "P1b: after ${SLEEP_SECS} s asleep, pushed $(( $(ms) - t0 )) ms after waking"
+    say "sleep: after ${SLEEP_SECS} s asleep, pushed $(( $(ms) - t0 )) ms after waking"
 else
-    fail "P1b: the merge signed during the sleep was not pushed after waking"
+    fail "sleep: the merge signed during the sleep was not pushed after waking"
 fi
 
-# --- F: with the key out of reach the retries back off (CM-14) -------------------------------
+# --- F: with the key out of reach the retries back off -------------------------------
 
 stop_carry
 open_patch k
@@ -387,7 +388,7 @@ wait_for 30 status_has "R1 \"patch g\" from phone. The master branch moved" \
     || fail "G: status dropped the push problem after a restart"
 
 # --- E0: a never-added node's merge waits, and is pushed once an added carrier writes on top ---
-# (intent 11, CM-12). Kept as documented: your carriers decide where rad carry looks, and every
+# Kept as documented: your carriers decide where rad carry looks, and every
 # change takes all tips as parents, so cutting this would also cut the added phone's own merges.
 
 open_patch f
@@ -408,7 +409,7 @@ as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 pushed f 120 || fail "E0: the merge was not pushed once the added phone wrote on top of it"
 wait_for 30 status_lacks "R1 \"patch g\"" || fail "E0: a clean push did not clear G's problem"
 
-# --- E: a removed carrier's merge is never pushed (intent 11, CM-12) ------------------------
+# --- E: a removed carrier's merge is never pushed ------------------------
 
 as laptop "$CARRY" rm "${NID[phone]}" >/dev/null
 follows_phone && fail "E: rm left the follow add made"

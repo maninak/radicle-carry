@@ -1,4 +1,4 @@
-//! The service loop: a pass over storage at start, then node events and retries (CM-14).
+//! The service loop: a pass over storage at start, then node events and retries.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -104,7 +104,7 @@ struct Service {
     unit: Unit,
     is_node_running: bool,
     tracked: BTreeMap<Key, Tracked>,
-    /// The status line of each merge only a node that is not added carries, never pushed (CM-12).
+    /// The status line of each merge only a node that is not added carries, never pushed.
     not_added: BTreeMap<Key, NotAddedMerge>,
     not_added_memo: HashMap<RepoId, carried::NotAddedMemo>,
     /// Pushes that went wrong, kept until a later push in that repo is clean, and across
@@ -364,7 +364,7 @@ impl Service {
     }
 
     /// Judges one carried merge and pushes it when the rule says so. A merge waiting on its
-    /// backoff fetches nothing until the retry falls due or an event resets it (CM-14).
+    /// backoff fetches nothing until the retry falls due or an event resets it.
     fn judge(&mut self, key: Key, carried: Carried, carrier: &Carrier, reset: bool) {
         // A newer Merge of the same patch replaces the tracked one and starts it afresh
         let known = self

@@ -1,5 +1,5 @@
-//! The carrier merge rule (carrier merge spec, CM-3), the same rule Grove's `carrierMerge.ts`
-//! runs.
+//! The carrier merge rule: the one pure function that decides whether a carried merge is pushed,
+//! waits or is refused.
 
 /// A patch's lifecycle as the rule reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +146,7 @@ pub fn judge_before_fetch(listing: Listing, scope: Scope) -> Option<Wait> {
     None
 }
 
-/// Judges a carried merge as an executor does: its own conditions, then the fetch, then CM-3
+/// Judges a carried merge as an executor does: its own conditions, then the fetch, then the rule
 /// on the facts with the fetched revisions appended.
 pub fn judge_carried<P, O, X>(
     listing: Listing,
@@ -186,7 +186,7 @@ pub fn latest_revision<'a, P: PartialEq, O>(
     })
 }
 
-/// Judges one carried merge by CM-3, rule by rule, the first failing rule deciding.
+/// Judges one carried merge by the carrier merge rule, rule by rule, the first failing rule deciding.
 pub fn judge<P, O, X>(facts: &Facts<P, O>, objects: &X) -> Result<Verdict<O>, X::Error>
 where
     P: PartialEq,

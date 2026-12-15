@@ -46,7 +46,7 @@ pub struct Config {
     /// added carrier whose later change took it as a parent, as every COB change takes the tips
     /// it saw. This reads the removed carrier's refs as they are now, so a holder of its
     /// unlock who rewinds them, or copies the Merge into another namespace first, gets past
-    /// it. The unlock is the barrier, as the spec's CM-12 says.
+    /// it. The unlock is the barrier.
     // `forgotten` is the key an older config wrote, and without the alias its removed carriers
     // would load as none and could push again. Revisit when 0.1.0 has shipped with `removed`
     // for a release cycle.

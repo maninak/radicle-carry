@@ -1,4 +1,4 @@
-//! Pushing a carried merge with heartwood's own `git push rad`, and CM-10's checks after it.
+//! Pushing a carried merge with heartwood's own `git push rad`, and the checks after it.
 
 use std::collections::HashSet;
 use std::fs;
@@ -36,7 +36,7 @@ pub enum AfterPush {
     LeftUnsigned { reason: &'static str },
 }
 
-/// The refs CM-10 reads before the push and compares after it.
+/// The refs read before the push and compared after it.
 struct Before {
     branch: Option<Oid>,
     /// What the user's signed refs say the branch is.
@@ -256,7 +256,7 @@ fn signed_push(wrote_merge: bool, before: &Before) -> AfterPush {
     }
 }
 
-/// The user's refs CM-10 reads and restores, by full name.
+/// The user's refs read and restored after a push, by full name.
 struct Refs {
     sigrefs: String,
     branch: String,
@@ -447,7 +447,7 @@ mod tests {
         }
     }
 
-    /// What CM-10 read before a push that moved main from `branch`, signed as `signed`.
+    /// What was read before a push that moved main from `branch`, signed as `signed`.
     fn before(branch: Oid, signed: Oid, sigrefs: Oid) -> Before {
         Before {
             branch: Some(branch),

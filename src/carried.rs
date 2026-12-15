@@ -238,7 +238,7 @@ pub struct NotAddedMemo {
 type Read = (Vec<(NodeId, Oid)>, Option<Carried>);
 
 /// The user's newest Merge of each patch that only namespaces of nodes not added hold, never pushed and
-/// read only for `rad carry status` (CM-12). `known` is every added and removed carrier. The
+/// read only for `rad carry status`. `known` is every added and removed carrier. The
 /// history the user's own patch ref or a removed carrier's holds is not looked at.
 ///
 /// A Merge's `carrier` is a namespace holding it: one whose patch ref points at the Merge
@@ -360,7 +360,7 @@ pub fn is_newer(repo: &Repository, a: &Carried, b: &Carried) -> Result<bool, Err
 }
 
 /// Whether the changes `user`'s patch ref gained since `before` hold a Merge by `user` of
-/// `revision` (CM-10's second check).
+/// `revision`, the second check after a push.
 pub fn wrote_merge(
     repo: &Repository,
     user: &PublicKey,
