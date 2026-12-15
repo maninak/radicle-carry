@@ -83,9 +83,12 @@ struct Version {
 
 #[derive(Deserialize)]
 struct HoldBody {
-    by: String,
+    /// Present in a v1 body, and checked against the ref by `hold_body` for every version.
+    #[serde(rename = "by")]
+    _by: String,
     id: String,
-    node: String,
+    #[serde(rename = "node")]
+    _node: String,
 }
 
 /// The `id` a body of any version carries, which a later version keeps.
@@ -192,8 +195,9 @@ enum Body {
     },
 }
 
-/// Reads a hold body in the namespace of `by` under the ref naming `node`. A v1 body whose
-/// `by` or `node` differs is refused, and any other body pauses as one this build cannot read.
+/// Reads a hold body in the namespace of `by` under the ref naming `node`. A body of any version
+/// whose `by` or `node` differs is refused, and any other body pauses as one this build cannot
+/// read.
 fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static str> {
     let unread = || Body::Unread {
         id: serde_json::from_slice::<IdOnly>(body)
@@ -201,28 +205,48 @@ fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static s
             .map(|fields| fields.id)
             .filter(|id| is_id(id)),
     };
+    // Whatever the version, so a signed body copied under another namespace or node name
+    // pauses nothing there
+    if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body) {
+        if fields
+            .get("by")
+            .and_then(|named| named.as_str())
+            .is_some_and(|named| named != by.to_human())
+        {
+            return Err("its body names another node as its writer");
+        }
+        if fields
+            .get("node")
+            .and_then(|named| named.as_str())
+            .is_some_and(|named| named != node.to_human())
+        {
+            return Err("its body names another node than its ref");
+        }
+    }
     let Ok(Version { v: 1 }) = serde_json::from_slice::<Version>(body) else {
         return Ok(unread());
     };
     let Ok(fields) = serde_json::from_slice::<HoldBody>(body) else {
         return Ok(unread());
     };
-    if fields.by != by.to_human() {
-        return Err("its body names another node as its writer");
-    }
-    if fields.node != node.to_human() {
-        return Err("its body names another node than its ref");
-    }
     if !is_id(&fields.id) {
         return Ok(Body::Unread { id: None });
     }
     Ok(Body::V1 { id: fields.id })
 }
 
-/// A notice's act, `None` for a body this build cannot read. A v1 body that names another
-/// writer, an unknown act or a malformed id is refused, so a copy of a notice the user signed
+/// A notice's act, `None` for a body this build cannot read. A body of any version that names
+/// another writer, or a v1 body with an unknown act or a malformed id, is refused, so a copy of a notice the user signed
 /// for another node shows nothing.
 fn notice_act(body: &[u8], by: &NodeId) -> Result<Option<String>, &'static str> {
+    if let Ok(serde_json::Value::Object(fields)) = serde_json::from_slice(body)
+        && fields
+            .get("by")
+            .and_then(|named| named.as_str())
+            .is_some_and(|named| named != by.to_human())
+    {
+        return Err("its body names another node as its writer");
+    }
     let Ok(Version { v: 1 }) = serde_json::from_slice::<Version>(body) else {
         return Ok(None);
     };
@@ -730,6 +754,14 @@ mod tests {
         // A body of a later version pauses the node its ref names, answered by the id it keeps
         let later = format!(r#"{{"id":"{}","v":2}}"#, "ab".repeat(16));
         set(&other, &at(&other), request(&repo, &key, HOLD_BLOB, &later));
+        // A later version's body copied under a third namespace and node name: refused too
+        let copied = format!(
+            r#"{{"by":"{}","id":"{}","node":"{}","v":2}}"#,
+            other.to_human(),
+            "cd".repeat(16),
+            other.to_human()
+        );
+        set(&by, &at(&by), request(&repo, &key, HOLD_BLOB, &copied));
         // A request naming this node raises the alarm and pauses nothing
         set(
             &other,
@@ -773,7 +805,7 @@ mod tests {
             ]
         );
         assert_eq!(read.alarms, vec![other]);
-        assert_eq!(read.ignored.len(), 2, "{:?}", read.ignored);
+        assert_eq!(read.ignored.len(), 3, "{:?}", read.ignored);
     }
 
     /// Writes a commit `key` signs over a tree of `entries` (name, mode, blob bytes, or an

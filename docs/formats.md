@@ -46,7 +46,7 @@ A change with no `node` entry is unstamped. A stamp of a higher version makes a 
 - `node`: the Node ID the ref name gives.
 - `v`: `1`.
 
-In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the final report of the Radicle CLI's node, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that a key other than your Radicle CLI's private key signed, is ignored and logged. A v1 body whose `by` or `node` differs from its ref is ignored and logged. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by`, `node` and `id` (as 32 lowercase hex digits), and a reader that knows it checks `by` and `node` against the ref before it pauses, since a copy of one body under another ref would otherwise pause that node too. A ref naming the Radicle CLI's own node is ignored and shown as an alarm, since a carrier cannot stop the Radicle CLI's node.
+In another node's namespace it is a stop request: the node it names is paused until `rad carry add <NID>` lifts it or `rad carry report <NID>` makes it final. Deleting or rewinding the ref lifts nothing. In the user's own namespace it is the final report of the Radicle CLI's node, with the commit message `Report <NID>` and the commit time of the report. A ref whose commit has a parent, whose tree holds anything but that one regular blob (mode `100644`), or that a key other than your Radicle CLI's private key signed, is ignored and logged. A body of any version whose `by` or `node` is a string that differs from its ref is ignored and logged, so every reader checks both, not only one that knows the version. A body of a higher version, or one this reader cannot parse, pauses the node all the same. So a later version must keep `by`, `node` and `id` (as 32 lowercase hex digits), since a copy of one body under another ref would otherwise pause that node too. A ref naming the Radicle CLI's own node is ignored and shown as an alarm, since a carrier cannot stop the Radicle CLI's node.
 
 `rad carry add <NID>` answers a request by the node it names and its `id`, and an answered request pauses nothing again, whichever namespace or tree holds it. So a writer that sends the same request again, even from a new namespace after its key changed, keeps its `id`, and a writer that reports the node again after the user lifted the pause writes a new `id`, since one already answered pauses nothing. A body with no `id` this reader can read is answered by its tree.
 
@@ -61,7 +61,7 @@ In another node's namespace it is a stop request: the node it names is paused un
 - `act`: `writer` (that node plans to take over writing) or `new-key` (it plans to move you to a new identity).
 - `by`, `id`, `v`: as above.
 
-A v1 body whose `by` differs from its namespace, or whose `act` this reader does not know, is ignored and logged. `rad carry` only shows it, and `rad carry status` exits 3 while one stands.
+A body of any version whose `by` is a string that differs from its namespace, or a v1 body whose `act` this reader does not know, is ignored and logged. `rad carry` only shows it, and `rad carry status` exits 3 while one stands.
 
 ## In `<RAD_HOME>/carry/`
 
