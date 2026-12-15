@@ -20,7 +20,7 @@ rad carry                                                # what was pushed, what
 
 ## Install
 
-A build from source is reproducible (`just repro`). The prebuilt release binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
+A build from source is reproducible (`just repro`), and so is the x86_64 Linux release binary, which CI builds twice on every change (`just repro-musl`). The aarch64 and macOS binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
 
 ### Debian, Ubuntu and derivatives
 

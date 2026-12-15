@@ -3,8 +3,8 @@
 # Check a downloaded release against its checksum file, signed by a key this project names.
 #
 # A pass proves the files are the ones the release signed, not that they were built from the
-# source. The release binaries are not yet proven reproducible (packaging/README.md in the
-# repository), so a rebuild of one may not match it.
+# source. The x86_64 Linux binary is reproducible. The aarch64 and macOS binaries are not yet
+# proven reproducible (packaging/README.md in the repository), so a rebuild of one may not match it.
 #
 #   ./verify.sh <directory of downloaded files>
 #
