@@ -41,7 +41,7 @@ clap_complete = "4.6.11"
 clap_mangen = "0.3.3"
 # `radicle` 0.25.1 uses `IndexMap` and `IndexSet` with their default hasher, which needs the `std`
 # feature, and asks `indexmap` for none (`default-features = false`). It compiled only because
-# `serde_json` before 1.0.157 enabled it. This line asks for it, so the 1.0.157 fix for
+# `serde_json` before 1.0.154 enabled indexmap's default features. This line asks for it, so the 1.0.157 fix for
 # RUSTSEC-2026-0649 and 0650 builds. Delete it when a `radicle` release asks for `std` itself.
 indexmap = { version = "2", default-features = false, features = ["std"] }
 radicle = "=0.25.1"

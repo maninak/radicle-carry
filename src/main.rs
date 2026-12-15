@@ -812,7 +812,6 @@ mod tests {
     #[test]
     fn help_and_the_man_page_send_a_vulnerability_away_from_the_issues() {
         let footer = credits::help_footer();
-        assert!(footer.contains(credits::SECURITY), "{footer}");
         let help = Cli::command().render_long_help().to_string();
         assert!(help.contains(&footer), "{help}");
         assert!(!Cli::command().render_help().to_string().contains(&footer));

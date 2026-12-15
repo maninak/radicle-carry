@@ -191,7 +191,7 @@ build-repro:
     hash="$(rustc -vV | sed -n 's/^commit-hash: //p')"
     [ -n "$hash" ] || { echo "rustc -vV printed no commit-hash" >&2; exit 1; }
     export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo\x1f--remap-path-prefix=%s/lib/rustlib/src/rust=/rustc/%s' "$PWD" "${CARGO_HOME:-$HOME/.cargo}" "$sysroot" "$hash")"
-    # libz-sys links the host's zlib when pkg-config finds one and builds its own copy
+    # libz-sys links the host's zlib whenever one is installed and builds its own copy
     # otherwise, so without this the bytes depend on what the builder has installed
     export LIBZ_SYS_STATIC=1
     cargo build --release --locked
