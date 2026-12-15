@@ -2,15 +2,15 @@
 
 What ships, how it is built, and what is not wired up yet.
 
-Nothing here has run, because nothing of rad-carry is published. Every channel below turns on when rad-carry is first published. The pipeline is copied from radicle-backup and adapted, so the states below say what is expected to work, not what has been seen working.
+CI builds the `.deb`, the tarballs and the Nix flake on every push to master. No version is released yet, so the release, signing, apt and crates.io steps have never run, and those states say what is expected to work, not what has been seen working.
 
 | Channel | State | Built by |
 |---|---|---|
-| `.deb` (amd64, arm64) | Written, never run | `just deb` locally, the `packages` job on every push to master and on a tag |
+| `.deb` (amd64, arm64) | Built in CI, not yet released | `just deb` locally, the `packages` job on every push to master and on a tag |
 | Signed apt repository | Written, never run. Shared with radicle-backup | `packaging/apt/publish.sh`, run by the `apt` job |
-| Tarballs (linux musl, macOS, x86_64 and aarch64) | Written, never run | the `binaries` job |
+| Tarballs (linux musl, macOS, x86_64 and aarch64) | Built in CI, not yet released | the `binaries` job |
 | Signed `sha256sums.txt` | Written, never run | `packaging/release/sign.sh`, run by the `release` job |
-| Nix flake | Written, never built | `nix build`, checked twice by the `nix` job |
+| Nix flake | Built twice and its NixOS module VM-tested in CI | `nix build`, checked twice by the `nix` job |
 | crates.io | Blocked by `publish = false` in `Cargo.toml` | the `crate` job |
 | `.rpm` | Metadata written, needs `cargo generate-rpm` in CI | `just rpm` locally |
 | Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |

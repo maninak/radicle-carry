@@ -1,8 +1,6 @@
 {
-  # The reference reproducible build, producing the same bytes on any machine. Nothing here has
-  # been built yet: it turns on with the rest of the release pipeline when rad-carry is first
-  # published, and the first build may need the native
-  # inputs below adjusted, since the `radicle` crate pulls in C (libgit2, sqlite).
+  # The reference reproducible build, producing the same bytes on any machine. CI builds it
+  # twice and runs the NixOS module's VM test on every push to master.
   description = "Push a Radicle merge you signed on another device, from the computer that holds your key";
 
   # Pinned by revision, so two builds agree without a flake.lock
@@ -37,8 +35,7 @@
             cargoLock.lockFile = ./Cargo.lock;
 
             # The `radicle` crate's C (libgit2, sqlite) builds from source through its -sys
-            # crates, so nothing differs between hosts. TODO: confirm on the first nix build
-            # that no system library is wanted here (pkg-config, openssl, zlib).
+            # crates, so nothing differs between hosts and no system library is wanted here.
             nativeBuildInputs = [ pkgs.installShellFiles ];
 
             # The unit tests, the shared rule cases among them. `tests/two_nodes.sh` starts real
