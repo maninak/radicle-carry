@@ -133,7 +133,7 @@ If this tool is useful to you:
 
 ## License
 
-MIT OR Apache-2.0, at your option. Bundle it, fork it, repackage it, vendor it into a distribution.
+MIT OR Apache-2.0, at your option. Bundle it, fork it, repackage it, vendor it into a distribution. The Recursive font in `docs/fonts/` and embedded in `docs/how-it-works.svg` is under the SIL OFL 1.1, see `docs/recursive-OFL.txt`.
 
 ---
 

@@ -21,6 +21,11 @@ messages:
 examples:
     docs/make-examples.sh
 
+# Redraw docs/how-it-works.svg from docs/make-diagram.py, which shapes the text on the font in
+# docs/fonts/. Needs the Python packages uharfbuzz, fonttools and brotli (see CONTRIBUTING.md)
+diagram:
+    python3 docs/make-diagram.py
+
 # The CI check, so the workflow and this recipe run one script. It builds with the same flags as
 # `test`, so it reuses that build, and a temporary directory keeps docs/ untouched.
 

@@ -20,6 +20,8 @@ categories = ["command-line-utilities"]
 exclude = [
     "/.github",
     "/ci",
+    "/docs/fonts",
+    "/docs/make-diagram.py",
     "/packaging/apt",
     "/packaging/aur",
     "/packaging/debian",

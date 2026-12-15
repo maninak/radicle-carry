@@ -18,6 +18,8 @@ CI runs those on Linux, the shell checks among them out of `ci/` so that the rec
 
 The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
 
+`docs/how-it-works.svg` is generated, so change its wording in `docs/make-diagram.py` and run `just diagram`, because a hand edit breaks the equal padding the script measures. It needs three Python packages, installed into a venv and never system-wide: `python3 -m venv .venv && .venv/bin/pip install uharfbuzz fonttools brotli`, then `PATH=.venv/bin:$PATH just diagram`. `docs/fonts/recursive-latin.woff2` is Recursive 1.085, the latin subset Grove serves (sha256 `cdbacda826490eb577843163f4a384ada27bbf14c27365844f0a38c3931d0734`), under the SIL OFL 1.1 in `docs/recursive-OFL.txt`. The script and the font are left out of the release archives and the crate. The script is not part of `just check`, because the embedded font bytes depend on the installed fontTools and brotli versions, so only the picture is stable and not the file.
+
 **Every bug fix gets a test that would have caught the bug.** Prove it is not vacuous: flip what it asserts, watch it go red, put it back.
 
 ## Code
