@@ -125,7 +125,7 @@ fn merges_by(
 
 /// The user's newest Merge of each patch in `carrier`'s namespace, as heartwood keeps one
 /// Merge per author. The history of every `forgotten` carrier's ref of that patch is not looked
-/// at, so a Merge a forgotten carrier published does not land through a listed one's history.
+/// at, so a Merge a forgotten carrier published is not pushed through a listed one's history.
 ///
 /// Also returns the Merges that only the forgotten history kept out, so a Merge the user
 /// signed on a listed carrier that a forgotten one had already seen does not drop out without a
@@ -237,7 +237,7 @@ pub struct UnlistedMemo {
 /// One patch's refs as read, and the unlisted Merge found behind them.
 type Read = (Vec<(NodeId, Oid)>, Option<Carried>);
 
-/// The user's newest Merge of each patch that only namespaces in no list hold, never landed and
+/// The user's newest Merge of each patch that only namespaces in no list hold, never pushed and
 /// read only for `rad carry status` (CM-12). `known` is every listed and forgotten carrier. The
 /// history the user's own patch ref or a forgotten carrier's holds is not looked at.
 ///

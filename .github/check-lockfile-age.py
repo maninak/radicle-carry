@@ -103,7 +103,7 @@ def main():
                 file=sys.stderr,
             )
             status = 1
-        # A yank is reported and never fatal, because it lands on a lockfile that was fine when
+        # A yank is reported and never fatal, because it falls on a lockfile that was fine when
         # written and would turn an unrelated change red
         if yanked:
             print(f"::warning::{name} {version} has been yanked from crates.io")

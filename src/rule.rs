@@ -55,7 +55,7 @@ pub struct Facts<P, O> {
     pub status: Status,
     pub target: Target,
     pub patch_author: P,
-    /// The merging user, whose branch the merge lands on.
+    /// The merging user, whose branch the merge is pushed to.
     pub user: P,
     /// Every revision in the patch's order, a redacted one marked.
     pub revisions: Vec<Revision<P, O>>,
@@ -78,7 +78,7 @@ pub trait Objects<O> {
     fn is_ancestor(&self, ancestor: &O, head: &O) -> Result<bool, Self::Error>;
 }
 
-/// Why a carried merge can never land as signed.
+/// Why a carried merge can never be pushed as signed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal<O> {
     NotUser,
@@ -92,7 +92,7 @@ pub enum Refusal<O> {
     NotFastForward,
 }
 
-/// Why a carried merge that may land cannot land yet.
+/// Why a carried merge that may be pushed cannot be pushed yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
     MissingCommit,
@@ -107,8 +107,8 @@ pub enum Wait {
 /// What the rule says of a carried merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict<O> {
-    Land,
-    /// The user's branch already holds the commit, so the merge counts with nothing to land.
+    Push,
+    /// The user's branch already holds the commit, so the merge counts with nothing to push.
     Held,
     Wait(Wait),
     Refuse(Refusal<O>),
@@ -128,7 +128,7 @@ pub enum Scope {
     Followed,
 }
 
-/// The fetch before landing: the revisions it brought, or that it reached no node.
+/// The fetch before the push: the revisions it brought, or that it reached no node.
 #[derive(Debug, Clone)]
 pub enum Fetch<P, O> {
     Reached(Vec<Revision<P, O>>),
@@ -172,8 +172,9 @@ where
     }
 }
 
-/// The only revision a carried merge may land: the newest live one by the patch's author or by
-/// the merging user, as heartwood's `Patch::latest_by` for either key, whichever comes later.
+/// The only revision whose carried merge may be pushed: the newest live one by the patch's
+/// author or by the merging user, as heartwood's `Patch::latest_by` for either key, whichever
+/// comes later.
 pub fn latest_revision<'a, P: PartialEq, O>(
     revisions: &'a [Revision<P, O>],
     patch_author: &P,
@@ -241,12 +242,12 @@ where
         return Ok(Verdict::Held);
     }
     if objects.is_ancestor(base, &merge.commit)? {
-        return Ok(Verdict::Land);
+        return Ok(Verdict::Push);
     }
-    // With no branch, a push creates it with no fast-forward check (push.rs `push_ref`), so a
-    // canonical head that already holds the commit lands too
+    // With no branch, a push creates it with no fast-forward check (radicle-remote-helper push.rs,
+    // `push_ref`), so a merge whose commit the canonical head already holds is pushed too
     if facts.branch_tip.is_none() && objects.is_ancestor(&merge.commit, base)? {
-        return Ok(Verdict::Land);
+        return Ok(Verdict::Push);
     }
     Ok(Verdict::Refuse(Refusal::NotFastForward))
 }
@@ -465,7 +466,9 @@ mod case_list {
             Err(never) => match never {},
         };
         match verdict {
-            Verdict::Land => expect("land", None, None),
+            // Grove's vendored case list still names this verdict by Grove's word, kept until
+            // Grove renames it. ci/messages.sh allows this one line and that file.
+            Verdict::Push => expect("land", None, None),
             Verdict::Held => expect("held", None, None),
             Verdict::Wait(wait) => expect("wait", Some(wait.name()), None),
             Verdict::Refuse(refusal) => {

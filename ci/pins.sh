@@ -23,7 +23,7 @@ found() {
 }
 
 # The `radicle` crate is pinned to one exact release, because this program drives the node's
-# own code paths and a compatible-looking bump can change what a landing does. A requirement
+# own code paths and a compatible-looking bump can change what a push does. A requirement
 # loosened to `0.25` or `^0.25` would let `cargo update` bump it unseen, and the bump is a
 # release's decision.
 pins=$((pins + 1))
@@ -54,7 +54,7 @@ if [ "$(found 'just check +# [^|]*' CONTRIBUTING.md)" != "$recipe" ]; then
 fi
 
 # The checks, in the order the `check` recipe and the workflow's test job each run them. A check
-# only one side runs lands broken on whichever side nobody ran.
+# only one side runs is broken on whichever side nobody ran.
 pins=$((pins + 1))
 recipe_gates=$(grep -m1 '^check:' justfile | tr ' ' '\n' | sed 's/:$//' |
 	while read -r name; do
@@ -69,7 +69,7 @@ if [ -z "$recipe_gates" ] || [ -z "$workflow_gates" ]; then
 fi
 if [ "$recipe_gates" != "$workflow_gates" ]; then
 	echo "'just check' runs [$(echo "$recipe_gates" | tr '\n' ' ')] and the workflow runs" \
-		"[$(echo "$workflow_gates" | tr '\n' ' ')]. A check only one side runs lands broken" \
+		"[$(echo "$workflow_gates" | tr '\n' ' ')]. A check only one side runs is broken" \
 		"on whichever side nobody ran." | complain
 	wrong=1
 fi

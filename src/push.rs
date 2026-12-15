@@ -1,4 +1,4 @@
-//! Landing a carried merge with heartwood's own push, and CM-10's checks after it.
+//! Pushing a carried merge with heartwood's own `git push rad`, and CM-10's checks after it.
 
 use std::collections::HashSet;
 use std::fs;
@@ -19,13 +19,13 @@ use crate::error::{Context as _, Error};
 use crate::node;
 use crate::rule::Objects as _;
 
-/// What one landing did, judged after the push whatever the push reported.
+/// What one push did, judged after it whatever git reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Landing {
+pub enum AfterPush {
     /// main moved to the commit, signed, with a fresh Merge by the user of the revision.
-    Landed,
+    Pushed,
     /// main moved to the commit and is signed, but the push wrote no Merge by the user.
-    LandedWithoutMerge,
+    PushedWithoutMerge,
     /// main did not move. `push_error` is git's error when the push failed.
     NotMoved { push_error: Option<String> },
     /// main moved somewhere other than the commit and is signed there.
@@ -128,13 +128,13 @@ pub fn is_branch_signed(repo: &Repository, user: &PublicKey) -> Result<bool, Err
     Ok(signed_tip(repo, user, &branch, sigrefs)? == tip)
 }
 
-/// Lands `carried` on the user's default branch with `git push rad`, then checks what moved.
-pub fn land(
+/// Pushes `carried` to the user's default branch with `git push rad`, then checks what moved.
+pub fn push(
     profile: &Profile,
     carry_dir: &Path,
     rid: RepoId,
     carried: &Carried,
-) -> Result<Landing, Error> {
+) -> Result<AfterPush, Error> {
     let user = *profile.id();
     let repo = profile
         .storage
@@ -206,7 +206,7 @@ pub fn land(
         .context("opening the repo after the push")?;
     let after = carried::branch_tip(&repo, &user, &branch)?;
     if after == before.branch {
-        return Ok(Landing::NotMoved { push_error });
+        return Ok(AfterPush::NotMoved { push_error });
     }
     let signed = signed_tip(&repo, &user, &branch, before.sigrefs)?;
     let Some(moved) = after else {
@@ -233,7 +233,7 @@ pub fn land(
         );
     }
     if moved != carried.commit {
-        return Ok(Landing::MovedElsewhere { to: moved });
+        return Ok(AfterPush::MovedElsewhere { to: moved });
     }
     let wrote_merge = carried::wrote_merge(
         &repo,
@@ -242,17 +242,17 @@ pub fn land(
         &carried.revision,
         &before.patch_changes,
     )?;
-    Ok(signed_landing(wrote_merge, &before))
+    Ok(signed_push(wrote_merge, &before))
 }
 
 /// Names a push that moved main to the commit, signed.
-fn signed_landing(wrote_merge: bool, before: &Before) -> Landing {
+fn signed_push(wrote_merge: bool, before: &Before) -> AfterPush {
     // A push onto a canonical head that already holds the commit has an empty range, so it
     // writes no Merge, and the carrier's own Merge counts once main holds the commit
     if wrote_merge || before.is_held_by_canonical {
-        Landing::Landed
+        AfterPush::Pushed
     } else {
-        Landing::LandedWithoutMerge
+        AfterPush::PushedWithoutMerge
     }
 }
 
@@ -276,17 +276,17 @@ fn settle_unsigned(
     before: &Before,
     moved: Moved,
     is_node_running: impl FnOnce() -> bool,
-) -> Result<Landing, Error> {
+) -> Result<AfterPush, Error> {
     // Only a move this push made, from a main that was signed, is put back. Anything else may
     // be the user's own push that has not signed yet, or a move already unsigned before this
     // push, and putting it back would throw that away.
     if moved.to != moved.commit || before.branch != before.signed {
-        return Ok(Landing::LeftUnsigned {
+        return Ok(AfterPush::LeftUnsigned {
             reason: "not by this push alone from a signed main",
         });
     }
     if !is_node_running() {
-        return Ok(Landing::LeftUnsigned {
+        return Ok(AfterPush::LeftUnsigned {
             reason: "the node stopped before it could go back",
         });
     }
@@ -299,10 +299,10 @@ fn settle_unsigned(
         before.signed,
     )?;
     Ok(match restore {
-        Restore::Restored => Landing::Restored {
+        Restore::Restored => AfterPush::Restored {
             push_error: moved.push_error,
         },
-        Restore::SigrefsMoved => Landing::LeftUnsigned {
+        Restore::SigrefsMoved => AfterPush::LeftUnsigned {
             reason: "something else signed since",
         },
     })
@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn a_push_onto_a_canonical_head_holding_the_commit_lands_on_the_carrier_merge() {
+    fn a_push_onto_a_canonical_head_holding_the_commit_counts_the_carrier_merge() {
         let (_dir, signed, _moved, sigrefs) = repo();
         let no_branch = Before {
             branch: None,
@@ -466,17 +466,17 @@ mod tests {
         // A branch the push moved but wrote no Merge on stays a problem
         assert_eq!(
             [
-                signed_landing(false, &no_branch),
-                signed_landing(false, &before(signed, signed, sigrefs)),
+                signed_push(false, &no_branch),
+                signed_push(false, &before(signed, signed, sigrefs)),
             ],
-            [Landing::Landed, Landing::LandedWithoutMerge]
+            [AfterPush::Pushed, AfterPush::PushedWithoutMerge]
         );
     }
 
     #[test]
     fn a_main_this_push_alone_moved_unsigned_goes_back_to_its_signed_value() {
         let (dir, signed, moved, sigrefs) = repo();
-        let landing = settle_unsigned(
+        let outcome = settle_unsigned(
             dir.path(),
             &refs(),
             &before(signed, signed, sigrefs),
@@ -488,7 +488,7 @@ mod tests {
             || true,
         )
         .expect("the restore runs");
-        assert_eq!(landing, Landing::Restored { push_error: None });
+        assert_eq!(outcome, AfterPush::Restored { push_error: None });
         assert_eq!(git(dir.path(), &["rev-parse", MAIN]), signed.to_string());
     }
 
@@ -506,7 +506,7 @@ mod tests {
                 "moved elsewhere" => (signed, sigrefs, true),
                 _ => (signed, moved, false),
             };
-            let landing = settle_unsigned(
+            let outcome = settle_unsigned(
                 dir.path(),
                 &refs(),
                 &before(branch, signed, sigrefs),
@@ -519,8 +519,8 @@ mod tests {
             )
             .expect("the decision runs");
             assert!(
-                matches!(landing, Landing::LeftUnsigned { .. }),
-                "{case}: {landing:?}"
+                matches!(outcome, AfterPush::LeftUnsigned { .. }),
+                "{case}: {outcome:?}"
             );
             assert_eq!(
                 git(dir.path(), &["rev-parse", MAIN]),

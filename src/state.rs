@@ -58,7 +58,7 @@ pub fn log(dir: &Path, level: Level, message: &str) {
 
 /// Appends one line to the log file alone.
 pub fn record(dir: &Path, level: Level, message: &str) {
-    let line = format!("{} {} {}\n", utc(now()), tag(level), printable(message));
+    let line = format!("{}\n", log_line_at(now(), level, message));
     let append = || -> io::Result<()> {
         fs::create_dir_all(dir)?;
         OpenOptions::new()
@@ -70,6 +70,11 @@ pub fn record(dir: &Path, level: Level, message: &str) {
     if let Err(error) = append() {
         eprintln!("error: cannot write {}: {error}", log_path(dir).display());
     }
+}
+
+/// The line the log file keeps for `message` written at `secs`, without its newline.
+pub fn log_line_at(secs: u64, level: Level, message: &str) -> String {
+    format!("{} {} {}", utc(secs), tag(level), printable(message))
 }
 
 fn tag(level: Level) -> &'static str {
@@ -119,7 +124,7 @@ pub struct MergeStatus {
     /// so a recorded error never carries over to it.
     #[serde(default)]
     pub entry: Option<String>,
-    /// `waiting`, `landed`, `held` or `refused`.
+    /// `waiting`, `pushed`, `held` or `refused`.
     pub state: String,
     /// The line `rad carry status` prints for it.
     pub message: String,
@@ -132,7 +137,7 @@ pub struct MergeStatus {
     pub said: Said,
 }
 
-/// A landing that went wrong, kept until a later landing in the same repo is clean.
+/// A push that went wrong, kept until a later push in the same repo is clean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     pub rid: String,

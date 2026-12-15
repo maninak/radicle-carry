@@ -3,8 +3,8 @@
 mod carried;
 mod config;
 mod error;
-mod land;
 mod node;
+mod push;
 mod rule;
 mod run;
 mod service;
@@ -579,7 +579,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     if was_forgotten {
         println!(
             "  {}",
-            style.dim("Merges it signed while it was forgotten can land again.")
+            style.dim("Merges it signed while it was forgotten can be pushed again.")
         );
     }
     print_service_hint(style, &dir);

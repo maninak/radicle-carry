@@ -255,7 +255,7 @@ struct Row {
     fix: Option<String>,
 }
 
-/// The words of a row for a merge, or for a landing that went wrong.
+/// The words of a row for a merge, or for a push that went wrong.
 fn row_text(message: &str, said: &Said, state: &str, next_try: Option<u64>, now: u64) -> String {
     let detail = said.detail.as_deref().map(state::printable);
     let subject = said.subject.as_deref().map(state::printable);
@@ -282,7 +282,7 @@ fn row_text(message: &str, said: &Said, state: &str, next_try: Option<u64>, now:
             next.unwrap_or_default()
         )),
         (Some(subject), None) => match state {
-            "landed" => format!("{subject} landed."),
+            "pushed" => format!("{subject} pushed."),
             "held" => format!("{subject} is already on main."),
             _ => format!("{subject}."),
         },
@@ -342,14 +342,14 @@ fn merges_to_show<'a>(
     }
 }
 
-/// Whether `merge` only repeats a landing that went wrong, which the Went wrong section shows.
+/// Whether `merge` only repeats a push that went wrong, which the Went wrong section shows.
 /// A merge that waits for something else of its own still shows.
 fn is_problem_of(problems: &[Problem], merge: &MergeStatus) -> bool {
     problems.iter().any(|problem| {
         problem.rid == merge.rid
             && merge.said.subject.is_some()
             && problem.said.subject == merge.said.subject
-            && (matches!(merge.state.as_str(), "landed" | "held")
+            && (matches!(merge.state.as_str(), "pushed" | "held")
                 || merge.said.detail == problem.said.detail)
     })
 }
@@ -357,7 +357,7 @@ fn is_problem_of(problems: &[Problem], merge: &MergeStatus) -> bool {
 /// Sorts rows into the sections of the report, each one deterministic.
 struct Sections {
     waiting: Vec<(String, Row)>,
-    wont_land: Vec<(String, Row)>,
+    wont_push: Vec<(String, Row)>,
     went_wrong: Vec<(String, Row)>,
     done: Vec<(String, Row)>,
 }
@@ -369,12 +369,12 @@ fn sections(
 ) -> Sections {
     let mut sections = Sections {
         waiting: Vec::new(),
-        wont_land: Vec::new(),
+        wont_push: Vec::new(),
         went_wrong: Vec::new(),
         done: Vec::new(),
     };
     for (merge, error) in merges {
-        // A landing that went wrong shows once, under what went wrong
+        // A push that went wrong shows once, under what went wrong
         if is_problem_of(problems, merge) {
             continue;
         }
@@ -409,9 +409,9 @@ fn sections(
                 if merge.said.is_user_needed {
                     row.mark = Mark::Warn;
                 }
-                &mut sections.wont_land
+                &mut sections.wont_push
             }
-            "landed" => {
+            "pushed" => {
                 row.mark = Mark::Ok;
                 &mut sections.done
             }
@@ -438,7 +438,7 @@ fn sections(
     }
     for list in [
         &mut sections.waiting,
-        &mut sections.wont_land,
+        &mut sections.wont_push,
         &mut sections.went_wrong,
         &mut sections.done,
     ] {
@@ -486,18 +486,18 @@ fn push_section(
 fn node_block(input: &StatusInput<'_>, service: Service, is_one_block: bool, who: &str) -> Block {
     let text = match service {
         Service::Stopped { last_seen } if is_one_block => format!(
-            "Your node is stopped, so nothing lands. rad carry starts with it and last ran {}.",
+            "Your node is stopped, so nothing is pushed. rad carry starts with it and last ran {}.",
             term::ago(last_seen, input.now)
         ),
-        Service::NeverRan if is_one_block => "Your node is stopped, so nothing lands. rad carry starts with it and has not started yet."
+        Service::NeverRan if is_one_block => "Your node is stopped, so nothing is pushed. rad carry starts with it and has not started yet."
             .to_owned(),
         _ if is_one_block => {
-            "Your node is stopped, so nothing lands. rad carry starts with it.".to_owned()
+            "Your node is stopped, so nothing is pushed. rad carry starts with it.".to_owned()
         }
         Service::Running => format!(
-            "Your node is stopped, so nothing lands. rad carry is running{who} and waits for it."
+            "Your node is stopped, so nothing is pushed. rad carry is running{who} and waits for it."
         ),
-        _ => "Your node is stopped, so nothing lands.".to_owned(),
+        _ => "Your node is stopped, so nothing is pushed.".to_owned(),
     };
     Block {
         mark: Mark::Fail,
@@ -550,7 +550,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     let sections = sections(&merges, problems, input.now);
     let width = [
         &sections.waiting,
-        &sections.wont_land,
+        &sections.wont_push,
         &sections.went_wrong,
         &sections.done,
     ]
@@ -575,7 +575,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     let head = if is_first_run {
         None
     } else if input.is_node_down {
-        // The node comes first, because nothing lands and nothing can start before it runs
+        // The node comes first, because nothing is pushed and nothing can start before it runs
         if is_service_down && !is_one_block {
             blocks.push(service_block(input, service, &who));
         }
@@ -607,14 +607,14 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     if !has_carriers && !is_first_run {
         blocks.push(Block {
             mark: Mark::Warn,
-            text: "No carrier node is listed, so nothing lands.".to_owned(),
+            text: "No carrier node is listed, so nothing is pushed.".to_owned(),
             notes: Vec::new(),
             commands: vec![carry_command(input.unit, "add <NID> --name <name>")],
         });
     }
     let rows = [
         &sections.waiting,
-        &sections.wont_land,
+        &sections.wont_push,
         &sections.went_wrong,
         &sections.done,
     ]
@@ -648,7 +648,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             step += 1;
             let command = node_fix(input.unit);
             lines.push(format!(
-                "  {step}. Start your node, so rad carry has a node to land in."
+                "  {step}. Start your node, so rad carry has a node to push through."
             ));
             lines.push(format!("       {}", style.command(command)));
             shown.push(command.to_owned());
@@ -702,16 +702,16 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     push_section(
         &mut lines,
         style,
-        "Won't land",
+        "Won't be pushed",
         None,
-        &sections.wont_land,
+        &sections.wont_push,
         width,
     );
     push_section(
         &mut lines,
         style,
         "Went wrong",
-        Some("Each stays until the next clean landing in that repository."),
+        Some("Each stays until the next clean push in that repository."),
         &sections.went_wrong,
         width,
     );
@@ -770,7 +770,7 @@ pub fn list(style: Style, unit: Unit, carriers: &[Listed<'_>], now: u64) -> Vec<
         .collect()
 }
 
-/// A log line as `log` shows it. The file keeps `2026-12-10 15:34 UTC info Landed ...`, and
+/// A log line as `log` shows it. The file keeps `2026-12-10 15:34 UTC info Pushed ...`, and
 /// the display swaps the level word for a mark. A line it cannot read prints as it is.
 pub fn log_line(style: Style, line: &str) -> String {
     let parsed = line
@@ -783,7 +783,7 @@ pub fn log_line(style: Style, line: &str) -> String {
     let message = state::printable(message);
     let (mark, text) = if tag == "error" {
         (style.fail_mark(), message)
-    } else if message.starts_with("Landed ") {
+    } else if message.starts_with("Pushed ") {
         (style.ok_mark(), message)
     } else {
         (" ".to_owned(), message)
@@ -1027,7 +1027,7 @@ mod tests {
         assert!(!text.contains("rad carry is not running"), "{text}");
         assert!(
             text.starts_with(
-                "✗ Your node is stopped, so nothing lands. rad carry starts with it and last ran"
+                "✗ Your node is stopped, so nothing is pushed. rad carry starts with it and last ran"
             ),
             "{text}"
         );
@@ -1069,14 +1069,14 @@ mod tests {
             "waiting",
             said(
                 "R1 \"x\" from Pixel",
-                "Ready to land once rad carry runs and fetches",
+                "Ready to push once rad carry runs and fetches",
             ),
         )];
         let carriers = ["Pixel".to_owned()];
         let mut stopped = input(Some(&status), &stored, &carriers);
         stopped.now = 1_000 + 4 * state::HEARTBEAT.as_secs();
         let text = status_of(&stopped).lines.join("\n");
-        assert!(text.contains("Ready to land once rad carry runs and fetches."));
+        assert!(text.contains("Ready to push once rad carry runs and fetches."));
         assert!(!text.contains("Waiting for a fetch"));
         assert!(text.contains("Last error, when rad carry last ran: push refused"));
     }
@@ -1098,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn a_landing_that_went_wrong_shows_once_and_keeps_the_service_verdict_red() {
+    fn a_push_that_went_wrong_shows_once_and_keeps_the_service_verdict_red() {
         let subject = "R1 \"x\" from Pixel";
         let problem_said = said(
             subject,
@@ -1109,10 +1109,10 @@ mod tests {
             message: "log words".to_owned(),
             said: problem_said.clone(),
         };
-        let mut landed = merge("landed", problem_said);
-        landed.said.detail = None;
-        landed.said.subject = Some(subject.to_owned());
-        let status = running(vec![landed], vec![problem]);
+        let mut pushed = merge("pushed", problem_said);
+        pushed.said.detail = None;
+        pushed.said.subject = Some(subject.to_owned());
+        let status = running(vec![pushed], vec![problem]);
         let carriers = ["Pixel".to_owned()];
         let report = status_of(&input(Some(&status), &[], &carriers));
         let text = report.lines.join("\n");
@@ -1180,8 +1180,8 @@ mod tests {
         assert_eq!(rows[0], "Pixel  added 3 days ago  z6Mka");
         assert_eq!(rows[1], "Phone  added 3 days ago  z6Mkb");
         assert_eq!(
-            log_line(Style::PLAIN, "2026-12-10 15:34 UTC info Landed R1 of x"),
-            "2026-12-10 15:34 UTC ✓ Landed R1 of x"
+            log_line(Style::PLAIN, "2026-12-10 15:34 UTC info Pushed R1 of x"),
+            "2026-12-10 15:34 UTC ✓ Pushed R1 of x"
         );
         assert_eq!(
             log_line(Style::PLAIN, "2026-12-10 15:36 UTC error boom"),

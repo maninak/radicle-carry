@@ -24,6 +24,10 @@ impl Style {
     /// No colour, for tests that compare text.
     pub const PLAIN: Style = Style { uses_colour: false };
 
+    /// Colour on, for the README's example output, which `docs/make-examples.sh` draws.
+    #[cfg(test)]
+    pub const COLOUR: Style = Style { uses_colour: true };
+
     /// The style for what goes to stdout.
     pub fn for_stdout_from_env() -> Self {
         Self::from_env(io::stdout().is_terminal())

@@ -25,7 +25,7 @@ pub fn not_running(unit: Unit) -> String {
     }
 }
 
-/// How long one fetch before landing may take per node.
+/// How long one fetch before the push may take per node.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The node, if its control socket answers a status call.
@@ -60,7 +60,7 @@ pub fn seeding(profile: &Profile, rid: &RepoId) -> Result<Seeding, Error> {
     })
 }
 
-/// What the fetch before landing reached.
+/// What the fetch before the push reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
     /// At least one connected seed answered.

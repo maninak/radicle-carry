@@ -17,14 +17,14 @@ use radicle::storage::{ReadRepository as _, ReadStorage as _};
 use crate::carried::{self, Carried};
 use crate::config::{self, Carrier};
 use crate::error::Error;
-use crate::land::{self, Landing};
 use crate::node::{self, Fetched, Seeding};
+use crate::push::{self, AfterPush};
 use crate::rule::{self, Fetch, Listing, Refusal, Verdict, Wait};
 use crate::service::{self, Unit};
 use crate::state::{self, Level, MergeStatus, Problem, Said};
 use crate::view;
 
-/// The waits before each retry of a merge that cannot land yet, the last repeating.
+/// The waits before each retry of a merge that cannot be pushed yet, the last repeating.
 const BACKOFF: [Duration; 6] = [
     Duration::from_secs(30),
     Duration::from_secs(60),
@@ -63,7 +63,7 @@ struct Key {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
     Waiting,
-    Landed,
+    Pushed,
     Held,
     Refused,
     /// The patch is merged, so the merge needs no word in the log or the status.
@@ -75,7 +75,7 @@ impl State {
     fn name(&self) -> &'static str {
         match self {
             State::Waiting => "waiting",
-            State::Landed => "landed",
+            State::Pushed => "pushed",
             State::Held => "held",
             State::Refused => "refused",
             State::Done => "done",
@@ -104,10 +104,10 @@ struct Service {
     unit: Unit,
     is_node_running: bool,
     tracked: BTreeMap<Key, Tracked>,
-    /// The status line of each merge only an unlisted node carries, never landed (CM-12).
+    /// The status line of each merge only an unlisted node carries, never pushed (CM-12).
     unlisted: BTreeMap<Key, Unlisted>,
     unlisted_memo: HashMap<RepoId, carried::UnlistedMemo>,
-    /// Landings that went wrong, kept until a later landing in that repo is clean, and across
+    /// Pushes that went wrong, kept until a later push in that repo is clean, and across
     /// restarts through the status file.
     problems: Vec<Problem>,
 }
@@ -207,7 +207,7 @@ fn no_key_line(fix: view::KeyFix, error: &str) -> String {
         view::KeyFix::Command(command) => format!("Run {command}"),
         view::KeyFix::Instruction(step) => step.to_owned(),
     };
-    format!("The key cannot sign yet, so nothing lands. {step}. ({error})")
+    format!("The key cannot sign yet, so nothing is pushed. {step}. ({error})")
 }
 
 /// Forwards the node's events, and says when the node comes and goes.
@@ -363,7 +363,7 @@ impl Service {
         }
     }
 
-    /// Judges one carried merge and lands it when the rule says so. A merge waiting on its
+    /// Judges one carried merge and pushes it when the rule says so. A merge waiting on its
     /// backoff fetches nothing until the retry falls due or an event resets it (CM-14).
     fn judge(&mut self, key: Key, carried: Carried, carrier: &Carrier, reset: bool) {
         // A newer Merge of the same patch replaces the tracked one and starts it afresh
@@ -379,7 +379,7 @@ impl Service {
             .and_then(|tracked| tracked.retry)
             .map_or(0, |(step, _)| if reset { 0 } else { step + 1 });
 
-        // Judged from storage even while the node is stopped, so a landed or refused merge
+        // Judged from storage even while the node is stopped, so a pushed or refused merge
         // reads as such. Only the fetch and the write need the node, and they ask it.
         let Some(outcome) = self.attempt(&key, &carried, carrier, is_due) else {
             // A due merge that no longer evaluates, or whose repo is no longer seeded, is
@@ -410,7 +410,7 @@ impl Service {
         }
         let rid = key.rid.to_string();
         let problems = self.problems.len();
-        match outcome.landing {
+        match outcome.mark {
             Mark::Clean => self.problems.retain(|problem| problem.rid != rid),
             Mark::Problem => {
                 let problem = Problem {
@@ -496,7 +496,7 @@ impl Service {
             rule::judge_carried(Listing::Listed, scope, fetch, facts, objects)
         });
         match verdict {
-            Ok(Verdict::Land) => Some(self.land(rid, carried, &name)),
+            Ok(Verdict::Push) => Some(self.push(rid, carried, &name)),
             Ok(Verdict::Wait(wait)) => Some(wait_outcome(
                 wait,
                 &name,
@@ -510,7 +510,7 @@ impl Service {
         }
     }
 
-    fn land(&self, rid: RepoId, carried: &Carried, name: &Name) -> Outcome {
+    fn push(&self, rid: RepoId, carried: &Carried, name: &Name) -> Outcome {
         if let Err(error) = self.profile.signer() {
             let (line, said) =
                 match view::key_fix(self.unit, service::key_problem_from_env(&self.profile)) {
@@ -554,23 +554,15 @@ impl Service {
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         }
         // Logged before the push, so a stop part way through still leaves a record of it
-        state::log(&self.dir, Level::Info, &format!("Pushing {name}"));
-        let landing = match land::land(&self.profile, &self.dir, rid, carried) {
-            Ok(landing) => landing,
+        state::log(&self.dir, Level::Info, &pushing_message(name));
+        let pushed = match push::push(&self.profile, &self.dir, rid, carried) {
+            Ok(pushed) => pushed,
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         };
-        match landing {
-            Landing::Landed => Outcome {
-                state: State::Landed,
-                level: Level::Info,
-                message: format!("Landed {name}"),
-                said: subject_only(name),
-                error: None,
-                retry: Retry::No,
-                landing: Mark::Clean,
-            },
-            Landing::LandedWithoutMerge => Outcome {
-                state: State::Landed,
+        match pushed {
+            AfterPush::Pushed => Outcome::pushed(name),
+            AfterPush::PushedWithoutMerge => Outcome {
+                state: State::Pushed,
                 level: Level::Error,
                 message: format!(
                     "{name}: main moved to the revision's head but no Merge by this node's key was written"
@@ -582,18 +574,18 @@ impl Service {
                 ),
                 error: None,
                 retry: Retry::No,
-                landing: Mark::Problem,
+                mark: Mark::Problem,
             },
-            Landing::NotMoved { push_error } => Outcome {
+            AfterPush::NotMoved { push_error } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
                 message: format!("{name}: the push did not move main"),
                 said: said(name, "The push did not move main", None),
                 error: push_error,
                 retry: Retry::Backoff,
-                landing: Mark::None,
+                mark: Mark::None,
             },
-            Landing::Restored { push_error } => Outcome {
+            AfterPush::Restored { push_error } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
                 message: format!(
@@ -606,9 +598,9 @@ impl Service {
                 ),
                 error: push_error,
                 retry: Retry::Backoff,
-                landing: Mark::None,
+                mark: Mark::None,
             },
-            Landing::LeftUnsigned { reason } => Outcome {
+            AfterPush::LeftUnsigned { reason } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
                 message: format!("{name}: main moved unsigned and {reason}, left as is"),
@@ -619,9 +611,9 @@ impl Service {
                 ),
                 error: None,
                 retry: Retry::No,
-                landing: Mark::Problem,
+                mark: Mark::Problem,
             },
-            Landing::MovedElsewhere { to } => Outcome {
+            AfterPush::MovedElsewhere { to } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
                 message: format!("{name}: the push moved main to {to}, not to the merge's commit"),
@@ -632,7 +624,7 @@ impl Service {
                 ),
                 error: None,
                 retry: Retry::No,
-                landing: Mark::Problem,
+                mark: Mark::Problem,
             },
         }
     }
@@ -808,7 +800,7 @@ fn held_back_outcome(
             repo_name,
             subject: None,
             detail: Some(format!(
-                "A merge of patch {} from {} is held back, because a forgotten carrier's history holds it. If you made this merge, sign it again on a listed carrier to land it",
+                "A merge of patch {} from {} is held back, because a forgotten carrier's history holds it. If you made this merge, sign it again on a listed carrier to push it",
                 &patch.to_string()[..8],
                 who(carrier).short
             )),
@@ -817,13 +809,13 @@ fn held_back_outcome(
         },
         error: None,
         retry: Retry::No,
-        landing: Mark::None,
+        mark: Mark::None,
     }
 }
 
 fn held_back_message(carrier: &Carrier, patch: PatchId, rid: RepoId) -> String {
     format!(
-        "{}: a Merge of patch {} in {rid} is held back, because a forgotten carrier's history holds it. If you signed it on a listed carrier, sign it again there to land it.",
+        "{}: a Merge of patch {} in {rid} is held back, because a forgotten carrier's history holds it. If you signed it on a listed carrier, sign it again there to push it.",
         who(carrier).log,
         &patch.to_string()[..8],
     )
@@ -835,7 +827,7 @@ enum Local {
     Drop,
     /// Settled, or failed to read.
     Settled(Outcome),
-    /// Could still land, once a fetch and the scope allow.
+    /// Could still be pushed, once a fetch and the scope allow.
     Open {
         scope: rule::Scope,
         name: Name,
@@ -858,12 +850,12 @@ fn judge_local(profile: &Profile, unit: Unit, rid: RepoId, carried: &Carried, wh
         Err(err) => return Local::Settled(Outcome::error(None, &err, Retry::Backoff)),
     };
     let name = name(&about, unit, rid, who);
-    // Judging on the local view first spares a fetch for a merge that cannot land anyway,
+    // Judging on the local view first spares a fetch for a merge that cannot be pushed anyway,
     // and lets a merged one read as done. A stale view under scope followed lacks only
-    // newer facts, so what it settles holds, and what it would land waits on the scope.
+    // newer facts, so what it settles holds, and what it would push waits on the scope.
     // A missing base waits on the fetch too, as it may bring the canonical head
     match verdict(profile, rid, |objects| rule::judge(&facts, objects)) {
-        Ok(verdict @ (Verdict::Land | Verdict::Wait(Wait::MissingCommit | Wait::NoBase))) => {
+        Ok(verdict @ (Verdict::Push | Verdict::Wait(Wait::MissingCommit | Wait::NoBase))) => {
             Local::Open {
                 scope,
                 name,
@@ -938,11 +930,11 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
                         canonical_error.as_deref(),
                         None,
                     ),
-                    // Storage alone says it could land. The service still fetches first, and
+                    // Storage alone says it could be pushed. The service still fetches first, and
                     // that may find a newer revision or no node to fetch from.
                     (None, _) => Outcome::wait(
-                        format!("{name}: ready to land once rad carry runs and fetches"),
-                        said(&name, "Ready to land once rad carry runs and fetches", None),
+                        format!("{name}: ready to push once rad carry runs and fetches"),
+                        said(&name, "Ready to push once rad carry runs and fetches", None),
                         None,
                         Retry::Backoff,
                     ),
@@ -966,7 +958,7 @@ pub fn stored_merges(profile: &Profile, unit: Unit, errors: &mut Vec<String>) ->
 }
 
 /// The log line and the status's words for a merge only an unlisted node carries, `None` when
-/// it would not land from a listed one either. It reads storage only: no fetch, no write.
+/// it would not be pushed from a listed one either. It reads storage only: no fetch, no write.
 fn unlisted_line(
     profile: &Profile,
     unit: Unit,
@@ -1001,7 +993,7 @@ fn unlisted_line(
         Err(err) => return failed(&err),
     };
     match verdict(profile, rid, |objects| rule::judge(&facts, objects)) {
-        Ok(Verdict::Land | Verdict::Wait(Wait::MissingCommit | Wait::NoBase)) => {}
+        Ok(Verdict::Push | Verdict::Wait(Wait::MissingCommit | Wait::NoBase)) => {}
         Ok(_) => return None,
         Err(err) => return failed(&err),
     }
@@ -1045,7 +1037,7 @@ fn held(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcom
         .storage
         .repository(rid)
         .map_err(|err| Error::msg("opening the repo", err.to_string()))
-        .and_then(|repo| land::is_branch_signed(&repo, profile.id()));
+        .and_then(|repo| push::is_branch_signed(&repo, profile.id()));
     match is_signed {
         Ok(true) => Outcome::settled(&Verdict::Held, name, rid, carrier),
         Ok(false) => Outcome {
@@ -1061,7 +1053,7 @@ fn held(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcom
             ),
             error: None,
             retry: Retry::No,
-            landing: Mark::None,
+            mark: Mark::None,
         },
         Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
     }
@@ -1073,13 +1065,13 @@ enum Retry {
     No,
 }
 
-/// What a landing leaves in the status beyond its own merge's line.
+/// What a push leaves in the status beyond its own merge's line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark {
     None,
-    /// A clean landing, which clears the repo's problems.
+    /// A clean push, which clears the repo's problems.
     Clean,
-    /// A landing that went wrong, which stays until a clean one in the same repo.
+    /// A push that went wrong, which stays until a clean one in the same repo.
     Problem,
 }
 
@@ -1092,7 +1084,7 @@ struct Outcome {
     said: Said,
     error: Option<String>,
     retry: Retry,
-    landing: Mark,
+    mark: Mark,
 }
 
 impl Outcome {
@@ -1104,7 +1096,20 @@ impl Outcome {
             said,
             error,
             retry,
-            landing: Mark::None,
+            mark: Mark::None,
+        }
+    }
+
+    /// The push went through and the patch is merged.
+    fn pushed(name: &Name) -> Self {
+        Self {
+            state: State::Pushed,
+            level: Level::Info,
+            message: pushed_message(name),
+            said: subject_only(name),
+            error: None,
+            retry: Retry::No,
+            mark: Mark::Clean,
         }
     }
 
@@ -1117,7 +1122,7 @@ impl Outcome {
             said: said(name, "Waiting for your node, which is stopped", None),
             error: None,
             retry: Retry::No,
-            landing: Mark::None,
+            mark: Mark::None,
         }
     }
 
@@ -1135,7 +1140,7 @@ impl Outcome {
             },
             error: Some(err.to_string()),
             retry,
-            landing: Mark::None,
+            mark: Mark::None,
         }
     }
 
@@ -1152,7 +1157,7 @@ impl Outcome {
             Verdict::Refuse(refusal) => (
                 State::Refused,
                 format!(
-                    "{name}: won't land ({}), {}",
+                    "{name}: won't be pushed ({}), {}",
                     refusal.name(),
                     refusal_message(refusal)
                 ),
@@ -1162,10 +1167,10 @@ impl Outcome {
                     ..said(name, &refusal_detail(refusal), None)
                 },
             ),
-            Verdict::Land => (
+            Verdict::Push => (
                 State::Waiting,
-                format!("{name}: can land"),
-                said(name, "Ready to land", None),
+                format!("{name}: can be pushed"),
+                said(name, "Ready to push", None),
             ),
             Verdict::Wait(wait) => (
                 State::Waiting,
@@ -1180,7 +1185,7 @@ impl Outcome {
             said,
             error: None,
             retry: Retry::No,
-            landing: Mark::None,
+            mark: Mark::None,
         }
     }
 }
@@ -1225,7 +1230,7 @@ fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
     let title = state::printable(&about.title);
     Name {
         unit,
-        log: format!("{revision} of {title} in {rid} from {}", who.log),
+        log: format!("{revision} of \"{title}\" in {rid} from {}", who.log),
         row: format!("{revision} \"{title}\" from {}", who.short),
         repo: about.repo.as_deref().map(state::printable),
     }
@@ -1251,7 +1256,7 @@ fn said(name: &Name, detail: &str, fix: Option<&str>) -> Said {
 }
 
 /// What the status says of a merge that has no more to say than its own name, which its state
-/// completes (`landed`, `is already on main`).
+/// completes (`pushed`, `is already on main`).
 fn subject_only(name: &Name) -> Said {
     Said {
         repo_name: name.repo.clone(),
@@ -1286,7 +1291,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, carrier: &NodeId) -> Said {
             ..said(
                 name,
                 &format!(
-                    "It lands only from a carrier you listed. If node {carrier} is your carrier, list it"
+                    "It pushes only merges from a carrier you listed. If node {carrier} is your carrier, list it"
                 ),
                 Some(&view::carry_command(name.unit, "add <NID> --name <name>")),
             )
@@ -1294,10 +1299,19 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, carrier: &NodeId) -> Said {
     }
 }
 
+/// The log line written before the push, so a stop part way through still leaves a record.
+fn pushing_message(name: &Name) -> String {
+    format!("Pushing {name}")
+}
+
+fn pushed_message(name: &Name) -> String {
+    format!("Pushed {name}")
+}
+
 fn wait_message(name: &Name, wait: Wait, rid: RepoId) -> String {
     match wait {
         Wait::ScopeFollowed => format!(
-            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `{}` to let rad carry land merges here.",
+            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `{}` to let rad carry push merges here.",
             view::rad_command(name.unit, &format!("seed {rid} --scope all"))
         ),
         Wait::NoFetch => "waiting for a fetch".to_owned(),
@@ -1307,7 +1321,7 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId) -> String {
         ),
         Wait::UnlistedCarrier => {
             format!(
-                "it lands only from a carrier listed with `{}`",
+                "it pushes only merges from a carrier listed with `{}`",
                 view::carry_command(name.unit, "add <NID>")
             )
         }
@@ -1344,6 +1358,7 @@ fn refusal_message(refusal: &Refusal<Oid>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::term::Style;
 
     #[test]
     fn the_start_line_for_a_key_that_cannot_sign_carries_its_fix_and_cause() {
@@ -1374,5 +1389,111 @@ mod tests {
         let list = wait_message(&name, Wait::UnlistedCarrier, rid);
         assert!(list.contains("`sudo rad-carry-system add <NID>`"), "{list}");
         assert!(node::not_running(Unit::System).contains("sudo systemctl start radicle-node"));
+    }
+
+    /// Prints the README's two examples in colour, each after a `$ rad carry ...` prompt line
+    /// and a `=== name` marker line (and a `=== end` after the last), for `docs/make-examples.sh`,
+    /// which runs it with `--ignored --nocapture` and splits the output. The words come from the
+    /// same functions the service builds its log lines and status rows with, so a wording change
+    /// there changes the example and `just examples-check` fails until it is redrawn.
+    #[test]
+    #[ignore = "prints the README examples for docs/make-examples.sh"]
+    fn print_the_readme_examples_in_colour() {
+        let style = Style::COLOUR;
+        let rid: RepoId = "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ"
+            .parse()
+            .expect("a valid repository id");
+        let carrier = Carrier {
+            nid: NodeId::from(radicle::crypto::PublicKey::from([7; 32])),
+            name: "chrome-phone".to_owned(),
+            added: 0,
+            was_followed_before: false,
+        };
+        let who = who(&carrier);
+        let named = |revision: usize, title: &str| {
+            let about = carried::About {
+                title: title.to_owned(),
+                repo: Some("field-notes".to_owned()),
+                revision: Some(revision),
+                canonical_error: None,
+            };
+            name(&about, Unit::AtLogin, rid, &who)
+        };
+        let waiting_name = named(1, "Add a --json flag to rad ls");
+        let pushed_name = named(2, "Retry the fetch on timeout");
+        let refused_name = named(3, "Bump the fetch timeout");
+        let waiting = wait_outcome(
+            Wait::MissingCommit,
+            &waiting_name,
+            rid,
+            &carrier.nid,
+            None,
+            None,
+        );
+        let pushed = Outcome::pushed(&pushed_name);
+        let refused = Outcome::settled(
+            &Verdict::Refuse(Refusal::NotFastForward),
+            &refused_name,
+            rid,
+            &carrier.nid,
+        );
+
+        let row = |patch: &str, outcome: &Outcome, next_try: Option<u64>| MergeStatus {
+            rid: rid.to_string(),
+            patch: patch.to_owned(),
+            carrier: carrier.nid.to_string(),
+            entry: Some("e1".to_owned()),
+            state: outcome.state.name().to_owned(),
+            message: outcome.message.clone(),
+            next_try,
+            last_error: outcome.error.clone(),
+            said: outcome.said.clone(),
+        };
+        let now = 1_796_980_200;
+        let running = state::Status {
+            updated: now,
+            is_node_running: true,
+            problems: Vec::new(),
+            merges: vec![
+                row("p1", &waiting, Some(now + 120)),
+                row("p3", &refused, None),
+                row("p2", &pushed, None),
+            ],
+        };
+        let carriers = [carrier.name.clone()];
+        let report = view::status(
+            style,
+            &view::StatusInput {
+                status: Some(&running),
+                now,
+                stored: &[],
+                carriers: &carriers,
+                unit: Unit::AtLogin,
+                is_node_down: false,
+                has_key: true,
+                key_problem: view::KeyProblem::Absent,
+                errors: &[],
+            },
+        );
+        println!("=== status");
+        println!("$ rad carry status");
+        for line in &report.lines {
+            println!("{line}");
+        }
+
+        // What the service writes, in the order it writes it, two minutes apart
+        let file = [
+            (0, waiting.level, waiting.message.clone()),
+            (120, Level::Info, pushing_message(&pushed_name)),
+            (121, pushed.level, pushed.message.clone()),
+            (240, refused.level, refused.message.clone()),
+        ];
+        println!("=== log");
+        println!("$ rad carry log");
+        for (after, level, message) in &file {
+            let line = state::log_line_at(now - 5 * 60 + after, *level, message);
+            println!("{}", view::log_line(style, &line));
+        }
+        println!("=== end");
     }
 }

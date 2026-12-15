@@ -6,7 +6,7 @@
 # here has run, and it is run by no job until then.
 #
 # The repository is shared with radicle-backup, and each publish rebuilds the indexes from the
-# whole pool, pulled down first, so the two packages coexist. The landing page below is written
+# whole pool, pulled down first, so the two packages coexist. The index page below is written
 # whole by whichever repository publishes last, so it is kept word for word the same as
 # radicle-backup's, rather than naming this package. TODO: when both ship, list both packages
 # on that page, in both copies of this script at once.
