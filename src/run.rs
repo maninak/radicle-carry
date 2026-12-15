@@ -559,17 +559,20 @@ impl Service {
             Ok(pushed) => pushed,
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         };
+        let branch = &name.branch;
         match pushed {
             AfterPush::Pushed => Outcome::pushed(name),
             AfterPush::PushedWithoutMerge => Outcome {
                 state: State::Pushed,
                 level: Level::Error,
                 message: format!(
-                    "{name}: main moved to the revision's head but no Merge by this node's key was written"
+                    "{name}: the {branch} branch moved to the revision's head but no Merge by this node's key was written"
                 ),
                 said: said(
                     name,
-                    "Main moved to the revision's head, but no Merge by this node's key was written",
+                    &format!(
+                        "The {branch} branch moved to the revision's head, but no Merge by this node's key was written"
+                    ),
                     None,
                 ),
                 error: None,
@@ -579,8 +582,12 @@ impl Service {
             AfterPush::NotMoved { push_error } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
-                message: format!("{name}: the push did not move main"),
-                said: said(name, "The push did not move main", None),
+                message: format!("{name}: the push did not move the {branch} branch"),
+                said: said(
+                    name,
+                    &format!("The push did not move the {branch} branch"),
+                    None,
+                ),
                 error: push_error,
                 retry: Retry::Backoff,
                 mark: Mark::None,
@@ -589,11 +596,13 @@ impl Service {
                 state: State::Waiting,
                 level: Level::Error,
                 message: format!(
-                    "{name}: main moved unsigned, so it was put back to its signed value"
+                    "{name}: the {branch} branch moved unsigned, so it was put back to its signed value"
                 ),
                 said: said(
                     name,
-                    "Main moved without a signature, so it was put back to its signed value",
+                    &format!(
+                        "The {branch} branch moved without a signature, so it was put back to its signed value"
+                    ),
                     None,
                 ),
                 error: push_error,
@@ -603,10 +612,14 @@ impl Service {
             AfterPush::LeftUnsigned { reason } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
-                message: format!("{name}: main moved unsigned and {reason}, left as is"),
+                message: format!(
+                    "{name}: the {branch} branch moved unsigned and {reason}, left as is"
+                ),
                 said: said(
                     name,
-                    &format!("Main moved without a signature and {reason}, so it was left as is"),
+                    &format!(
+                        "The {branch} branch moved without a signature and {reason}, so it was left as is"
+                    ),
                     None,
                 ),
                 error: None,
@@ -616,10 +629,14 @@ impl Service {
             AfterPush::MovedElsewhere { to } => Outcome {
                 state: State::Waiting,
                 level: Level::Error,
-                message: format!("{name}: the push moved main to {to}, not to the merge's commit"),
+                message: format!(
+                    "{name}: the push moved the {branch} branch to {to}, not to the merge's commit"
+                ),
                 said: said(
                     name,
-                    &format!("The push moved main to {to}, not to the merge's commit"),
+                    &format!(
+                        "The push moved the {branch} branch to {to}, not to the merge's commit"
+                    ),
                     None,
                 ),
                 error: None,
@@ -1029,26 +1046,29 @@ fn verdict(
     judge(&carried::Objects(&repo))
 }
 
-/// Main holds the commit. That is settled only if the user's signed refs say so too,
-/// because a push stopped half way, or a restore the node's stop prevented, leaves main
-/// moved unsigned, and the next Radicle write would sign it with nobody choosing it.
+/// The default branch holds the commit. That is settled only if the user's signed refs say so
+/// too, because a push stopped half way, or a restore the node's stop prevented, leaves the
+/// branch moved unsigned, and the next Radicle write would sign it with nobody choosing it.
 fn held(profile: &Profile, rid: RepoId, name: &Name, carrier: &NodeId) -> Outcome {
     let is_signed = profile
         .storage
         .repository(rid)
         .map_err(|err| Error::msg("opening the repo", err.to_string()))
         .and_then(|repo| push::is_branch_signed(&repo, profile.id()));
+    let branch = &name.branch;
     match is_signed {
         Ok(true) => Outcome::settled(&Verdict::Held, name, rid, carrier),
         Ok(false) => Outcome {
             state: State::Waiting,
             level: Level::Error,
             message: format!(
-                "{name}: main holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs main as it is."
+                "{name}: the {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs the branch as it is."
             ),
             said: said(
                 name,
-                "Main holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs main as it is",
+                &format!(
+                    "The {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs the branch as it is"
+                ),
                 None,
             ),
             error: None,
@@ -1148,7 +1168,7 @@ impl Outcome {
         let (state, message, said) = match verdict {
             Verdict::Held => (
                 State::Held,
-                format!("{name}: main already holds it"),
+                format!("{name}: already up to date"),
                 subject_only(name),
             ),
             Verdict::Refuse(Refusal::Merged) => {
@@ -1159,12 +1179,12 @@ impl Outcome {
                 format!(
                     "{name}: won't be pushed ({}), {}",
                     refusal.name(),
-                    refusal_message(refusal)
+                    refusal_message(refusal, &name.branch)
                 ),
                 Said {
                     // Only the user can change what the key may do
                     is_user_needed: matches!(refusal, Refusal::NotAllowed),
-                    ..said(name, &refusal_detail(refusal), None)
+                    ..said(name, &refusal_detail(refusal, &name.branch), None)
                 },
             ),
             Verdict::Push => (
@@ -1214,6 +1234,8 @@ struct Name {
     /// `R1 "title" from Pixel`, for the status.
     row: String,
     repo: Option<String>,
+    /// The repo's default branch, as its identity names it.
+    branch: String,
 }
 
 impl std::fmt::Display for Name {
@@ -1233,6 +1255,7 @@ fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
         log: format!("{revision} of \"{title}\" in {rid} from {}", who.log),
         row: format!("{revision} \"{title}\" from {}", who.short),
         repo: about.repo.as_deref().map(state::printable),
+        branch: state::printable(&about.branch),
     }
 }
 
@@ -1256,7 +1279,7 @@ fn said(name: &Name, detail: &str, fix: Option<&str>) -> Said {
 }
 
 /// What the status says of a merge that has no more to say than its own name, which its state
-/// completes (`pushed`, `is already on main`).
+/// completes (`pushed`, `is already up to date`).
 fn subject_only(name: &Name) -> Said {
     Said {
         repo_name: name.repo.clone(),
@@ -1329,7 +1352,7 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId) -> String {
 }
 
 /// What the status says of a refusal. The newer revision shows as the short commit id.
-fn refusal_detail(refusal: &Refusal<Oid>) -> String {
+fn refusal_detail(refusal: &Refusal<Oid>, branch: &str) -> String {
     match refusal {
         Refusal::NewerRevision(newer) => {
             format!(
@@ -1337,11 +1360,11 @@ fn refusal_detail(refusal: &Refusal<Oid>) -> String {
                 &newer.to_string()[..7]
             )
         }
-        other => refusal_message(other),
+        other => refusal_message(other, branch),
     }
 }
 
-fn refusal_message(refusal: &Refusal<Oid>) -> String {
+fn refusal_message(refusal: &Refusal<Oid>, branch: &str) -> String {
     match refusal {
         Refusal::NotUser => "another key signed it".to_owned(),
         Refusal::Archived => "the patch is archived".to_owned(),
@@ -1351,7 +1374,7 @@ fn refusal_message(refusal: &Refusal<Oid>) -> String {
         Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),
         Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
         Refusal::NotAllowed => "this key is not allowed to move the default branch".to_owned(),
-        Refusal::NotFastForward => "main moved past the patch's base".to_owned(),
+        Refusal::NotFastForward => format!("the {branch} branch moved past the patch's base"),
     }
 }
 
@@ -1383,6 +1406,7 @@ mod tests {
             log: "log".to_owned(),
             row: "row".to_owned(),
             repo: None,
+            branch: "main".to_owned(),
         };
         let seed = wait_message(&name, Wait::ScopeFollowed, rid);
         assert!(seed.contains("`sudo rad-system seed "), "{seed}");
@@ -1416,6 +1440,7 @@ mod tests {
                 repo: Some("field-notes".to_owned()),
                 revision: Some(revision),
                 canonical_error: None,
+                branch: "main".to_owned(),
             };
             name(&about, Unit::AtLogin, rid, &who)
         };

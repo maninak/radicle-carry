@@ -283,7 +283,7 @@ fn row_text(message: &str, said: &Said, state: &str, next_try: Option<u64>, now:
         )),
         (Some(subject), None) => match state {
             "pushed" => format!("{subject} pushed."),
-            "held" => format!("{subject} is already on main."),
+            "held" => format!("{subject} is already up to date."),
             _ => format!("{subject}."),
         },
         (None, None) => state::printable(message),

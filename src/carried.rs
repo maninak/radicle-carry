@@ -387,6 +387,8 @@ pub struct About {
     pub revision: Option<usize>,
     /// Why the repo's canonical head could not be computed, when it could not.
     pub canonical_error: Option<String>,
+    /// The repo's default branch without `refs/heads/`, as its identity names it.
+    pub branch: String,
 }
 
 /// The facts the rule judges a carried merge on, and how the log names it.
@@ -444,6 +446,11 @@ pub fn facts(repo: &Repository, carried: &Carried) -> Result<Option<Judged>, Err
     };
     let about = About {
         canonical_error,
+        branch: branch
+            .as_str()
+            .strip_prefix("refs/heads/")
+            .unwrap_or(branch.as_str())
+            .to_owned(),
         title: patch.title().to_owned(),
         repo: doc.project().ok().map(|project| project.name().to_owned()),
         revision: patch
