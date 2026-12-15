@@ -82,6 +82,8 @@ A merge that is not ready yet waits and is retried. One that fails a check is re
 
 `rad carry` writes only while the Radicle CLI's node runs, and pushes what waited once the node answers again.
 
+`rad carry service install` needs systemd. Anywhere else, run `rad carry run` from your own service manager.
+
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running, so the two start and stop together. Otherwise the service starts at every login and waits while the node is down, which suits a node started with `rad node start`. Run `rad carry service install` again after you enable or disable `radicle-node.service`, or after you start it if it was stopped at install, so the service follows.
 
 `rad carry` reads your key the way the Radicle CLI does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in.

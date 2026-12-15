@@ -2,7 +2,7 @@
 
 <!-- TODO: rad-carry has no public repository yet. When it gets one, say here where it lives, how to clone it, and where issues go (radicle-backup takes issues on Radicle only). -->
 
-rad-carry is not published, and its repository is private until it is. This file is what a contributor needs once it is.
+rad-carry is not published yet. This file is what a contributor needs once it is.
 
 ## Before you start
 
@@ -41,7 +41,7 @@ Every constraint states its reason. If you meet one whose reason no longer holds
 
 ## The shared rule cases
 
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove with `just vendor-cases <grove checkout>`, and the header with it. The test only holds the copy to its own header, so run `just cases-drift <grove checkout>` on every case list bump and every radicle pin bump. It fails when the copy is not the list Grove has committed.
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove with `just vendor-cases <grove checkout>`, and the header with it. The test only holds the copy to its own header, so run `just cases-drift <grove checkout>` on every case list bump and every radicle pin bump. It fails when the copy is not the list Grove has committed. Grove's source is not public yet, so only the maintainer can run `just cases-drift`, and until then the vendored file is the list the rule here is held to.
 
 ## Messages and docs
 
@@ -66,7 +66,7 @@ docs: say why the unit is not enabled at install
 
 ## Releasing
 
-Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. All of that is dormant until the repository is on GitHub, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
+Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. None of that has run yet, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
 
 A released changelog carries no empty `## [Unreleased]` heading. The first change after a release opens one, in the same commit that adds the first entry under it.
 
