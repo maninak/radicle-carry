@@ -498,7 +498,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     }
     if let Some(added) = config.carrier(&nid) {
         println!(
-            "{} {} is already added.",
+            "{} {} was already added.",
             style.dot_mark(),
             style.bold(&state::printable(&added.name))
         );

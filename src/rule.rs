@@ -25,7 +25,7 @@ pub enum Liveness {
         not(test),
         expect(
             dead_code,
-            reason = "heartwood's Patch::revisions leaves a redacted revision out, which the rule reads as withdrawn too"
+            reason = "heartwood's Patch::revisions leaves a redacted revision out, which the rule reads as redacted too"
         )
     )]
     Redacted,
@@ -114,7 +114,7 @@ pub enum Verdict<O> {
     Refuse(Refusal<O>),
 }
 
-/// Whether the writing node lists the carrier whose namespace published the merge.
+/// Whether the writing node has added the carrier whose namespace published the merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listing {
     Added,

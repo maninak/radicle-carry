@@ -282,7 +282,7 @@ fn settle_unsigned(
     // push, and putting it back would throw that away.
     if moved.to != moved.commit || before.branch != before.signed {
         return Ok(AfterPush::LeftUnsigned {
-            reason: "not by this push alone from a signed main",
+            reason: "not by this push alone from a signed value",
         });
     }
     if !is_node_running() {
@@ -355,7 +355,12 @@ pub fn restore_unsigned(
     child
         .stdin
         .take()
-        .ok_or_else(|| Error::msg("restoring main", "no stdin for git update-ref"))?
+        .ok_or_else(|| {
+            Error::msg(
+                "restoring the default branch",
+                "no stdin for git update-ref",
+            )
+        })?
         .write_all(script.as_bytes())
         .context("writing the ref transaction")?;
     let output = child
@@ -373,7 +378,7 @@ pub fn restore_unsigned(
     // before is a failed read, not a move
     if !read.status.success() && sigrefs_before.is_some() {
         return Err(Error::msg(
-            "restoring main",
+            "restoring the default branch",
             format!(
                 "the transaction failed ({}) and rad/sigrefs could not be read again",
                 String::from_utf8_lossy(&output.stderr).trim()
@@ -388,7 +393,7 @@ pub fn restore_unsigned(
         return Ok(Restore::SigrefsMoved);
     }
     Err(Error::msg(
-        "restoring main",
+        "restoring the default branch",
         String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     ))
 }
