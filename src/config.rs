@@ -47,8 +47,9 @@ pub struct Config {
     /// it saw. This reads the removed carrier's refs as they are now, so a holder of its
     /// unlock who rewinds them, or copies the Merge into another namespace first, gets past
     /// it. The unlock is the barrier, as the spec's CM-12 says.
-    // `forgotten` is the key a build before the rename wrote, and dropping it would unblock
-    // every carrier it holds
+    // `forgotten` is the key an older config wrote, and without the alias its removed carriers
+    // would load as none and could push again. Revisit when 0.1.0 has shipped with `removed`
+    // for a release cycle.
     #[serde(default, alias = "forgotten")]
     pub removed: Vec<NodeId>,
 }

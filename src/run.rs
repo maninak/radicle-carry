@@ -1218,11 +1218,9 @@ struct Who {
 
 /// The carrier's `rad carry add` name and its NID's last 8 characters.
 fn who(carrier: &Carrier) -> Who {
-    let nid = carrier.nid.to_string();
-    let tail = &nid[nid.len().saturating_sub(8)..];
     let name = state::printable(&carrier.name);
     Who {
-        log: format!("{name} (node {tail})"),
+        log: crate::log_who(&name, &carrier.nid),
         short: name,
     }
 }

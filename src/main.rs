@@ -423,6 +423,17 @@ fn short(nid: &NodeId) -> String {
     nid[nid.len().saturating_sub(8)..].to_owned()
 }
 
+/// A carrier as the log names it: its name, and its Node ID's tail unless the name already
+/// is `node <tail>`, the default for a carrier without an alias.
+pub fn log_who(name: &str, nid: &NodeId) -> String {
+    let tail = short(nid);
+    if name == format!("node {tail}") {
+        name.to_owned()
+    } else {
+        format!("{name} (node {tail})")
+    }
+}
+
 /// Whether `name` can go on a line of output: not empty, no control character that could
 /// move the cursor or rewrite the screen, and not longer than `NAME_LIMIT`.
 fn is_name(name: &str) -> bool {
@@ -556,7 +567,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     state::record(
         &dir,
         Level::Info,
-        &format!("Added {name} (node {})", short(&nid)),
+        &format!("Added {}", log_who(&name, &nid)),
     );
     let shown = state::printable(&name);
     // Said once, and only while it is true: a stopped service pushes nothing yet
@@ -607,7 +618,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     state::record(
         &dir,
         Level::Info,
-        &format!("Removed {} (node {})", carrier.name, short(&nid)),
+        &format!("Removed {}", log_who(&carrier.name, &nid)),
     );
     let style = Style::for_stdout_from_env();
     let shown = state::printable(&carrier.name);
@@ -695,10 +706,10 @@ fn list() -> Result<(), Failure> {
     let profile = profile()?;
     let config =
         config::load(&config::dir(profile.home.path())).context("reading your carriers")?;
-    let carriers: Vec<view::Listed<'_>> = config
+    let carriers: Vec<view::AddedCarrier<'_>> = config
         .carriers
         .iter()
-        .map(|carrier| view::Listed {
+        .map(|carrier| view::AddedCarrier {
             name: &carrier.name,
             nid: carrier.nid.to_string(),
             added: carrier.added,

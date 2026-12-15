@@ -723,17 +723,17 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
 }
 
 /// One added carrier, as `list` shows it.
-pub struct Listed<'a> {
+pub struct AddedCarrier<'a> {
     pub name: &'a str,
     pub nid: String,
     pub added: u64,
 }
 
 /// The lines of `list`. The node ID comes last and alone, so a script can take the last field.
-pub fn list(style: Style, unit: Unit, carriers: &[Listed<'_>], now: u64) -> Vec<String> {
+pub fn list(style: Style, unit: Unit, carriers: &[AddedCarrier<'_>], now: u64) -> Vec<String> {
     if carriers.is_empty() {
         return vec![
-            "No carrier node is added yet. To add one, run:".to_owned(),
+            "No carrier nodes added yet. To add one, run:".to_owned(),
             format!(
                 "    {}",
                 style.command(&carry_command(unit, "add <NID> --name <name>"))
@@ -1164,12 +1164,12 @@ mod tests {
             Style::PLAIN,
             Unit::AtLogin,
             &[
-                Listed {
+                AddedCarrier {
                     name: "Pixel",
                     nid: "z6Mka".to_owned(),
                     added: 0,
                 },
-                Listed {
+                AddedCarrier {
                     name: "Phone",
                     nid: "z6Mkb".to_owned(),
                     added: 0,
