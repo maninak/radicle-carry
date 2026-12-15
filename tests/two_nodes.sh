@@ -342,9 +342,9 @@ sleep "$SLEEP_SECS"
 kill -CONT "${PID[laptop]}" "$CARRY_PID"
 t0=$(ms)
 if pushed w 300; then
-    say "sleep: after ${SLEEP_SECS} s asleep, pushed $(( $(ms) - t0 )) ms after waking"
+    say "D2: after ${SLEEP_SECS} s asleep, pushed $(( $(ms) - t0 )) ms after waking"
 else
-    fail "sleep: the merge signed during the sleep was not pushed after waking"
+    fail "D2: the merge signed during the sleep was not pushed after waking"
 fi
 
 # --- F: with the key out of reach the retries back off -------------------------------

@@ -253,8 +253,8 @@ clean:
     rm -rf packaging/generated dist
 
 # Pushing the tag starts the publish, and crates.io cannot take one back, so this stops
-# before the push. Nothing of rad-carry is published yet , so no tag
-# exists and none is to be pushed before the first release.
+# before the push. With `push.followTags` on, the next push of master carries the tag too, so
+# that push is the publish. No tag exists yet, and none is pushed before the first release.
 
 # Bump the version, stamp the changelog and tag the release locally
 release version:
@@ -265,7 +265,7 @@ release version:
         || { echo "not a release version: $v, expected MAJOR.MINOR.PATCH[-prerelease]" >&2; exit 1; }
     # The README marks what waits for the first release (the version badge) with `TODO before
     # publish`. grep exits 1 only when it read the file and found none of them
-    rc=0; grep -nE 'RID-AT-RAD-INIT|TODO before publish|not%20yet%20published' README.md || rc=$?
+    rc=0; grep -nE 'TODO before publish' README.md || rc=$?
     [ "$rc" -eq 1 ] \
         || { echo "README.md still has the placeholders above, or could not be read. Fill them in before a release." >&2; exit 1; }
     [ "$(git branch --show-current)" = master ] \

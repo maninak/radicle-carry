@@ -6,7 +6,7 @@ Patches are welcome either way: `rad patch` against that clone, or a GitHub pull
 
 **Issues live on Radicle only.** `rad issue open` in a clone of this repository; GitHub issues are turned off, because a bug report about Radicle tooling should not be the one thing about this project that only one company can serve. If Radicle is not an option for you, the `#support` channel on the [Radicle Zulip](https://radicle.zulipchat.com) reaches the same person.
 
-rad-carry is not published yet. This file is what a contributor needs once it is.
+No release is out yet.
 
 ## Before you start
 
@@ -18,7 +18,7 @@ Open an issue for anything that changes behaviour, adds a command or touches the
 just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, the README examples check, clippy, then the tests: what CI runs, in that order
 ```
 
-CI runs those on Linux, the shell checks among them out of `ci/` so that the recipe and the workflow cannot drift apart, and the formatting, clippy and test steps also on macOS, plus an MSRV check, a two-pass reproducibility check, `nix build --rebuild`, a Debian package built and linted, and the advisory, action-pin and dependency-age checks. There is no Windows or non-unix build, because the program is unix-only. Builds of the cross-compiled release targets run on every push to master and on a tag, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
+CI runs those on Linux, the shell checks among them out of `ci/` so that the recipe and the workflow cannot drift apart, and the formatting, clippy and test steps also on macOS, plus an MSRV check, a two-pass reproducibility check, `nix build --rebuild`, a Debian package built and linted, the two-node integration suite against the pinned Radicle release, and the advisory, action-pin and dependency-age checks. There is no Windows or non-unix build, because the program is unix-only. Builds of the cross-compiled release targets run on every push to master and on a tag, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
 
 The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
 
@@ -37,7 +37,7 @@ The code follows a consistent set of habits. Match them rather than your own:
 - Pure functions are separated from the ones that read the environment, so the logic is testable without a process to configure. The rule in `src/rule.rs` is the clearest case, and takes nothing from outside.
 - Deterministic output. Sorted collections, no iteration order leaking into a file or a log line.
 - Dependencies are added reluctantly and justified in the pull request, and nothing is adopted in its first week. `.github/check-lockfile-age.py` fails CI on a crate version younger than that, and `.github/check-action-pins.sh` does the same for a GitHub Action, which must also be pinned to a commit SHA rather than a tag anybody can move. `just deps` lists the actions that are behind, then refuses any crate under a week old. Pin a refused one back with `cargo update -p <crate> --precise <older version>` and rerun `./.github/check-lockfile-age.py --base HEAD`. A security fix skips the week. The weekly `advisories` job in CI flags the advisory.
-- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so that the crates under it match the ones it was built and tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. The lock departs from heartwood's in two crates, `serde_json` 1.0.157 and `libz-sys` 1.1.33, which carry advisory fixes, so a copy of a release's lock must keep both. Move the pin with a Radicle release, in its own commit, and copy that release's lock in. Then run `just integration` with that release's `rad`, `radicle-node` and `git-remote-rad` on PATH, because only it drives the real binaries, and `just cases-drift <grove checkout>`, because Grove's case list moves with the same protocol.
+- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so that the crates under it match the ones it was built and tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. The lock departs from heartwood's in two crates, `serde_json` 1.0.157 and `libz-sys` 1.1.33, which carry advisory fixes, so a copy of a release's lock must keep both. Move the pin with a Radicle release, in its own commit, and copy that release's lock in. Set `RADICLE_VERSION` and `RADICLE_SHA256` in `.github/workflows/ci.yml` to that release, and README's install line with them, which `ci/pins.sh` holds together. Then run `just integration` with that release's `rad`, `radicle-node` and `git-remote-rad` on PATH, because only it drives the real binaries, and `just cases-drift <grove checkout>`, because Grove's case list moves with the same protocol.
 - Test names are sentences about behaviour, in snake_case, with no `test_` prefix: `a_merge_by_a_grove_nobody_listed_is_refused`.
 - Comments say *why*. What the code does is already written down, in the code.
 
@@ -70,7 +70,7 @@ docs: say why the unit is not enabled at install
 
 ## Releasing
 
-Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. None of that has run yet, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
+Maintainer only, and not before the first publication. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, renames `CHANGELOG.md`'s `## [Unreleased]` heading to the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag is the publish, and with `push.followTags` on so is the next push of master: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. None of that has run yet, and `publish = false` in `Cargo.toml` stops the crate until it is removed.
 
 A released changelog carries no empty `## [Unreleased]` heading. The first change after a release opens one, in the same commit that adds the first entry under it.
 
