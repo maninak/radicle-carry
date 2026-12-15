@@ -119,11 +119,12 @@ pub fn reachable(repo: &Repository, tip: Option<Oid>) -> Result<HashSet<Oid>, Er
         .collect())
 }
 
-/// The Merges signed by `user` among `entries`, as (entry, revision, commit, timestamp).
+/// The Merges signed by `user` among `entries`, as (entry, revision, commit, timestamp, the
+/// tree the entry's signature covers).
 fn merges_by(
     entries: &[radicle::cob::Entry],
     user: &PublicKey,
-) -> Vec<(EntryId, RevisionId, Oid, u64)> {
+) -> Vec<(EntryId, RevisionId, Oid, u64, Oid)> {
     let mut merges = Vec::new();
     for entry in entries.iter().filter(|entry| entry.author() == user) {
         let Ok(op) = Op::<patch::Action>::try_from(entry) else {
@@ -131,7 +132,13 @@ fn merges_by(
         };
         for action in op.actions.iter() {
             if let patch::Action::Merge { revision, commit } = action {
-                merges.push((*entry.id(), *revision, *commit, entry.timestamp));
+                merges.push((
+                    *entry.id(),
+                    *revision,
+                    *commit,
+                    entry.timestamp,
+                    entry.revision,
+                ));
             }
         }
     }
@@ -191,8 +198,15 @@ pub fn find_all(
         let mut seen = HashSet::new();
         for (_, tip) in &tips {
             let entries = walk_unseen(repo, *tip, &HashSet::new(), &mut seen);
-            for (entry, revision, commit, timestamp) in merges_by(&entries, user) {
-                let read = stamp::read(&repo.backend, rid, patch::TYPENAME.as_str(), *patch, entry);
+            for (entry, revision, commit, timestamp, tree) in merges_by(&entries, user) {
+                let read = stamp::read(
+                    &repo.backend,
+                    rid,
+                    patch::TYPENAME.as_str(),
+                    *patch,
+                    entry,
+                    tree,
+                );
                 let (stamp, bad_stamp) = match read {
                     Ok(stamp::Read::Node(nid)) => (Some(rule::Stamp::Node(nid)), None),
                     Ok(stamp::Read::Newer) => (Some(rule::Stamp::Newer), None),
@@ -255,7 +269,7 @@ pub fn wrote_merge(
     let gained = walk(repo, tip.into(), before)?;
     Ok(merges_by(&gained, user)
         .iter()
-        .any(|(_, merged, _, _)| merged == revision))
+        .any(|(_, merged, _, _, _)| merged == revision))
 }
 
 /// How the log names a carried merge: the patch title and the revision's number in it.
@@ -338,15 +352,7 @@ pub fn facts(
         // Only the user's revisions are judged by their node, since another author's node is
         // not the user's to stop. A revision's id is the change that opened it
         let stamp = if author == user {
-            let read = stamp::read(
-                &repo.backend,
-                repo.id,
-                patch::TYPENAME.as_str(),
-                *carried.patch,
-                change,
-            )
-            .context("reading a revision's node stamp")?;
-            match read {
+            match revision_stamp(repo, &carried.patch, change)? {
                 stamp::Read::Node(nid) => Some(rule::Stamp::Node(nid)),
                 stamp::Read::Newer => Some(rule::Stamp::Newer),
                 stamp::Read::Unstamped => None,
@@ -377,7 +383,7 @@ pub fn facts(
         .find(|revision| revision.id == carried.revision.into_inner())
         .map(|revision| revision.author);
     let is_author_new = match signed_author {
-        Some(author) if author != user => is_author_new(&doc, &patches, &author, &mut notes),
+        Some(author) if author != user => is_author_new(repo, &doc, &patches, &author, &mut notes),
         _ => false,
     };
     let (canonical_tip, canonical_error) = match repo.canonical_head() {
@@ -424,18 +430,43 @@ pub fn facts(
     Ok(Some((facts, about)))
 }
 
-/// Whether `patch` is open or a draft, so a Merge of it can still be pushed.
-pub fn is_open(repo: &Repository, patch: &PatchId) -> Result<bool, Error> {
-    let patches = patch::Patches::open(repo, ReadOnly).context("opening patches")?;
-    Ok(patches
-        .get(patch)
-        .context("reading a patch")?
-        .is_some_and(|patch| {
+/// The node stamp of `change`, a revision of `patch` heartwood loaded, read from the tree its
+/// signature covers.
+fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<stamp::Read, Error> {
+    let entry = repo.load(change).context("loading a revision")?;
+    stamp::read(
+        &repo.backend,
+        repo.id,
+        patch::TYPENAME.as_str(),
+        **patch,
+        change,
+        entry.revision,
+    )
+    .context("reading a revision's node stamp")
+}
+
+/// Whether a Merge of `patch` could still be pushed: `false` only when the patch reads as
+/// merged or archived. A patch that cannot be read says yes, with why in `notes`, because a
+/// ref under it that is no commit, which any peer can publish, fails heartwood's read of the
+/// whole patch, and treating a closed patch as open costs nothing.
+pub fn may_be_open(repo: &Repository, patch: &PatchId, notes: &mut Vec<String>) -> bool {
+    let read = patch::Patches::open(repo, ReadOnly)
+        .context("opening patches")
+        .and_then(|patches| patches.get(patch).context("reading the patch"));
+    match read {
+        Ok(found) => found.is_some_and(|patch| {
             matches!(
                 patch.state(),
                 patch::State::Draft | patch::State::Open { .. }
             )
-        }))
+        }),
+        Err(err) => {
+            notes.push(format!(
+                "cannot tell whether patch {patch} is still open, so it counts as open: {err}"
+            ));
+            true
+        }
+    }
 }
 
 /// The user's revisions of open and draft patches that `node` stamped, as `R<n> "<title>"`, for
@@ -446,9 +477,14 @@ pub fn open_revisions_on(
     node: &NodeId,
 ) -> Result<Vec<String>, Error> {
     let patches = patch::Patches::open(repo, ReadOnly).context("opening patches")?;
+    let (all, unreadable) = each_patch(repo, &patches)?;
     let mut lines = Vec::new();
-    for read in patches.all().context("listing patches")? {
-        let (id, patch) = read.context("reading a patch")?;
+    if let Some((id, err)) = unreadable {
+        lines.push(format!(
+            "Couldn't read patch {id}, so this list may be short: {err}"
+        ));
+    }
+    for (id, patch) in all {
         if !matches!(
             patch.state(),
             patch::State::Draft | patch::State::Open { .. }
@@ -459,15 +495,7 @@ pub fn open_revisions_on(
             if read.author().id().as_key() != user {
                 continue;
             }
-            let stamp = stamp::read(
-                &repo.backend,
-                repo.id,
-                patch::TYPENAME.as_str(),
-                *id,
-                revision.into_inner(),
-            )
-            .context("reading a revision's node stamp")?;
-            if stamp == stamp::Read::Node(*node) {
+            if revision_stamp(repo, &id, revision.into_inner())? == stamp::Read::Node(*node) {
                 lines.push(format!(
                     "R{} \"{}\"",
                     number + 1,
@@ -479,10 +507,38 @@ pub fn open_revisions_on(
     Ok(lines)
 }
 
+/// The patches of a repo that could be read, and the first that could not, with why.
+type EachPatch = (Vec<(PatchId, patch::Patch)>, Option<(PatchId, String)>);
+
+/// Every patch of the repo heartwood can read, and the first one it cannot with why. A ref any
+/// peer publishes under a patch can make that patch unreadable, and `Patches::all` then fails
+/// for every patch, so only then is each read on its own, which globs the refs once per patch.
+fn each_patch(
+    repo: &Repository,
+    patches: &patch::Patches<'_, Repository, ReadOnly>,
+) -> Result<EachPatch, Error> {
+    if let Ok(Ok(all)) = patches.all().map(Iterator::collect::<Result<Vec<_>, _>>) {
+        return Ok((all, None));
+    }
+    let mut all = Vec::new();
+    let mut unreadable = None;
+    for id in every_patch_ref(repo)?.into_keys() {
+        match patches.get(&id) {
+            Ok(Some(patch)) => all.push((id, patch)),
+            Ok(None) => {}
+            Err(err) => {
+                unreadable.get_or_insert_with(|| (id, err.to_string()));
+            }
+        }
+    }
+    Ok((all, unreadable))
+}
+
 /// Whether `author` is no delegate and has no patch the repo shows as merged (rule 7). A list
 /// that cannot be read says yes, noted, so the merge waits for a second node and does not reach
 /// the branch unasked.
 fn is_author_new(
+    repo: &Repository,
     doc: &radicle::identity::Doc,
     patches: &patch::Patches<'_, Repository, ReadOnly>,
     author: &PublicKey,
@@ -491,8 +547,8 @@ fn is_author_new(
     if doc.is_delegate(&(*author).into()) {
         return false;
     }
-    let all = match patches.all() {
-        Ok(all) => all,
+    let (all, unreadable) = match each_patch(repo, patches) {
+        Ok(read) => read,
         Err(err) => {
             notes.push(format!(
                 "cannot list the patches to tell whether {author} had one merged, so a merge of theirs needs a second node: {err}"
@@ -500,20 +556,16 @@ fn is_author_new(
             return true;
         }
     };
-    for read in all {
-        match read {
-            Ok((_, patch)) => {
-                if patch.author().id().as_key() == author && patch.is_merged() {
-                    return false;
-                }
-            }
-            Err(err) => {
-                notes.push(format!(
-                    "cannot read a patch to tell whether {author} had one merged, so a merge of theirs needs a second node: {err}"
-                ));
-                return true;
-            }
-        }
+    if all
+        .iter()
+        .any(|(_, patch)| patch.author().id().as_key() == author && patch.is_merged())
+    {
+        return false;
+    }
+    if let Some((id, err)) = unreadable {
+        notes.push(format!(
+            "cannot read patch {id}, so whether {author} had a patch merged is unknown and a merge of theirs needs a second node: {err}"
+        ));
     }
     true
 }
@@ -568,5 +620,258 @@ impl rule::Objects<Oid> for Objects<'_> {
             .backend
             .graph_descendant_of((*head).into(), (*ancestor).into())
             .context("walking the commit graph")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use radicle::crypto::ExtendedSignature;
+    use radicle::git::raw;
+
+    const RID: &str = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P";
+    const STRANGER: &str = "z6MknSLrJoTcukLrE435hVNQT4JUhbvWLX4kUzqkEStBU8Vi";
+
+    fn storage() -> (tempfile::TempDir, Repository) {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let backend = raw::Repository::init_bare(dir.path()).expect("a repo");
+        let id = RID.parse().expect("a RID");
+        (dir, Repository { id, backend })
+    }
+
+    /// The repo with an identity whose one delegate is the user, which heartwood needs before
+    /// it opens any patch. Its RID is the doc's blob, as heartwood's own init makes it.
+    fn identity(repo: Repository) -> Repository {
+        use radicle::identity::{Doc, doc::Visibility, project::Project};
+        let project = Project::new(
+            "x".parse().expect("a name"),
+            String::new(),
+            radicle::git::fmt::RefString::try_from("master").expect("a branch"),
+        )
+        .expect("a project");
+        let user = PublicKey::from(key().verifying_key().to_bytes());
+        let doc = Doc::initial(project, user.into(), Visibility::Public);
+        let (blob, bytes) = doc.encode().expect("the doc");
+        repo.backend.blob(&bytes).expect("a blob");
+        let repo = Repository {
+            id: blob.into(),
+            backend: repo.backend,
+        };
+        let head = doc
+            .init(&repo, &radicle::crypto::SigningKey::from(key()))
+            .expect("an identity");
+        radicle::storage::WriteRepository::set_identity_head_to(&repo, head)
+            .expect("the identity head");
+        repo
+    }
+
+    fn key() -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+    }
+
+    fn oid(byte: u8) -> Oid {
+        Oid::from(raw::Oid::from_bytes(&[byte; 20]).expect("20 bytes"))
+    }
+
+    /// A Merge change of `patch` that `node` stamps and `key` signs over its tree, committed as
+    /// `headers` (with `{tree}` and `{sig}` filled in) say, so a test can order them as a
+    /// stranger may.
+    fn merge_change(
+        repo: &raw::Repository,
+        key: &ed25519_dalek::SigningKey,
+        node: &ed25519_dalek::SigningKey,
+        patch: &PatchId,
+        headers: &str,
+    ) -> Oid {
+        use ed25519_dalek::Signer as _;
+        let manifest = radicle::cob::Manifest::new(patch::TYPENAME.clone(), Default::default());
+        let action = patch::Action::Merge {
+            revision: RevisionId::from(oid(1)),
+            commit: oid(2),
+        };
+        let mut tree = repo.treebuilder(None).expect("a tree");
+        let manifest = repo
+            .blob(&serde_json::to_vec(&manifest).expect("json"))
+            .expect("a blob");
+        let action = repo
+            .blob(&serde_json::to_vec(&action).expect("json"))
+            .expect("a blob");
+        tree.insert("manifest", manifest, 0o100644)
+            .expect("an entry");
+        tree.insert("0", action, 0o100644).expect("an entry");
+        let scope = stamp::Scope {
+            rid: RID.parse().expect("a RID"),
+            type_name: patch::TYPENAME.as_str(),
+            object: Some(**patch),
+        };
+        let content = stamp::Content {
+            manifest: manifest.into(),
+            actions: vec![action.into()],
+        };
+        let sig = node.sign(&stamp::payload(&scope, &content)).to_bytes();
+        let blob = format!(
+            "{{\"nid\":\"{}\",\"sig\":\"{}\",\"v\":1}}",
+            PublicKey::from(node.verifying_key().to_bytes()).to_human(),
+            multibase::encode(multibase::Base::Base58Btc, sig)
+        );
+        let blob = repo.blob(blob.as_bytes()).expect("a blob");
+        tree.insert(stamp::ENTRY, blob, 0o100644).expect("an entry");
+        let tree = tree.write().expect("the tree");
+        let public = PublicKey::from(key.verifying_key().to_bytes());
+        let sig = radicle::crypto::Signature::from(key.sign(tree.as_bytes()).to_bytes());
+        let pem = ExtendedSignature::new(public, sig).to_pem().expect("pem");
+        let sig = pem.trim_end().replace('\n', "\n ");
+        let bytes = headers
+            .replace("{tree}", &tree.to_string())
+            .replace("{sig}", &sig);
+        repo.odb()
+            .expect("odb")
+            .write(raw::ObjectType::Commit, bytes.as_bytes())
+            .expect("a commit")
+            .into()
+    }
+
+    fn set(repo: &raw::Repository, patch: &PatchId, target: raw::Oid) {
+        let stranger: NodeId = STRANGER.parse().expect("nid");
+        repo.reference(&patch_ref(&stranger, patch), target, true, "test")
+            .expect("a ref");
+    }
+
+    /// heartwood reads a commit's headers in any order and the signature binds only the tree, so
+    /// a stranger can commit a Merge the user signed again with `committer` before `author`,
+    /// which libgit2 refuses. Reading the stamp through libgit2 made that an error, and `add`
+    /// refuses on any.
+    #[test]
+    fn a_merge_committed_again_with_headers_libgit2_refuses_is_still_read() {
+        let (_dir, repo) = storage();
+        let key = key();
+        let user = PublicKey::from(key.verifying_key().to_bytes());
+        let node = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let nid = PublicKey::from(node.verifying_key().to_bytes());
+        let who = "kostis <did:key:z> 1 +0000";
+        let patch = PatchId::from(oid(9));
+        let change = merge_change(
+            &repo.backend,
+            &key,
+            &node,
+            &patch,
+            &format!("tree {{tree}}\ncommitter {who}\nauthor {who}\ngpgsig {{sig}}\n\nMerge\n"),
+        );
+        set(&repo.backend, &patch, change.into());
+        let mut errors = Vec::new();
+        let found = find_all(&repo, &user, &BTreeSet::new(), &mut errors).expect("read");
+        assert_eq!(errors, Vec::<String>::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].entry, change);
+        assert_eq!(found[0].stamp, Some(rule::Stamp::Node(nid)));
+    }
+
+    /// A ref a stranger points at a blob under a patch fails heartwood's read of the whole
+    /// patch. `add` sets aside a Merge of a patch it cannot read, and does not refuse.
+    #[test]
+    fn a_patch_a_strangers_ref_makes_unreadable_may_still_be_open() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = PatchId::from(oid(9));
+        let blob = repo.backend.blob(b"not a change").expect("a blob");
+        set(&repo.backend, &patch, blob);
+        let mut notes = Vec::new();
+        assert!(may_be_open(&repo, &patch, &mut notes));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("does not point to a commit"), "{notes:?}");
+    }
+
+    /// A patch `author` opens on an empty commit, which the user merges when `merged` is set.
+    fn patch_by(repo: &Repository, author: u8, merged: bool) -> PatchId {
+        let tree = repo.backend.treebuilder(None).expect("a tree");
+        let tree = repo
+            .backend
+            .find_tree(tree.write().expect("the tree"))
+            .expect("the tree");
+        let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
+        let base = repo
+            .backend
+            .commit(None, &who, &who, "base", &tree, &[])
+            .expect("a commit");
+        let signer =
+            radicle::crypto::SigningKey::from(ed25519_dalek::SigningKey::from_bytes(&[author; 32]));
+        let mut patches = patch::Cache::no_cache(repo, &signer).expect("patches");
+        let patch = patches
+            .create(
+                radicle::cob::Title::new("a patch").expect("a title"),
+                "",
+                patch::MergeTarget::Delegates,
+                base,
+                base,
+                &[],
+            )
+            .expect("a patch");
+        let id = *patch.id();
+        if merged {
+            // heartwood counts a merge only once the merger's default branch holds the commit
+            let user = radicle::crypto::SigningKey::from(key());
+            let branch = format!(
+                "refs/namespaces/{}/refs/heads/master",
+                PublicKey::from(key().verifying_key().to_bytes())
+            );
+            repo.backend
+                .reference(&branch, base, true, "test")
+                .expect("the branch");
+            let mut patches = patch::Cache::no_cache(repo, &user).expect("patches");
+            let mut patch = patches.get_mut(&id).expect("the patch");
+            let (revision, _) = patch.latest();
+            drop(patch.merge(revision, base.into()).expect("merged"));
+        }
+        id
+    }
+
+    /// The same ref blanked every patch of the repo, for what `report` lists and for whether an
+    /// author had a patch merged. It now costs only that patch, and says so. The ref sorts
+    /// first, so a read that stops at it would miss the rest.
+    #[test]
+    fn a_strangers_ref_under_one_patch_leaves_the_rest_read() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let author = PublicKey::from(
+            ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        let doc = repo.identity_doc().expect("the doc").doc;
+        let read = patch::Patches::open(&repo, ReadOnly).expect("patches");
+        let mut notes = Vec::new();
+        patch_by(&repo, 9, true);
+        let bad = PatchId::from(oid(0));
+        let blob = repo.backend.blob(b"not a change").expect("a blob");
+        set(&repo.backend, &bad, blob);
+        let user = PublicKey::from(key().verifying_key().to_bytes());
+        let lines = open_revisions_on(&repo, &user, &user).expect("listed");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains(&bad.to_string()), "{lines:?}");
+        assert!(!is_author_new(&repo, &doc, &read, &author, &mut notes));
+        assert_eq!(notes, Vec::<String>::new());
+    }
+
+    /// With only the unreadable patch, the author counts as new and the note names that patch.
+    #[test]
+    fn an_author_whose_patches_cannot_be_read_needs_a_second_node() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let author = PublicKey::from(
+            ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        patch_by(&repo, 9, false);
+        let bad = PatchId::from(oid(0));
+        let blob = repo.backend.blob(b"not a change").expect("a blob");
+        set(&repo.backend, &bad, blob);
+        let doc = repo.identity_doc().expect("the doc").doc;
+        let read = patch::Patches::open(&repo, ReadOnly).expect("patches");
+        let mut notes = Vec::new();
+        assert!(is_author_new(&repo, &doc, &read, &author, &mut notes));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains(&bad.to_string()), "{notes:?}");
     }
 }

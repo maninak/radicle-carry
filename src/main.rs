@@ -613,14 +613,15 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every Merge `nid` stamped of a patch still open that storage holds now, for `add` to set aside when it lifts a
-/// pause or takes back a removed node. A repo that cannot be read refuses the `add`, because
-/// a Merge left out would be pushed.
+/// Every Merge `nid` stamped, that storage holds now, of a patch still open or that cannot be
+/// read, for `add` to set aside when it lifts a pause or takes back a removed node. A repo that
+/// cannot be read refuses the `add`, because a Merge left out would be pushed.
 fn stamped_merges(
     profile: &Profile,
     nid: &NodeId,
 ) -> Result<Vec<(RepoId, carried::Carried)>, Failure> {
     let user = *profile.id();
+    let dir = config::dir(profile.home.path());
     let mut found = Vec::new();
     for rid in run::repos(profile.storage.path())? {
         let repo = profile
@@ -641,10 +642,12 @@ fn stamped_merges(
             .filter(|merge| merge.node() == Some(*nid))
         {
             // A merged or archived patch has nothing left to push
-            if carried::is_open(&repo, &merge.patch)
-                .map_err(|err| Error::msg(format!("reading a patch in {rid}"), err.to_string()))?
-            {
+            let mut notes = Vec::new();
+            if carried::may_be_open(&repo, &merge.patch, &mut notes) {
                 found.push((rid, merge));
+            }
+            for note in notes {
+                state::record(&dir, Level::Error, &format!("{rid}: {note}"));
             }
         }
     }

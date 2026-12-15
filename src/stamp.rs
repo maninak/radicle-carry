@@ -156,7 +156,10 @@ pub fn verify(key: &PublicKey, message: &[u8], signature: &[u8; SIGNATURE_BYTES]
         .is_ok()
 }
 
-/// Reads the stamp of `change`, a change of COB `object` of type `type_name` in `rid`.
+/// Reads the stamp of `change`, a change of COB `object` of type `type_name` in `rid`, from
+/// `tree`, the tree its signature covers as heartwood's loader read it. libgit2 never parses the
+/// commit, because a stranger can commit a change the user signed again with headers in
+/// an order heartwood reads and libgit2 refuses, and that would fail the read.
 ///
 /// An object missing from storage is an error, because it can still arrive and the stamp
 /// should then be read again, never taken as absent.
@@ -166,9 +169,9 @@ pub fn read(
     type_name: &str,
     object: Oid,
     change: Oid,
+    tree: Oid,
 ) -> Result<Read, raw::Error> {
-    let commit = repo.find_commit(change.into())?;
-    let tree = commit.tree()?;
+    let tree = repo.find_tree(tree.into())?;
     // `get_name` is libgit2's lookup, which carrier nodes reproduce
     let (Some(entry), Some(manifest)) = (tree.get_name(ENTRY), tree.get_name("manifest")) else {
         return Ok(Read::Unstamped);
@@ -367,8 +370,15 @@ mod tests {
         let change = repo
             .commit(None, &who, &who, "change", &tree, &[])
             .unwrap_or_else(|e| panic!("{e}"));
-        let read = read(&repo, rid, "xyz.radicle.patch", object, change.into())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let read = read(
+            &repo,
+            rid,
+            "xyz.radicle.patch",
+            object,
+            change.into(),
+            tree.id().into(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read, Read::Node(nid));
     }
 }
