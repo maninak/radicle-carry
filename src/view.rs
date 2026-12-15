@@ -342,7 +342,7 @@ fn merges_to_show<'a>(
     }
 }
 
-/// Whether `merge` only repeats a push that went wrong, which the Went wrong section shows.
+/// Whether `merge` only repeats a push that went wrong, which the Errors section shows.
 /// A merge that waits for something else of its own still shows.
 fn is_problem_of(problems: &[Problem], merge: &MergeStatus) -> bool {
     problems.iter().any(|problem| {
@@ -374,7 +374,7 @@ fn sections(
         done: Vec::new(),
     };
     for (merge, error) in merges {
-        // A push that went wrong shows once, under what went wrong
+        // A push that went wrong shows once, under the errors
         if is_problem_of(problems, merge) {
             continue;
         }
@@ -710,7 +710,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     push_section(
         &mut lines,
         style,
-        "Went wrong",
+        "Errors",
         Some("Each stays until the next clean push in that repository."),
         &sections.went_wrong,
         width,

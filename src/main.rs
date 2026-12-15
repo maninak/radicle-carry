@@ -34,9 +34,8 @@ use crate::term::Style;
     version,
     about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.",
     long_about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.\n\n\
-                  In the carrier-writer Multi-Device Identity scheme, a carrier node, such as Grove \
-                  on your phone, can sign changes with your key, but it does not move your default \
-                  branch. Only a node that holds your full repository and is online can push it. \
+                  A carrier node, such as Grove on your phone, can sign changes with your key, \
+                  but it does not move your default branch. Only a node that holds your full repository and is online can push it. \
                   rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
                   the node fetches it, checks it, and pushes it with `git push rad`. Today the \
                   changes it pushes are patch merges."
@@ -52,7 +51,7 @@ enum Command {
     Add {
         /// The carrier node's Node ID
         nid: NodeId,
-        /// What status and log call it. Defaults to the node's alias, else "carrier"
+        /// What status and log call it. Defaults to the node's alias, else "node" and the last 8 characters of its Node ID
         #[arg(long, value_parser = parse_name)]
         name: Option<String>,
     },
@@ -67,7 +66,7 @@ enum Command {
     Status,
     /// Show every push and error so far, newest last
     Log,
-    /// Push carried changes until stopped. The service runs this
+    /// Push merges until stopped. The service runs this
     Run,
     /// Run rad carry as a systemd user service
     Service {
@@ -444,11 +443,13 @@ fn parse_name(name: &str) -> Result<String, String> {
 }
 
 /// The name a carrier gets when `--name` is left out: the node's alias when it has one that
-/// passes the name check, else `carrier`. The alias comes from a peer's announcement.
-fn carrier_name(alias: Option<&str>) -> String {
-    alias
-        .filter(|alias| is_name(alias))
-        .map_or_else(|| "carrier".to_owned(), |alias| alias.trim().to_owned())
+/// passes the name check, else `node` and the last 8 characters of its Node ID, which tell two
+/// alias-less carriers apart in `status`. The alias comes from a peer's announcement.
+fn carrier_name(alias: Option<&str>, nid: &NodeId) -> String {
+    alias.filter(|alias| is_name(alias)).map_or_else(
+        || format!("node {}", short(nid)),
+        |alias| alias.trim().to_owned(),
+    )
 }
 
 /// What a command that touches the service says when the service is not running, so the user
@@ -486,6 +487,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
                 .alias(&nid)
                 .as_ref()
                 .map(radicle::node::Alias::as_str),
+            &nid,
         )
     });
     let style = Style::for_stdout_from_env();
@@ -798,9 +800,13 @@ mod tests {
         assert!(parse_name("a\u{1b}[2Jb").is_err());
         assert!(parse_name("two\nlines").is_err());
         assert!(parse_name(&"x".repeat(NAME_LIMIT + 1)).is_err());
-        assert_eq!(carrier_name(Some("Pixel")), "Pixel");
-        assert_eq!(carrier_name(Some("a\u{1b}]0;owned\u{7}")), "carrier");
-        assert_eq!(carrier_name(Some("evil\nname")), "carrier");
-        assert_eq!(carrier_name(None), "carrier");
+        let nid = NodeId::from(radicle::crypto::PublicKey::from([7; 32]));
+        assert_eq!(carrier_name(Some("Pixel"), &nid), "Pixel");
+        assert_eq!(
+            carrier_name(Some("a\u{1b}]0;owned\u{7}"), &nid),
+            "node EwHD9Z3L"
+        );
+        assert_eq!(carrier_name(Some("evil\nname"), &nid), "node EwHD9Z3L");
+        assert_eq!(carrier_name(None, &nid), "node EwHD9Z3L");
     }
 }

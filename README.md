@@ -11,7 +11,7 @@
 
 **Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node. `rad carry`.**
 
-In the carrier-writer Multi-Device Identity scheme, a carrier node, such as Grove on your phone or laptop, can sign changes with your main Radicle key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change fetched from the laptop's node that a carrier signed, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
+A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change fetched from the laptop's node that a carrier signed, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
 
 ```sh
 rad carry add z6Mk<your carrier NID> --name chrome-phone # add the carrier and follow its NID
@@ -35,7 +35,7 @@ rad carry                                                # what was pushed, what
 rad carry add <NID> [--name <name>]   add a carrier, follow its NID, record whether it was followed already
 rad carry rm <NID>                    remove it, and unfollow it unless you followed it before add
 rad carry list                        the carriers you added, when each was added
-rad carry status                      the service and node, then the merges waiting, won't be pushed, went wrong and done (the default)
+rad carry status                      the service and node, then the merges waiting, won't be pushed, errors and done (the default)
 rad carry log                         every push and every error, newest last
 rad carry run                         push merges until stopped (what the service runs)
 rad carry service install|uninstall   the systemd user unit
