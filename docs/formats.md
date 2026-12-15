@@ -29,7 +29,7 @@ radicle-node-stamp/1
 <each action blob's oid, in the order of their numeric tree names>
 ```
 
-The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. The user key's signature over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
+The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. Neither it nor the user key's signature covers the change's parents, so the same change committed again under other parents still verifies. The user key's signature over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
 
 A change with no `node` entry is unstamped. A stamp of a higher version makes a merge it decides wait. A stamp that does not parse, is spelled another way than above, or does not verify counts as no stamp, and the log says why.
 
