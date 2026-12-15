@@ -69,8 +69,8 @@ jobs:
         run: cargo install cross --version 0.2.5 --locked
 
       # Every release binary is built the way `just repro` builds one, so a rebuilder gets the
-      # announced bytes. A cross build remaps the checkout's path in `just build-cross`, the
-      # recipe `just repro-musl` checks, because cross mounts the checkout at its own path.
+      # announced bytes. A cross build goes through `just build-cross`, the recipe
+      # `just repro-musl` checks.
       - name: Pin the build to the commit, not to this machine
         shell: bash
         run: |

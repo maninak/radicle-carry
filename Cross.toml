@@ -1,12 +1,12 @@
-# cross fixes the cargo home path in its container but mounts the checkout at its own path, and
-# forwards no variable it is not told to, so the build time, the zlib choice and the remap of
-# the checkout's path (`just build-cross`) travel in
+# cross mounts the checkout, the cargo home and the toolchain at fixed paths in its container and
+# forwards the builder's CARGO_* and RUSTFLAGS variables but no other it is not told to, so the
+# build time and the zlib choice travel in here. The remaps of `just build-cross` would travel
+# as CARGO_* anyway, and are named so a reader sees them.
 [build.env]
-passthrough = ["SOURCE_DATE_EPOCH", "LIBZ_SYS_STATIC", "CARGO_ENCODED_RUSTFLAGS", "CFLAGS"]
+passthrough = ["SOURCE_DATE_EPOCH", "LIBZ_SYS_STATIC", "CARGO_ENCODED_RUSTFLAGS"]
 
 # Each build image is pinned by digest, because the 0.2.5 tag can be moved and a moved tag
-# changes the compiler and linker under an old release tag. A cross rebuild also needs the
-# `rust-src` component removed, see packaging/README.md.
+# changes the compiler and linker under an old release tag.
 [target.x86_64-unknown-linux-musl]
 image = "ghcr.io/cross-rs/x86_64-unknown-linux-musl:0.2.5@sha256:77db671d8356a64ae72a3e1415e63f547f26d374fbe3c4762c1cd36c7eac7b99"
 
