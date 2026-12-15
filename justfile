@@ -110,6 +110,11 @@ deps:
     -./.github/outdated-action-pins.sh
     ./.github/check-lockfile-age.py --base HEAD
 
+# Fail on any advisory the lockfile has that `.cargo/audit.toml` does not explain, which CI's
+# `advisories` job and the release workflow run too
+audit:
+    cargo audit
+
 fmt:
     cargo fmt
 
@@ -294,6 +299,7 @@ release version:
         '!done && /^## \[Unreleased\]/ { print "## [" v "] - " day; done = 1; next } { print }' \
         CHANGELOG.md > CHANGELOG.md.next && mv CHANGELOG.md.next CHANGELOG.md
     just check
+    just audit
     # The commit takes these three, so a later failure must not put them back
     trap - ERR
     git add Cargo.toml Cargo.lock CHANGELOG.md

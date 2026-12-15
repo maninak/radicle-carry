@@ -73,6 +73,13 @@ jobs:
         if: ${{ !inputs.skip_dependency_age }}
         run: ./.github/check-lockfile-age.py --all
 
+      # The advisories job gates master, but a tag can sit on a commit it never ran on, and
+      # crates.io cannot take a publish back. Same pin as ci.yml.
+      - name: Advisories
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo audit
+
   # The same jobs CI runs on every push to master, so a tag builds nothing new
   artifacts:
     name: artifacts
