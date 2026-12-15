@@ -6,15 +6,27 @@ default:
 # The workflow runs these same `ci/` checks, and `ci/pins.sh` holds the two lists equal
 
 # What CI runs on every push, in the order that fails fastest
-check: fmt-check audit-map names messages shell pins lint test
+check: fmt-check audit-map names messages shell pins examples-check lint test
 
 # Every file SECURITY.md sends a reviewer to still exists
 audit-map:
     ci/audit-map.sh
 
-# No user-facing message has a run of spaces left by a dropped line continuation
+# No user-facing message has a run of spaces left by a dropped line continuation, and no file
+# says the word CLAUDE.md bans for a push
 messages:
     ci/messages.sh
+
+# Draw the README's example output from the real code, in colour, into docs/
+examples:
+    docs/make-examples.sh
+
+# The CI check, so the workflow and this recipe run one script. It builds with the same flags as
+# `test`, so it reuses that build, and a temporary directory keeps docs/ untouched.
+
+# Fail when docs/example-* are not what the code prints now
+examples-check:
+    ci/examples-check.sh
 
 # Three naming rules over the Rust tree
 names:
@@ -201,6 +213,7 @@ dist target=`rustc -vV | sed -n 's|host: ||p'`: generated
     mkdir -p dist/rad-carry-{{target}}
     cp {{quote(target_dir / target / "release" / "rad-carry")}} dist/rad-carry-{{target}}/
     cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE dist/rad-carry-{{target}}/
+    cp -R docs dist/rad-carry-{{target}}/docs
     cp -R packaging/generated dist/rad-carry-{{target}}/generated
     rm dist/rad-carry-{{target}}/generated/changelog.Debian
     tar -czf dist/rad-carry-{{target}}.tar.gz -C dist rad-carry-{{target}}
@@ -235,6 +248,11 @@ release version:
     v="{{version}}"
     printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
         || { echo "not a release version: $v, expected MAJOR.MINOR.PATCH[-prerelease]" >&2; exit 1; }
+    # The README holds placeholders (the Support RID, the rad: badge) until rad init gives the
+    # repository its RID. grep exits 1 only when it read the file and found none of them
+    rc=0; grep -nE 'RID-AT-RAD-INIT|TODO before publish|not%20yet%20published' README.md || rc=$?
+    [ "$rc" -eq 1 ] \
+        || { echo "README.md still has the placeholders above, or could not be read. Fill them in before a release." >&2; exit 1; }
     [ "$(git branch --show-current)" = master ] \
         || { echo "releases are cut from master" >&2; exit 1; }
     git diff --quiet && git diff --cached --quiet \
@@ -246,7 +264,7 @@ release version:
          END { exit !hit }' CHANGELOG.md \
         || { echo "CHANGELOG.md has no '## [Unreleased]' section with anything in it. Write" \
                   "what changed there first: a release renames that heading and leaves none" \
-                  "behind, so the next change to land is what opens the next one." >&2; exit 1; }
+                  "behind, so the next change is what opens the next one." >&2; exit 1; }
 
     # A failure past this point puts the three files back, so the next run passes its own
     # clean-tree check
@@ -257,7 +275,7 @@ release version:
         Cargo.toml > Cargo.toml.next && mv Cargo.toml.next Cargo.toml
     # --offline, so a release bump pulls in no dependency update
     cargo update --workspace --offline
-    # [Unreleased] becomes the released heading, and the next change to land adds it back.
+    # [Unreleased] becomes the released heading, and the next change adds it back.
     # release.yml greps for the `## [<version>]` shape.
     awk -v v="$v" -v day="$(date -u +%F)" \
         '!done && /^## \[Unreleased\]/ { print "## [" v "] - " day; done = 1; next } { print }' \

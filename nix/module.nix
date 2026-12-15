@@ -52,9 +52,9 @@ let
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
       if [ "''${1:-}" = forget ]; then
-        # The service is not running, so it is not landing anything. Starting it with the node up
-        # would land a merge before the forget, so the node goes down first.
-        echo "rad-carry.service is not running. Do not start it while the node runs, because it would land a merge before the forget. Stop the node, start rad-carry alone, forget, start the node, then run the unfollow command the forget prints, if it prints one: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system forget <NID>, sudo systemctl start radicle-node" >&2
+        # The service is not running, so it is not pushing anything. Starting it with the node up
+        # would push a merge before the forget, so the node goes down first.
+        echo "rad-carry.service is not running. Do not start it while the node runs, because it would push a merge before the forget. Stop the node, start rad-carry alone, forget, start the node, then run the unfollow command the forget prints, if it prints one: sudo systemctl stop radicle-node, sudo systemctl start rad-carry, sudo rad-carry-system forget <NID>, sudo systemctl start radicle-node" >&2
       elif ${systemctl} is-active --quiet radicle-node.service; then
         echo "rad-carry.service is not running. Run: sudo systemctl restart rad-carry. To see why it stopped: journalctl -u rad-carry" >&2
       else
@@ -115,7 +115,7 @@ in
       }
       {
         assertion = config.services.radicle.enable;
-        message = "services.radicle.carry lands merges through the node services.radicle runs, so it needs services.radicle.enable.";
+        message = "services.radicle.carry pushes merges through the node services.radicle runs, so it needs services.radicle.enable.";
       }
     ];
 
@@ -125,7 +125,7 @@ in
     ];
 
     systemd.services.rad-carry = {
-      description = "Land the changes signed on your carrier nodes";
+      description = "Push the changes signed on your carrier nodes";
       documentation = [ "man:rad-carry(1)" ];
       # The same tie `rad carry service install` makes for a user unit: it starts and stops with
       # the node, since it writes nothing while the node is stopped

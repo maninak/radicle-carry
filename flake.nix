@@ -3,7 +3,7 @@
   # been built yet: it turns on with the rest of the release pipeline when rad-carry is first
   # published (0.1, after multi-device leaves Labs), and the first build may need the native
   # inputs below adjusted, since the `radicle` crate pulls in C (libgit2, sqlite).
-  description = "Land a Radicle merge you signed on another device, from the computer that holds your key";
+  description = "Push a Radicle merge you signed on another device, from the computer that holds your key";
 
   # Pinned by revision, so two builds agree without a flake.lock
   inputs.nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?ref=master&rev=0e251e24a4f24e036a084b6b4b2d2491af4167f4&shallow=1";

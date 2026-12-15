@@ -24,7 +24,7 @@ There is no Windows or FreeBSD build, because the service is a systemd or launch
 
 ## The service unit
 
-`packaging/systemd/rad-carry.service` is the one unit, and the binary embeds it with `include_str!`, so `rad carry service install` writes the same text the package ships. The `.deb` and `.rpm` install it under `/usr/lib/systemd/user/` and leave it disabled, because a package must not start something that signs with a private key the moment it lands. There is no timer, because the service is a loop and not a job.
+`packaging/systemd/rad-carry.service` is the one unit, and the binary embeds it with `include_str!`, so `rad carry service install` writes the same text the package ships. The `.deb` and `.rpm` install it under `/usr/lib/systemd/user/` and leave it disabled, because a package must not start something that signs with a private key the moment it is installed. There is no timer, because the service is a loop and not a job.
 
 ## The apt repository
 

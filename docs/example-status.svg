@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="854" height="286" viewBox="0 0 854 286">
+<style>
+  svg { --bg: #151a17; --fg: #d6ddd8; --d: #78847d; --w: #ffffff; --r: #ef7b74;
+        --g: #8fcf8a; --y: #e2c06a; --c: #6cc6c9; --bar: #2a312d }
+  @media (prefers-color-scheme: light) {
+    svg { --bg: #fbfbf8; --fg: #2a2f2c; --d: #8a928d; --w: #000000; --r: #b3261e;
+          --g: #2c7a2c; --y: #9a6a00; --c: #00707a; --bar: #e6e8e3 } }
+  text { font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+         fill: var(--fg); white-space: pre }
+  .d { fill: var(--d) } .w { fill: var(--w) } .b { font-weight: 700 } .r { fill: var(--r) }
+  .g { fill: var(--g) } .y { fill: var(--y) } .c { fill: var(--c) }
+  .bg { fill: var(--bg) } .bar { fill: var(--bar) }
+</style>
+<rect class="bg" width="854" height="286" rx="8"/>
+<rect class="bar" width="854" height="28" rx="8"/>
+<rect class="bar" y="20" width="854" height="8"/>
+<circle cx="18" cy="14" r="5" fill="#ef6b5f"/><circle cx="36" cy="14" r="5" fill="#f5bd4f"/><circle cx="54" cy="14" r="5" fill="#61c454"/>
+<text x="18" y="54" xml:space="preserve">$ rad carry status</text>
+<text x="18" y="73" xml:space="preserve"><tspan class="g">✓</tspan> <tspan class="w b">rad carry is running for chrome-phone.</tspan></text>
+<text x="18" y="92" xml:space="preserve"></text>
+<text x="18" y="111" xml:space="preserve"><tspan class="w b">Waiting</tspan></text>
+<text x="18" y="130" xml:space="preserve">  <tspan class="d">·</tspan> <tspan class="w b">field-notes</tspan>  R1 "Add a --json flag to rad ls" from chrome-phone. Waiting for the commit to</text>
+<text x="18" y="149" xml:space="preserve">                 arrive, next try in 2 min.</text>
+<text x="18" y="168" xml:space="preserve"></text>
+<text x="18" y="187" xml:space="preserve"><tspan class="w b">Won't be pushed</tspan></text>
+<text x="18" y="206" xml:space="preserve">  <tspan class="d">·</tspan> <tspan class="w b">field-notes</tspan>  R3 "Bump the fetch timeout" from chrome-phone. Main moved past the patch's base.</text>
+<text x="18" y="225" xml:space="preserve"></text>
+<text x="18" y="244" xml:space="preserve"><tspan class="w b">Done</tspan></text>
+<text x="18" y="263" xml:space="preserve">  <tspan class="g">✓</tspan> <tspan class="w b">field-notes</tspan>  R2 "Retry the fetch on timeout" from chrome-phone pushed.</text>
+</svg>

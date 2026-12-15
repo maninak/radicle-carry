@@ -23,7 +23,7 @@ pkgrel=1
 pkgdesc="A handy Radicle helper automatically pushing with your Radicle CLI's node changes you've signed with your carrier nodes, so they reach the Radicle network"
 arch=('x86_64' 'aarch64')
 url="https://REPOSITORY-NOT-SET"
-license=('MIT' 'Apache-2.0')
+license=('MIT' 'Apache-2.0' 'OFL-1.1')
 depends=('git')
 optdepends=('radicle: the node this runs beside, and the rad and git-remote-rad it needs')
 provides=('rad-carry')
@@ -39,6 +39,13 @@ package() {
   install -Dm644 LICENSE-MIT "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE-APACHE"
   install -Dm644 README.md "\$pkgdir/usr/share/doc/\$pkgname/README.md"
+  install -Dm644 docs/nixos.md "\$pkgdir/usr/share/doc/\$pkgname/docs/nixos.md"
+  install -Dm644 docs/how-it-works.svg "\$pkgdir/usr/share/doc/\$pkgname/docs/how-it-works.svg"
+  install -Dm644 docs/recursive-OFL.txt "\$pkgdir/usr/share/doc/\$pkgname/docs/recursive-OFL.txt"
+  install -Dm644 docs/example-status.svg "\$pkgdir/usr/share/doc/\$pkgname/docs/example-status.svg"
+  install -Dm644 docs/example-status.txt "\$pkgdir/usr/share/doc/\$pkgname/docs/example-status.txt"
+  install -Dm644 docs/example-log.svg "\$pkgdir/usr/share/doc/\$pkgname/docs/example-log.svg"
+  install -Dm644 docs/example-log.txt "\$pkgdir/usr/share/doc/\$pkgname/docs/example-log.txt"
   install -Dm644 generated/rad-carry.1 "\$pkgdir/usr/share/man/man1/rad-carry.1"
   install -Dm644 generated/rad-carry.bash "\$pkgdir/usr/share/bash-completion/completions/rad-carry"
   install -Dm644 generated/_rad-carry "\$pkgdir/usr/share/zsh/site-functions/_rad-carry"

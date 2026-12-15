@@ -23,7 +23,7 @@ class RadCarry < Formula
   desc "Pushes changes signed on your carrier nodes to the Radicle network"
   homepage "https://REPOSITORY-NOT-SET"
   version "$VERSION"
-  license any_of: ["MIT", "Apache-2.0"]
+  license all_of: [{ any_of: ["MIT", "Apache-2.0"] }, "OFL-1.1"]
 
   depends_on "git"
 
@@ -56,6 +56,9 @@ class RadCarry < Formula
     zsh_completion.install "generated/_rad-carry"
     fish_completion.install "generated/rad-carry.fish"
     doc.install "README.md", "SECURITY.md", "CHANGELOG.md"
+    (doc/"docs").install "docs/nixos.md", "docs/how-it-works.svg", "docs/recursive-OFL.txt",
+                         "docs/example-status.svg", "docs/example-status.txt",
+                         "docs/example-log.svg", "docs/example-log.txt"
   end
 
   def caveats

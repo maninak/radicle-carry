@@ -66,6 +66,11 @@ jobs:
       - name: Pins
         if: matrix.os == 'ubuntu-latest'
         run: ci/pins.sh
+      # Draws the README's examples from the code and compares them to docs/. It builds the
+      # tests, so it comes after the cache is restored.
+      - name: Examples
+        if: matrix.os == 'ubuntu-latest'
+        run: ci/examples-check.sh
       # `--locked` makes a widened Cargo.toml requirement an error. A silent re-resolve would
       # pull a crate the dependency-age check never sees as added.
       - name: Lints

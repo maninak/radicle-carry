@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="248" viewBox="0 0 880 248">
+<style>
+  svg { --bg: #151a17; --fg: #d6ddd8; --d: #78847d; --w: #ffffff; --r: #ef7b74;
+        --g: #8fcf8a; --y: #e2c06a; --c: #6cc6c9; --bar: #2a312d }
+  @media (prefers-color-scheme: light) {
+    svg { --bg: #fbfbf8; --fg: #2a2f2c; --d: #8a928d; --w: #000000; --r: #b3261e;
+          --g: #2c7a2c; --y: #9a6a00; --c: #00707a; --bar: #e6e8e3 } }
+  text { font: 14px ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+         fill: var(--fg); white-space: pre }
+  .d { fill: var(--d) } .w { fill: var(--w) } .b { font-weight: 700 } .r { fill: var(--r) }
+  .g { fill: var(--g) } .y { fill: var(--y) } .c { fill: var(--c) }
+  .bg { fill: var(--bg) } .bar { fill: var(--bar) }
+</style>
+<rect class="bg" width="880" height="248" rx="8"/>
+<rect class="bar" width="880" height="28" rx="8"/>
+<rect class="bar" y="20" width="880" height="8"/>
+<circle cx="18" cy="14" r="5" fill="#ef6b5f"/><circle cx="36" cy="14" r="5" fill="#f5bd4f"/><circle cx="54" cy="14" r="5" fill="#61c454"/>
+<text x="18" y="54" xml:space="preserve">$ rad carry log</text>
+<text x="18" y="73" xml:space="preserve"><tspan class="d">2026-12-11 09:05 UTC</tspan>   R1 of "Add a --json flag to rad ls" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from</text>
+<text x="18" y="92" xml:space="preserve">                       chrome-phone (node EwHD9Z3L): waiting for the commit to arrive</text>
+<text x="18" y="111" xml:space="preserve"><tspan class="d">2026-12-11 09:07 UTC</tspan>   Pushing R2 of "Retry the fetch on timeout" in</text>
+<text x="18" y="130" xml:space="preserve">                       rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L)</text>
+<text x="18" y="149" xml:space="preserve"><tspan class="d">2026-12-11 09:07 UTC</tspan> <tspan class="g">✓</tspan> Pushed R2 of "Retry the fetch on timeout" in</text>
+<text x="18" y="168" xml:space="preserve">                       rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from chrome-phone (node EwHD9Z3L)</text>
+<text x="18" y="187" xml:space="preserve"><tspan class="d">2026-12-11 09:09 UTC</tspan>   R3 of "Bump the fetch timeout" in rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ from</text>
+<text x="18" y="206" xml:space="preserve">                       chrome-phone (node EwHD9Z3L): won't be pushed (not-fast-forward), main moved</text>
+<text x="18" y="225" xml:space="preserve">                       past the patch's base</text>
+</svg>
