@@ -242,7 +242,8 @@ pub fn write_status(dir: &Path, status: &Status) {
             &staged,
             serde_json::to_vec_pretty(status).map_err(io::Error::other)?,
         )?;
-        fs::rename(staged, status_path(dir))
+        fs::rename(staged, status_path(dir))?;
+        crate::config::sync_dir(dir)
     };
     if let Err(error) = write() {
         eprintln!(

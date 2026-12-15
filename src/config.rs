@@ -297,9 +297,15 @@ pub fn save(dir: &Path, config: &Config) -> Result<(), Error> {
         file.write_all(&json)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        fs::rename(&staged, &path)
+        fs::rename(&staged, &path)?;
+        sync_dir(dir)
     };
     write().map_err(|source| Error::Write { path, source })
+}
+
+/// Flushes `dir`'s entries, so a rename into it outlives a crash.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    fs::File::open(dir)?.sync_all()
 }
 
 /// How long a command waits for the lock before it says why it waits.

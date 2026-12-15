@@ -982,9 +982,15 @@ fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String)
 }
 
 /// Asks the user to type `name`, or takes `--confirm`. A report cannot be undone, so nothing
-/// changes until the name matches exactly.
-fn confirm_report(name: &str, confirm: Option<&str>) -> Result<(), Failure> {
-    let shown = state::printable(name);
+/// changes until the name matches exactly. A name that does not print as itself cannot be typed
+/// from what is shown, so then it asks for the Node ID.
+fn confirm_report(name: &str, nid: &NodeId, confirm: Option<&str>) -> Result<(), Failure> {
+    let expected = if state::printable(name) == name {
+        name.to_owned()
+    } else {
+        nid.to_human()
+    };
+    let shown = expected.as_str();
     let typed = match confirm {
         Some(typed) => typed.to_owned(),
         None if std::io::stdin().is_terminal() => {
@@ -1008,7 +1014,7 @@ fn confirm_report(name: &str, confirm: Option<&str>) -> Result<(), Failure> {
             )));
         }
     };
-    if typed == name {
+    if typed == expected {
         Ok(())
     } else {
         Err(refused(format!("That isn't {shown}. Nothing changed")))
@@ -1039,7 +1045,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             "That is this node's own Node ID, which rad carry never reports",
         ));
     }
-    confirm_report(&name, confirm)?;
+    confirm_report(&name, &nid, confirm)?;
 
     let (_lock, after_push) = take_lock(&dir)?;
     let mut config = config::load(&dir).context("reading your carriers")?;
