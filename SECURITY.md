@@ -2,9 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email **security@radicle.tools**. Please do not open a public issue for anything that would let someone else move a branch of yours.
-
-<!-- Add a GitHub private security advisory link here when the repository exists. -->
+Email **security@radicle.tools**, or open a [private security advisory](https://github.com/maninak/rad-carry/security/advisories/new) on GitHub. Please do not open a public issue for anything that would let someone else move a branch of yours.
 
 Expect an acknowledgement within 72 hours and an assessment within a week. If a fix is warranted it ships as a patch release with an advisory naming you, unless you would rather not be named.
 

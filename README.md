@@ -2,11 +2,10 @@
 
 [![Support maninak](https://img.shields.io/badge/Support-Donate-F6C915)](https://maninak.com/donate)
 
-<!-- Until the repository is published, the version badge finds no release and the rad: badge holds a placeholder. Put the RID in both rad: spots at `rad init`. -->
-[![version](https://img.shields.io/github/v/release/maninak/rad-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/rad-carry/releases/latest)
+<!-- TODO before publish: put the version badge back here, as radicle-backup's README has it, because until a release exists it reads "no releases found". -->
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
-[![rad: - not yet published](https://img.shields.io/static/v1?label=rad%3A&message=not%20yet%20published&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at)
+[![rad: - z2vj8AW1HqtMjqPBxTT85NJHKys1P](https://img.shields.io/static/v1?label=rad%3A&message=z2vj8AW1HqtMjqPBxTT85NJHKys1P&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P)
 [![radicle.tools artifact](https://img.shields.io/badge/radicle.tools-artifact-ff1aff?labelColor=15161c)](https://radicle.tools)
 
 **Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node. `rad carry`.**
@@ -52,10 +51,12 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when `
 ### From source
 
 ```sh
+rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P   # or git clone https://github.com/maninak/rad-carry
+cd rad-carry
 cargo install --locked --path .
 ```
 
-`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to (`Cargo.toml`).
+`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at Radicle 1.10.3, the release the `radicle` crate is pinned to (`Cargo.toml`).
 
 <details>
 <summary>On NixOS</summary>
@@ -129,8 +130,7 @@ CONTRIBUTING.md covers the rest of the workflow, including refreshing Grove's ca
 If this tool is useful to you:
 
 - 💛 Chip in with a [donation](https://maninak.com/donate).
-  <!-- TODO before publish: set the RID from rad init, and confirm the GitHub URL. -->
-- 🌱 `rad seed rad:RID-AT-RAD-INIT` to keep a copy on the network, and ⭐ star it on [GitHub](https://github.com/maninak/rad-carry).
+- 🌱 `rad seed rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P` to keep a copy on the network, and ⭐ star it on [GitHub](https://github.com/maninak/rad-carry).
 - 🗣️ Tell someone who still uses an identity per device and signs as myself and myself-laptop.
 
 ## License

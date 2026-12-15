@@ -1,6 +1,10 @@
 # Contributing
 
-<!-- TODO: rad-carry has no public repository yet. When it gets one, say here where it lives, how to clone it, and where issues go (radicle-backup takes issues on Radicle only). -->
+The Radicle repository is [`rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P`](https://app.radicle.at/nodes/seed.radicle.at/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P). Clone it with `rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P`.
+
+Patches are welcome either way: `rad patch` against that clone, or a GitHub pull request.
+
+**Issues live on Radicle only.** `rad issue open` in a clone of this repository; GitHub issues are turned off, because a bug report about Radicle tooling should not be the one thing about this project that only one company can serve. If Radicle is not an option for you, the `#support` channel on the [Radicle Zulip](https://radicle.zulipchat.com) reaches the same person.
 
 rad-carry is not published yet. This file is what a contributor needs once it is.
 
