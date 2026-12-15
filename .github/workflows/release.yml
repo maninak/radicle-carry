@@ -44,6 +44,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.ref }}
+      # Fails before anything publishes when a later job would lack its credential, because
+      # the GitHub release is public by then and cannot be half undone. Only presence is
+      # tested, first, so a missing one fails in seconds. A step's `env:`, never the job's,
+      # so no build step sees them. The apt key is passphrase-protected, so its passphrase
+      # is required too.
+      - name: Credentials for every publishing job
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          for name in RELEASE_SIGNING_KEY CARGO_REGISTRY_TOKEN APT_GPG_PRIVATE_KEY APT_GPG_PASSPHRASE R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            [ -n "${!name:-}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::not set, so the release would be half published:$missing"
+            exit 1
+          fi
       - id: check
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
@@ -76,8 +99,8 @@ jobs:
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit
 
-      # Needs no token. It fails while `publish = false` is set, and when crates.io would
-      # refuse the package, so a crate it would refuse stops the run before anything publishes.
+      # Needs no token. It fails when cargo would refuse to package or build the crate, so
+      # that stops the run before anything publishes.
       - name: Crates.io dry run
         run: cargo publish --dry-run --locked
 
