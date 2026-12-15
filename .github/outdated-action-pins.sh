@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# DORMANT: nothing runs this until rad-carry is on GitHub, which waits for its first
-# publication (0.1, after multi-device leaves Labs). The checks it makes are for that day.
 # Every action pin behind what its trailing comment tracks: `# v...` a release, else a branch
 set -euo pipefail
 

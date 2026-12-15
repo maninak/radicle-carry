@@ -1,9 +1,5 @@
 name: CI
 
-# DORMANT: GitHub runs nothing here until rad-carry is on GitHub, and it is not. The repository
-# is published when rad-carry is first published (0.1, after multi-device leaves Labs). Until
-# then nothing in this file has run, so expect to fix it on its first real run.
-
 on:
   push:
     branches: [master]
@@ -75,8 +71,9 @@ jobs:
       # pull a crate the dependency-age check never sees as added.
       - name: Lints
         run: cargo clippy --all-targets --locked
-      # The unit tests drive a real git over bare repos. Linux and macOS are the two platforms
-      # the service units cover, and there is no non-unix build to check.
+      # The unit tests drive a real git over bare repos. Linux runs the service code, which
+      # refuses to install anywhere else, and macOS checks that the rest builds and passes.
+      # There is no non-unix build to check.
       - name: Tests
         run: cargo test --locked
 

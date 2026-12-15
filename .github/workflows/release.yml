@@ -1,9 +1,5 @@
 name: Release
 
-# DORMANT: GitHub runs nothing here until rad-carry is on GitHub, and it is not. The repository
-# is published when rad-carry is first published (0.1, after multi-device leaves Labs). Until
-# then nothing in this file has run, so expect to fix it on its first real run.
-
 # Pushing a `v*` tag builds every artifact, publishes the release, refreshes the apt
 # repository and pushes the crate. `just release <version>` writes that tag.
 on:
@@ -92,9 +88,8 @@ jobs:
     name: publish the release
     needs: [version, artifacts]
     runs-on: ubuntu-latest
-    # Skipped on a fork. TODO: the repository name is not decided, so this never matches and
-    # a pushed v* tag publishes nothing. Write the real owner/name when the repository exists.
-    if: ${{ github.repository == 'REPOSITORY-NOT-SET' }}
+    # Skipped on a fork
+    if: ${{ github.repository == 'maninak/rad-carry' }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -171,9 +166,8 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Skipped on a fork. TODO: the repository name is not decided, so this never matches and
-    # the job never runs. Write the real owner/name when the repository exists.
-    if: ${{ github.repository == 'REPOSITORY-NOT-SET' }}
+    # Skipped on a fork
+    if: ${{ github.repository == 'maninak/rad-carry' }}
     env:
       APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
       APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
@@ -206,8 +200,8 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # TODO: the same placeholder as the apt job above
-    if: ${{ github.repository == 'REPOSITORY-NOT-SET' }}
+    # Skipped on a fork
+    if: ${{ github.repository == 'maninak/rad-carry' }}
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# Runs locally through `just deps`. CI runs it only once rad-carry is on GitHub, which waits
-# for its first publication (0.1, after multi-device leaves Labs).
+# Runs locally through `just deps` and in CI.
 """Refuse a dependency version published less than `--min-age-days` (default 7) days ago.
 
 Given `--base`, it checks only versions added since that ref, because an existing pin only
@@ -18,9 +17,8 @@ import time
 import urllib.error
 import urllib.request
 
-# crates.io asks automated clients to identify themselves and say where to complain. This turns
-# into the repository URL when rad-carry has one.
-USER_AGENT = "rad-carry-ci (info@radicle.tools)"
+# crates.io asks automated clients to identify themselves and say where to complain
+USER_AGENT = "rad-carry-ci (https://github.com/maninak/rad-carry)"
 PACKAGE = re.compile(r"^\[\[package\]\]$")
 FIELD = re.compile(r'^(name|version|source) = "(.*)"$')
 

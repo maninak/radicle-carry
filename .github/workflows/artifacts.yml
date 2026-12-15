@@ -1,9 +1,5 @@
 name: Artifacts
 
-# DORMANT: GitHub runs nothing here until rad-carry is on GitHub, and it is not. The repository
-# is published when rad-carry is first published (0.1, after multi-device leaves Labs). Until
-# then nothing in this file has run, so expect to fix it on its first real run.
-
 # Every binary and package a release ships, built exactly as a release builds them
 
 on:
@@ -42,8 +38,8 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-latest
             cross: false
-          # No Windows build, because the service is a systemd or launchd user unit and the node
-          # is reached on a unix control socket. No FreeBSD build, because it has neither unit.
+          # No Windows build, because the node is reached on a unix control socket. No FreeBSD
+          # build, because it has no systemd. macOS gets the binary without `service install`.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
