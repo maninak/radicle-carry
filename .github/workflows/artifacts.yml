@@ -161,8 +161,9 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           echo "LIBZ_SYS_STATIC=1" >> "$GITHUB_ENV"
 
+      # The recipe the tarballs use, so the packaged binary is the same file
       - name: Build
-        run: cross build --release --locked --target ${{ matrix.target }}
+        run: just build-cross ${{ matrix.target }}
 
       # cargo-deb reads the man page, completions and changelog from packaging/generated. The
       # recipe builds a host binary to write them, because the cross-built one cannot run here

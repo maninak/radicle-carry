@@ -184,8 +184,7 @@ repro:
 # CARGO_HOME. Needs cross 0.2.5 and docker, as a release build does.
 
 # Build the x86_64 musl release binary through cross twice from one clean checkout path, the
-# second with its own cargo home, and prove the two are the same file. They differ today
-# (packaging/README.md), so no CI job runs it.
+# second with its own cargo home, and prove the two are the same file. No CI job runs it yet.
 repro-musl:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -216,7 +215,13 @@ build-cross target:
     #!/usr/bin/env bash
     set -euo pipefail
     export SOURCE_DATE_EPOCH="$(just epoch)" LIBZ_SYS_STATIC=1
-    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=/build"
+    # cross mounts the host toolchain at /rust and adds its `rust-src` component on any run
+    # after the one that installed the target, and with it installed rustc names std's source
+    # by its real path under /rust, so the second remap puts back the /rustc/<hash> path a
+    # toolchain without it writes
+    hash="$(rustc -vV | sed -n 's/^commit-hash: //p')"
+    [ -n "$hash" ] || { echo "rustc -vV printed no commit-hash" >&2; exit 1; }
+    export CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=/rust/lib/rustlib/src/rust=/rustc/%s' "$PWD" "$hash")"
     export CFLAGS="-ffile-prefix-map=$PWD=/build"
     cross build --release --locked --target "{{target}}"
 
