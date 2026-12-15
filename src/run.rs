@@ -16,7 +16,7 @@ use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::carried::{self, Carried};
 use crate::config::{self, Act, Config, Held};
-use crate::error::Error;
+use crate::error::{Context as _, Error};
 use crate::hold;
 use crate::node::{self, Fetched, Seeding};
 use crate::push::{self, AfterPush};
@@ -206,8 +206,13 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     // it neither fetches nor pushes, since both ask the node first.
     service.is_node_running = node::running(&service.profile).is_some();
     if !service.is_node_running {
-        for rid in repos(service.profile.storage.path()) {
-            service.pass_repo(rid, &Wake::Start);
+        match repos(service.profile.storage.path()) {
+            Ok(rids) => {
+                for rid in rids {
+                    service.pass_repo(rid, &Wake::Start);
+                }
+            }
+            Err(err) => state::log(&service.dir, Level::Error, &err.to_string()),
         }
     }
     service.config_seen = config::bytes(&service.dir);
@@ -372,17 +377,27 @@ fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
     }
 }
 
-/// The repos in storage, by their directory names.
-pub fn repos(storage: &Path) -> Vec<RepoId> {
-    let Ok(entries) = fs::read_dir(storage) else {
-        return Vec::new();
+/// The repos in storage, by their directory names. Storage that cannot be listed is an error,
+/// since a repo left out would have its stop requests go unread. A name that is no RID is no
+/// repo, and is skipped.
+pub fn repos(storage: &Path) -> Result<Vec<RepoId>, Error> {
+    let context = || {
+        format!(
+            "listing the repositories in {}. Check that rad carry's user can read that directory",
+            storage.display()
+        )
     };
-    entries
-        .filter_map(|entry| {
-            let name = entry.ok()?.file_name();
-            format!("rad:{}", name.to_str()?).parse().ok()
-        })
-        .collect()
+    let mut rids = Vec::new();
+    for entry in fs::read_dir(storage).context(context())? {
+        let name = entry.context(context())?.file_name();
+        if let Some(rid) = name
+            .to_str()
+            .and_then(|name| format!("rad:{name}").parse().ok())
+        {
+            rids.push(rid);
+        }
+    }
+    Ok(rids)
 }
 
 impl Service {
@@ -420,8 +435,13 @@ impl Service {
         let seen = config::bytes(&self.dir);
         if seen != self.config_seen {
             self.config_seen = seen;
-            for rid in repos(self.profile.storage.path()) {
-                self.pass_repo(rid, &Wake::Config);
+            match repos(self.profile.storage.path()) {
+                Ok(rids) => {
+                    for rid in rids {
+                        self.pass_repo(rid, &Wake::Config);
+                    }
+                }
+                Err(err) => self.log_once(Level::Error, err.to_string()),
             }
             has_acted = true;
         }
@@ -461,7 +481,13 @@ impl Service {
 
     fn pass_all(&mut self) {
         self.is_node_running = node::running(&self.profile).is_some();
-        let rids = repos(self.profile.storage.path());
+        let rids = match repos(self.profile.storage.path()) {
+            Ok(rids) => rids,
+            Err(err) => {
+                self.unlisted(&err);
+                return;
+            }
+        };
         // A repo gone from storage leaves no pass to judge its merges, so their retries go too
         self.tracked.retain(|key, _| rids.contains(&key.rid));
         // A merge that waited only for the sweep is judged at once when it finishes, not on
@@ -512,11 +538,17 @@ impl Service {
             );
         }
         let user = *self.profile.id();
-        let watched: Vec<RepoId> = rids
-            .iter()
-            .copied()
-            .filter(|rid| is_watched(&self.profile, *rid, &user))
-            .collect();
+        let mut watched = Vec::new();
+        // A repo that cannot be told watched or not may need the fetch it would skip, so it is
+        // unread
+        let mut unknown = Vec::new();
+        for rid in rids {
+            match is_watched(&self.profile, *rid, &user) {
+                Ok(true) => watched.push(*rid),
+                Ok(false) => {}
+                Err(reason) => unknown.push((*rid, unreadable(&self.profile, *rid, &reason))),
+            }
+        }
         let profile = self.profile.clone();
         let unit = self.unit;
         let mut unpublished = Vec::new();
@@ -544,11 +576,15 @@ impl Service {
         );
         // A repo that is not watched holds no push of rad carry's, but its stop refs still count,
         // so one that cannot be read holds every push as a watched one does
-        for rid in rids.iter().filter(|rid| !watched.contains(rid)) {
+        for rid in rids
+            .iter()
+            .filter(|rid| !watched.contains(rid) && !unknown.iter().any(|(at, _)| at == *rid))
+        {
             if let Err(reason) = self.read_stops(*rid) {
                 unread.push((*rid, reason));
             }
         }
+        unread.extend(unknown);
         for rid in unpublished {
             self.log_once(
                 Level::Info,
@@ -605,22 +641,42 @@ impl Service {
             }
         };
         let mut config = self.config()?;
-        let delegate = delegate_repos(&self.profile);
+        let (delegate, unknown) = match delegate_repos(&self.profile) {
+            Ok(found) => found,
+            Err(err) => {
+                self.log_once(
+                    Level::Error,
+                    format!("{err}, so a report's publishes stay queued until it can"),
+                );
+                return None;
+            }
+        };
         let spread: Vec<config::Pending> = config
             .pending
             .iter()
             .filter(|pending| pending.act == Act::Publish && pending.rid.is_none())
             .cloned()
             .collect();
-        config
-            .pending
-            .retain(|pending| !(pending.act == Act::Publish && pending.rid.is_none()));
+        let before = config.pending.clone();
+        // A repo that could not be told may be one to publish in, so the publish that names no
+        // repo stays queued until every repo can be told, and the rest are published meanwhile
+        for reason in &unknown {
+            self.log_once(
+                Level::Error,
+                format!("A report's publish stays queued: {reason}"),
+            );
+        }
+        if unknown.is_empty() {
+            config
+                .pending
+                .retain(|pending| !(pending.act == Act::Publish && pending.rid.is_none()));
+        }
         for pending in spread {
             let published = config
                 .reported(&pending.nid)
                 .map(|reported| reported.published.clone())
                 .unwrap_or_default();
-            if delegate.is_empty() {
+            if delegate.is_empty() && unknown.is_empty() {
                 state::log(
                     &self.dir,
                     Level::Error,
@@ -642,7 +698,10 @@ impl Service {
                 }
             }
         }
-        if let Err(error) = config::save(&self.dir, &config) {
+        // Unchanged while a repo stays unreadable, so the config is not rewritten every pass
+        if config.pending != before
+            && let Err(error) = config::save(&self.dir, &config)
+        {
             state::log(&self.dir, Level::Error, &error.to_string());
             return None;
         }
@@ -764,7 +823,13 @@ impl Service {
     /// to be pushed for.
     fn apply_stored_stops(&mut self, config: &mut Config) -> Result<(), Error> {
         let profile = self.profile.clone();
-        let rids = repos(profile.storage.path());
+        let rids = match repos(profile.storage.path()) {
+            Ok(rids) => rids,
+            Err(err) => {
+                self.unlisted(&err);
+                return Err(err);
+            }
+        };
         let requests = match stored_requests(&rids, |rid| read_repo_stops(&profile, rid)) {
             Ok(requests) => requests,
             Err((rid, reason)) => {
@@ -840,16 +905,19 @@ impl Service {
             .iter()
             .any(|pending| pending.act == Act::Publish && pending.rid.is_none())
         {
-            match self.spread_publishes() {
-                Some(config) => config,
-                None => return,
-            }
+            // Unspread, those publishes stay queued and the other acts still run, as a Block of
+            // a reported node must not wait on a repo that cannot be read
+            self.spread_publishes().unwrap_or(config)
         } else {
             config
         };
         let mut done = Vec::new();
         for pending in &config.pending {
             let nid = pending.nid;
+            // Only one that `spread_publishes` could not spread, which it logged
+            if pending.act == Act::Publish && pending.rid.is_none() {
+                continue;
+            }
             if nid == user {
                 state::log(
                     &self.dir,
@@ -948,6 +1016,18 @@ impl Service {
         if let Err(error) = config::save(&self.dir, &config) {
             state::log(&self.dir, Level::Error, &error.to_string());
         }
+    }
+
+    /// Storage could not be listed, so a repo's stop requests may go unread: nothing is pushed
+    /// until a sweep lists and reads every repo again.
+    fn unlisted(&mut self, err: &Error) {
+        self.log_once(
+            Level::Error,
+            format!("{err}. Nothing is pushed in any repository until it can be listed"),
+        );
+        self.stalled = Some("your storage cannot be listed".to_owned());
+        self.sweep = Sweep::Reading;
+        self.arm_sweep_retry();
     }
 
     /// Moves each due retry of `rid`'s merges a step on, for a pass that could not judge them,
@@ -1508,13 +1588,16 @@ pub fn read_repo_stops(profile: &Profile, rid: RepoId) -> Result<hold::Read, Str
         .repository(rid)
         .map_err(|err| err.to_string())
         .and_then(|repo| hold::read(&repo.backend, &user).map_err(|err| err.to_string()))
-        .map_err(|err| {
-            let path = profile.storage.path().join(rid.canonical());
-            format!(
-                "{err}. If storage holds it broken, stop your node, move {} out of storage and start the node again",
-                path.display()
-            )
-        })
+        .map_err(|err| unreadable(profile, rid, &err))
+}
+
+/// Why `rid` cannot be read, with the way out.
+pub fn unreadable(profile: &Profile, rid: RepoId, err: &str) -> String {
+    let path = profile.storage.path().join(rid.canonical());
+    format!(
+        "{err}. If storage holds it broken, stop your node, move {} out of storage and start the node again",
+        path.display()
+    )
 }
 
 /// One repo's stop requests.
@@ -1651,17 +1734,21 @@ fn unfollow_unless_blocked(
 
 /// Whether the start sweep must fetch `rid` before anything is pushed: a repo this node seeds
 /// where the user is a delegate, as rad carry pushes only there and a node of the user's
-/// publishes its stop requests there.
-pub fn is_watched(profile: &Profile, rid: RepoId, user: &NodeId) -> bool {
-    if !matches!(node::seeding(profile, &rid), Ok(Seeding::Seeded(_))) {
-        return false;
+/// publishes its stop requests there. An error when that cannot be read, which the caller
+/// takes as unread, since the fetch it would skip could bring a stop request.
+pub fn is_watched(profile: &Profile, rid: RepoId, user: &NodeId) -> Result<bool, String> {
+    match node::seeding(profile, &rid).map_err(|err| err.to_string())? {
+        Seeding::Seeded(_) => {}
+        Seeding::NotSeeded => return Ok(false),
     }
-    profile
+    let repo = profile
         .storage
         .repository(rid)
-        .ok()
-        .and_then(|repo| repo.identity_doc().ok())
-        .is_some_and(|doc| doc.doc.is_delegate(&(*user).into()))
+        .map_err(|err| format!("cannot open it: {err}"))?;
+    let doc = repo
+        .identity_doc()
+        .map_err(|err| format!("cannot read its identity: {err}"))?;
+    Ok(doc.doc.is_delegate(&(*user).into()))
 }
 
 /// What storage holds for one repo's user Merges.
@@ -1843,7 +1930,14 @@ pub fn stored_merges(
     errors: &mut Vec<String>,
 ) -> Vec<MergeStatus> {
     let mut merges = Vec::new();
-    for rid in repos(profile.storage.path()) {
+    let rids = match repos(profile.storage.path()) {
+        Ok(rids) => rids,
+        Err(err) => {
+            errors.push(err.to_string());
+            return merges;
+        }
+    };
+    for rid in rids {
         let Some(discovered) = discover(profile, rid, config, errors) else {
             continue;
         };
@@ -2270,13 +2364,24 @@ fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
     }
 }
 
-/// The repos this node seeds where the user is a delegate, where a final report is published.
-pub fn delegate_repos(profile: &Profile) -> Vec<RepoId> {
+/// The repos this node seeds where the user is a delegate, where a final report is published,
+/// and why each repo that could not be told was left out, so one broken repo holds back the
+/// report only there. An error when storage cannot be listed.
+pub fn delegate_repos(profile: &Profile) -> Result<(Vec<RepoId>, Vec<String>), Error> {
     let user = *profile.id();
-    repos(profile.storage.path())
-        .into_iter()
-        .filter(|rid| is_watched(profile, *rid, &user))
-        .collect()
+    let mut delegate = Vec::new();
+    let mut unknown = Vec::new();
+    for rid in repos(profile.storage.path())? {
+        match is_watched(profile, rid, &user) {
+            Ok(true) => delegate.push(rid),
+            Ok(false) => {}
+            Err(reason) => unknown.push(format!(
+                "Couldn't tell whether you are a delegate of {rid} ({})",
+                unreadable(profile, rid, &reason)
+            )),
+        }
+    }
+    Ok((delegate, unknown))
 }
 
 /// A repo's name as its identity says, `None` when it cannot be read.
@@ -2492,6 +2597,20 @@ mod tests {
             commit: tree,
             is_unread: false,
         }
+    }
+
+    /// An empty list would read as a storage holding no stop request.
+    #[test]
+    fn storage_that_cannot_be_listed_is_an_error_and_not_an_empty_list() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        assert!(repos(&dir.path().join("gone")).is_err());
+        let rid = "z2XsFhTLvCYSEywzvRiUq8wWeggwJ";
+        fs::create_dir(dir.path().join(rid)).expect("a repo");
+        fs::create_dir(dir.path().join("not-a-rid")).expect("a dir");
+        assert_eq!(
+            repos(dir.path()).expect("listed"),
+            vec![format!("rad:{rid}").parse::<RepoId>().expect("a rid")]
+        );
     }
 
     /// A stop never loosens from the network: only `add` or `report` ends a pause.

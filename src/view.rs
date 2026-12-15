@@ -831,9 +831,17 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for reported in standings.reported {
         let name = state::printable(&reported.name);
         let (mark, reach) = match (&reported.queued, reported.reached) {
-            (None, _) => (
+            (None, 0) => (
                 Mark::Neutral,
-                "Its report is queued for every repository where you are a delegate.".to_owned(),
+                "Its report is queued for every repository where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.".to_owned(),
+            ),
+            // Some went out and the rest wait on a repository rad carry cannot read
+            (None, reached) => (
+                Mark::Warn,
+                format!(
+                    "Its report reached {reached} {} and waits until rad carry can read every repository this node seeds. `rad carry log` names the one it cannot.",
+                    plural(reached, "repository", "repositories")
+                ),
             ),
             (Some(queued), reached) if !queued.is_empty() => (
                 Mark::Neutral,

@@ -575,9 +575,16 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
         ));
     };
     let user = *profile.id();
-    for rid in run::repos(profile.storage.path()) {
-        if !run::is_watched(profile, rid, &user) {
-            continue;
+    for rid in run::repos(profile.storage.path())? {
+        match run::is_watched(profile, rid, &user) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(reason) => {
+                return Err(Failure::Refused(Refusal::new(format!(
+                    "Couldn't read {rid} ({}), so rad carry won't take {shown} back yet: a merge it signed in the meantime could be in it",
+                    run::unreadable(profile, rid, &reason)
+                ))));
+            }
         }
         let unit = service::unit_from_env();
         let fetch = || Some(view::rad_command(unit, &format!("sync --fetch {rid}")));
@@ -615,7 +622,7 @@ fn stamped_merges(
 ) -> Result<Vec<(RepoId, carried::Carried)>, Failure> {
     let user = *profile.id();
     let mut found = Vec::new();
-    for rid in run::repos(profile.storage.path()) {
+    for rid in run::repos(profile.storage.path())? {
         let repo = profile
             .storage
             .repository(rid)
@@ -648,7 +655,7 @@ fn stamped_merges(
 /// of them pauses it again.
 fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<String>, Failure> {
     let mut trees = Vec::new();
-    for rid in run::repos(profile.storage.path()) {
+    for rid in run::repos(profile.storage.path())? {
         let read = run::read_repo_stops(profile, rid)
             .map_err(|err| Error::msg(format!("reading the stop requests in {rid}"), err))?;
         trees.extend(
@@ -1070,6 +1077,8 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     // The parts that need the profile and the node run now when they can, else stay queued
     let mut queued = Vec::new();
     let mut is_needing_user = false;
+    // Set when the repos to publish the report in could not be listed
+    let mut is_unlisted = false;
     let mut lines = Vec::new();
     match &profile {
         Err(err) => {
@@ -1086,7 +1095,23 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             );
         }
         Ok(profile) => {
-            let delegate = run::delegate_repos(profile);
+            // A repo that could not be told keeps the publish that names no repo queued, and
+            // the service spreads it once every repo can be told
+            let (delegate, unknown) = match run::delegate_repos(profile) {
+                Ok(found) => found,
+                Err(error) => (Vec::new(), vec![error.to_string()]),
+            };
+            for reason in &unknown {
+                state::record(
+                    &dir,
+                    Level::Error,
+                    &format!("The report of node {nid} stays queued: {reason}"),
+                );
+                queued.push(format!(
+                    "Publish the report wherever else you are a delegate, once rad carry can read every repository this node seeds ({reason})."
+                ));
+            }
+            is_unlisted = !unknown.is_empty();
             match node::running(profile) {
                 None => {
                     queued.push(format!("Block {nid}."));
@@ -1137,9 +1162,11 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                             }
                         }
                     }
-                    config.pending.retain(|pending| {
-                        !(pending.nid == nid && pending.act == config::Act::Publish)
-                    });
+                    if !is_unlisted {
+                        config.pending.retain(|pending| {
+                            !(pending.nid == nid && pending.act == config::Act::Publish)
+                        });
+                    }
                     config
                         .pending
                         .extend(failed.iter().map(|rid| config::Pending {
@@ -1166,7 +1193,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     }
                 }
             }
-            if delegate.is_empty() {
+            if !is_unlisted && delegate.is_empty() {
                 config
                     .pending
                     .retain(|pending| !(pending.nid == nid && pending.act == config::Act::Publish));
@@ -1176,7 +1203,14 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         }
     }
 
-    if is_needing_user {
+    if is_unlisted {
+        is_needing_user = true;
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!("Reported {shown} stolen here. rad carry couldn't read which repositories to publish the report in, so it may not reach all your other nodes yet."))
+        );
+    } else if is_needing_user {
         println!(
             "{} {}",
             style.warn_mark(),
@@ -1198,7 +1232,11 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         println!(
             "{} {}",
             style.dot_mark(),
-            style.bold("Queued: runs when your node starts, before rad carry pushes anything.")
+            style.bold(if is_unlisted {
+                "Queued:"
+            } else {
+                "Queued: runs when your node starts, before rad carry pushes anything."
+            })
         );
         for line in &queued {
             println!("  {}", style.dim(line));
@@ -1238,7 +1276,20 @@ fn signed_by(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
     let user = *profile.id();
     let dir = config::dir(profile.home.path());
     let mut signed = Vec::new();
-    for rid in run::repos(profile.storage.path()) {
+    let rids = match run::repos(profile.storage.path()) {
+        Ok(rids) => rids,
+        Err(err) => {
+            state::record(&dir, Level::Error, &err.to_string());
+            signed.push((
+                "Your storage".to_owned(),
+                vec![format!(
+                    "Couldn't list it ({err}), so this list may be short"
+                )],
+            ));
+            return signed;
+        }
+    };
+    for rid in rids {
         let lines = profile
             .storage
             .repository(rid)
@@ -1405,6 +1456,19 @@ fn status() -> Result<ExitCode, Failure> {
             (config::Act::Unfollow, _) => format!("Unfollow {}.", pending.nid),
             (config::Act::Publish, Some(rid)) => {
                 format!("Publish the report of {} in {rid}.", pending.nid)
+            }
+            // Beside a publish already made or queued, it waits on a repository it cannot read
+            (config::Act::Publish, None)
+                if config.pending.iter().any(|other| {
+                    other.nid == pending.nid && other.act == config::Act::Publish && other.rid.is_some()
+                }) || config
+                    .reported(&pending.nid)
+                    .is_some_and(|reported| !reported.published.is_empty()) =>
+            {
+                format!(
+                    "Publish the report of {} in any other repository where you are a delegate, once rad carry can read every repository this node seeds.",
+                    pending.nid
+                )
             }
             (config::Act::Publish, None) => format!(
                 "Publish the report of {} in every repository where you are a delegate.",
