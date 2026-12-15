@@ -147,7 +147,7 @@ pub struct Problem {
 }
 
 /// What the service last saw.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub updated: u64,
@@ -156,6 +156,52 @@ pub struct Status {
     pub problems: Vec<Problem>,
     #[serde(default)]
     pub merges: Vec<MergeStatus>,
+    /// When this node first held each merge, in seconds since the epoch by its own clock, by
+    /// `<RID>/<patch>/<revision>/<commit>/<node>`. Rule 7's day starts here.
+    #[serde(default)]
+    pub first_seen: std::collections::BTreeMap<String, u64>,
+    /// The start sweep, which reads every stop request before anything is pushed.
+    #[serde(default)]
+    pub sweep: Sweep,
+    /// Stop refs that named this node, which rad carry ignores.
+    #[serde(default)]
+    pub alarms: Vec<Alarm>,
+    /// Takeover notices read.
+    #[serde(default)]
+    pub notices: Vec<Notice>,
+    /// Why the sweep cannot read yet, while the node answers but its events cannot be followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<String>,
+}
+
+/// Where the start sweep stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Sweep {
+    /// It has not finished, so nothing is pushed.
+    #[default]
+    Reading,
+    /// These repos could not be fetched, so nothing is pushed in any repo.
+    Unread { rids: Vec<String> },
+    /// Every watched repo was fetched and read.
+    Done,
+}
+
+/// A stop ref in the namespace of `by` that named this node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alarm {
+    pub rid: String,
+    pub by: String,
+}
+
+/// A takeover notice from the node `by`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub rid: String,
+    pub by: String,
+    /// `writer`, `new-key`, or `None` for a body this build cannot read.
+    #[serde(default)]
+    pub act: Option<String>,
 }
 
 impl Status {

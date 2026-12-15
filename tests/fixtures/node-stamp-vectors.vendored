@@ -1,0 +1,317 @@
+grove-commit: 873f733e76052660db411b3d549ce0abee8ac368
+grove-path: packages/core/test/fixtures/node-stamp-vectors.json
+sha256: 1b4a09bf8ad4622b420d0d56eb346011fd6588bb83f8898c31f32e456e53523e
+
+{
+  "version": 1,
+  "about": "The node stamp (stolen-carrier spec, SC-2) cases every implementation runs. Each row reads `blob` as the `node` entry of a change with that manifest and those action blob oids, in COB `objectId` (null for a root change) of type `typeName` in repo `rid`. `expect` is the signing Node ID, \"newer\" for a stamp version above 1 written as a JSON integer of any size, or null for no stamp (a version written as a float such as 2.0, or as a string, included). `payload` pins the signed bytes of the first row, made with `nodeSecretKey` (Ed25519 seed, hex).",
+  "nodeSecretKey": "0707070707070707070707070707070707070707070707070707070707070707",
+  "nodeId": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
+  "payload": "radicle-node-stamp/1\nrad:zp3u5PhN9wrNpsGCwfkeedq6MYc\nxyz.radicle.patch\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ncccccccccccccccccccccccccccccccccccccccc\ndddddddddddddddddddddddddddddddddddddddd\n",
+  "cases": [
+    {
+      "name": "a stamp on a change of an existing patch verifies",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\",\"v\":1}",
+      "expect": {
+        "nid": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      }
+    },
+    {
+      "name": "a stamp on a root change binds an empty object line",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": null,
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z5BfX6ophntK1tP79PTgLbXACwmFrajPoPdFBTHeBrPWneZvT6HTxWbMgWvkVk1NhopszE2nmriD2jDrkspT5x1Aa\",\"v\":1}",
+      "expect": {
+        "nid": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      }
+    },
+    {
+      "name": "a stamp with no actions binds the manifest alone",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"zzAuwGXW25KKPjhAuEqmC91o5yScFC9Xg5mQWyb6mAoFpb75Ex9tpondknz1XttoscHRb4WtcQgDD3HEZigMFyK3\",\"v\":1}",
+      "expect": {
+        "nid": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      }
+    },
+    {
+      "name": "an unknown member is skipped as serde skips it",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"note\":\"later field\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\",\"v\":1}",
+      "expect": {
+        "nid": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+      }
+    },
+    {
+      "name": "a signature with one bit flipped fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2fVa7bAv5tTBJBNrfPFKx5qdEaWGrGwKb6kaiutKVrUiydSP4bRhJ1L5JrYws3UNnyJH3VWgQjgk8w23so7i4WfJ\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a stamp lifted from another repo fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z51NrVtiGWJvotbDjUaWbvFZAUhpKSvmUzg2wXwLeST9jG1mtKFhL1cD1UDZavjoKr4tSB4oV2EdGCoocXQqE4FmQ\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a stamp lifted from another object fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z4PjrCv9JVyQ6fTTF1fEg3yvn2sEE1hKvcJ1SDSwK79jKVaNSYQbqo9L1xnFnAW8FCbQm71ZrjyE2ZSy5DrPh9UGW\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a stamp lifted from another COB type fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z4iDQat3Fepm84uSVJmivi4qjm8jUaKMZSWW4Hte5PnrwWYTFV7syWcwCSo77zXRoL4XcichtR4jqgMfKhmkfB1nE\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a stamp of a root change read on a later change fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z5BfX6ophntK1tP79PTgLbXACwmFrajPoPdFBTHeBrPWneZvT6HTxWbMgWvkVk1NhopszE2nmriD2jDrkspT5x1Aa\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "actions in another order fail",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z3kNkG1QgAQWHayQXjjJtHbc6QNVEuTs7AN9qxtFWZ7Bp4NfLqCJEJ58r36gLurTRgfHmwoxtJBZ346TCemVeE3Bc\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a stamp naming one node signed by another fails",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2xzwsP1UbbSHKLWzHRfuG3kXdQfyJXiqzkpJ6mjPUuNbHGWAmEniLT1adUYAL9oWkjmVAMNLuW7vyHLdZP7jPAwx\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a newer version is read as newer whatever its other fields",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"anything\",\"v\":2}",
+      "expect": "newer"
+    },
+    {
+      "name": "a version past 2^53 as an integer token, u64's largest, is newer",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"anything\",\"v\":18446744073709551615}",
+      "expect": "newer"
+    },
+    {
+      "name": "a version of 2^64, past what a u64 holds, is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"anything\",\"v\":18446744073709551616}",
+      "expect": null
+    },
+    {
+      "name": "a version written as a float is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"anything\",\"v\":2.0}",
+      "expect": null
+    },
+    {
+      "name": "a version written as a string is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"anything\",\"v\":\"2\"}",
+      "expect": null
+    },
+    {
+      "name": "version 0 is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\",\"v\":0}",
+      "expect": null
+    },
+    {
+      "name": "a missing version is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\"}",
+      "expect": null
+    },
+    {
+      "name": "a missing signature is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a Node ID with the did:key prefix is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a signature of the wrong length is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"zFEGUwmU7p8CGwDu5iHdMubH5f93qh5vHvFCFnrKTbFeJSF4BXC65XTh47jAi3dQFV1RMLLMJGmzrUmaWeQ3n1N\",\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a repeated key is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "{\"nid\":\"z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z\",\"sig\":\"z2eLKCb6ZiVZ2B7x6CJ9N23wGFJnTEmywm7av47JiEMYziioLsQf3CyHR9LeEUtrSTq7E4TKNhU1KhgHkD9t6uRFn\",\"v\":1,\"v\":1}",
+      "expect": null
+    },
+    {
+      "name": "a blob that is not JSON is no stamp",
+      "rid": "rad:zp3u5PhN9wrNpsGCwfkeedq6MYc",
+      "typeName": "xyz.radicle.patch",
+      "objectId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "actions": [
+        "cccccccccccccccccccccccccccccccccccccccc",
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "blob": "node",
+      "expect": null
+    }
+  ]
+}

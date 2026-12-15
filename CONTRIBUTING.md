@@ -45,7 +45,7 @@ Every constraint states its reason. If you meet one whose reason no longer holds
 
 ## The shared rule cases
 
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against. It is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take a new copy from Grove with `just vendor-cases <grove checkout>`, and the header with it. The test only holds the copy to its own header, so run `just cases-drift <grove checkout>` on every case list bump and every radicle pin bump. It fails when the copy is not the list Grove has committed. Grove's source is not public yet, so only the maintainer can run `just cases-drift`, and until then the vendored file is the list the rule here is held to.
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each is vendored: its header names the Grove commit it came from and the sha256 of the bytes after the header. Never edit it by hand. Take new copies from Grove with `just vendor-cases <grove checkout>`, and the headers with them. The test only holds the copy to its own header, so run `just cases-drift <grove checkout>` on every case list bump and every radicle pin bump. It fails when a copy is not the file Grove has committed. Grove's source is not public yet, so only the maintainer can run `just cases-drift`, and until then the vendored file is the list the rule here is held to.
 
 ## Messages and docs
 

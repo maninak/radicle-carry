@@ -1,6 +1,8 @@
 //! The carrier merge rule: the one pure function that decides whether a carried merge is pushed,
 //! waits or is refused.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 /// A patch's lifecycle as the rule reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -21,45 +23,84 @@ pub enum Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Liveness {
     Live,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "heartwood's Patch::revisions leaves a redacted revision out, which the rule reads as redacted too"
-        )
-    )]
+    // heartwood's `Patch::revisions` leaves a redacted revision out, which the rule reads as
+    // redacted too, so only the shared cases build this
     Redacted,
+}
+
+/// Where one of the user's nodes stands at the writing node, by the Node ID a stamp names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Added and not paused.
+    Live,
+    /// Paused by a stop request, so what it stamped waits.
+    Held,
+    /// Never added, so what it stamped waits until it is.
+    NotAdded,
+    /// Removed by the user, so what it stamped is refused.
+    Forgotten,
+    /// Reported stolen, which is final, so what it stamped is refused.
+    Reported,
+}
+
+/// A change's node stamp as the rule reads it. A change with none, or with one that fails, has
+/// no `Stamp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stamp<N> {
+    /// A stamp that verifies, naming the node that made the change.
+    Node(N),
+    /// A stamp of a version above 1, which this build cannot judge.
+    Newer,
 }
 
 /// A revision as the rule reads it, in the patch's revision order.
 #[derive(Debug, Clone)]
-pub struct Revision<P, O> {
+pub struct Revision<P, O, N> {
     pub id: O,
     pub author: P,
     /// The revision's head commit.
     pub head: O,
     pub liveness: Liveness,
+    /// The stamp of the change that opened it, read only for the user's revisions.
+    pub stamp: Option<Stamp<N>>,
+    /// Whether the change that opened it is in the user's own namespace's history of the
+    /// patch, which rule 7 reads for an unstamped revision of the user's.
+    pub is_in_user_history: bool,
 }
 
-/// The signed intent: merge `revision` at `commit`, signed by `signer`.
+/// The signed intent: merge `revision` at `commit`, signed by `signer`, in a change `stamp`
+/// names the node of.
 #[derive(Debug, Clone)]
-pub struct Merge<P, O> {
+pub struct Merge<P, O, N> {
     pub revision: O,
     pub commit: O,
     pub signer: P,
+    pub stamp: Option<Stamp<N>>,
 }
 
 /// The public facts one carried merge is judged on.
 #[derive(Debug, Clone)]
-pub struct Facts<P, O> {
+pub struct Facts<P, O, N: Ord> {
     pub status: Status,
     pub target: Target,
     pub patch_author: P,
     /// The merging user, whose branch the merge is pushed to.
     pub user: P,
     /// Every revision in the patch's order, a redacted one marked.
-    pub revisions: Vec<Revision<P, O>>,
-    pub merge: Merge<P, O>,
+    pub revisions: Vec<Revision<P, O, N>>,
+    pub merge: Merge<P, O, N>,
+    /// Where each of the user's nodes stands. A node it leaves out is not added.
+    pub standing: BTreeMap<N, Standing>,
+    /// The nodes stamping the user's Merges of the merged revision. Rule 7 lets a merge through
+    /// once two of them are live.
+    pub merge_nodes: Vec<N>,
+    /// Whether the patch author is no delegate and has no patch the repo shows as merged.
+    pub is_author_new: bool,
+    /// Whether the writing node stamps its own changes, so an unstamped revision of the user's
+    /// came from no node of theirs. The Radicle CLI cannot stamp, so rad carry passes false.
+    pub does_writer_stamp: bool,
+    /// Whether the writing node has held the Merge a day by its own clock.
+    pub is_second_node_wait_over: bool,
     /// The default branch rule's allowed set.
     pub allowed: Vec<P>,
     /// The user's default branch, `None` when the user has none.
@@ -82,6 +123,16 @@ pub trait Objects<O> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal<O> {
     NotUser,
+    /// The Merge's change names no node, or a stamp that fails.
+    NoStamp,
+    /// The Merge's node was removed.
+    ForgottenCarrier,
+    /// The Merge's node was reported stolen.
+    ReportedCarrier,
+    /// The merged revision came from a node that was removed or reported.
+    DisownedRevision,
+    /// The merged revision is the user's and names no node, while the writing node stamps.
+    UnstampedRevision,
     Archived,
     Merged,
     NotDefaultTarget,
@@ -99,7 +150,18 @@ pub enum Wait {
     /// The user has no default branch and the repo no canonical head, so there is no old side
     /// to fast-forward from.
     NoBase,
+    /// A stamp of a version this build cannot read, on the Merge or the merged revision.
+    NewerStamp,
+    /// The Merge's node was never added.
     NotAdded,
+    /// The Merge's node is paused.
+    HeldNode,
+    /// The merged revision's node is paused.
+    HeldRevision,
+    /// The merged revision's node was never added.
+    NotAddedRevision,
+    /// Rule 7: code that needs a Merge from a second live node, or a day.
+    SecondNode,
     ScopeFollowed,
     NoFetch,
 }
@@ -114,13 +176,6 @@ pub enum Verdict<O> {
     Refuse(Refusal<O>),
 }
 
-/// Whether the writing node has added the carrier whose namespace published the merge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Listing {
-    Added,
-    NotAdded,
-}
-
 /// The seeding scope the writing node applies to the repo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -130,37 +185,31 @@ pub enum Scope {
 
 /// The fetch before the push: the revisions it brought, or that it reached no node.
 #[derive(Debug, Clone)]
-pub enum Fetch<P, O> {
-    Reached(Vec<Revision<P, O>>),
+pub enum Fetch<P, O, N> {
+    Reached(Vec<Revision<P, O, N>>),
     NoNode,
 }
 
-/// The executor's own conditions, judged before any fetch, the first failing one deciding.
-pub fn judge_before_fetch(listing: Listing, scope: Scope) -> Option<Wait> {
-    if listing == Listing::NotAdded {
-        return Some(Wait::NotAdded);
-    }
-    if scope == Scope::Followed {
-        return Some(Wait::ScopeFollowed);
-    }
-    None
+/// The executor's own condition, judged before any fetch.
+pub fn judge_before_fetch(scope: Scope) -> Option<Wait> {
+    (scope == Scope::Followed).then_some(Wait::ScopeFollowed)
 }
 
-/// Judges a carried merge as an executor does: its own conditions, then the fetch, then the rule
+/// Judges a carried merge as an executor does: its own condition, then the fetch, then the rule
 /// on the facts with the fetched revisions appended.
-pub fn judge_carried<P, O, X>(
-    listing: Listing,
+pub fn judge_carried<P, O, N, X>(
     scope: Scope,
-    fetch: Fetch<P, O>,
-    mut facts: Facts<P, O>,
+    fetch: Fetch<P, O, N>,
+    mut facts: Facts<P, O, N>,
     objects: &X,
 ) -> Result<Verdict<O>, X::Error>
 where
     P: PartialEq,
     O: PartialEq + Clone,
+    N: Ord,
     X: Objects<O>,
 {
-    if let Some(wait) = judge_before_fetch(listing, scope) {
+    if let Some(wait) = judge_before_fetch(scope) {
         return Ok(Verdict::Wait(wait));
     }
     match fetch {
@@ -172,30 +221,144 @@ where
     }
 }
 
+/// The standing `standing` gives `nid`, not added when it names none.
+pub fn standing_of<N: Ord>(standing: &BTreeMap<N, Standing>, nid: &N) -> Standing {
+    standing.get(nid).copied().unwrap_or(Standing::NotAdded)
+}
+
+/// Where the node that pushed `revision` stands, for a revision of the user's (rule 3): live
+/// when it counts, the stamped node's standing otherwise, and forgotten for an unstamped one
+/// while the writing node stamps its own. A newer stamp counts, since skipping it could let an
+/// older revision reach the branch. A revision by anyone else counts: its stamp is never read,
+/// since that node is not the user's to stop.
+pub fn revision_standing<P: PartialEq, O, N: Ord>(
+    revision: &Revision<P, O, N>,
+    user: &P,
+    standing: &BTreeMap<N, Standing>,
+    does_writer_stamp: bool,
+) -> Standing {
+    if revision.author != *user {
+        return Standing::Live;
+    }
+    match &revision.stamp {
+        Some(Stamp::Newer) => Standing::Live,
+        None if does_writer_stamp => Standing::Forgotten,
+        None => Standing::Live,
+        Some(Stamp::Node(nid)) => standing_of(standing, nid),
+    }
+}
+
 /// The only revision whose carried merge may be pushed: the newest live one by the patch's
 /// author or by the merging user, as heartwood's `Patch::latest_by` for either key, whichever
-/// comes later.
-pub fn latest_revision<'a, P: PartialEq, O>(
-    revisions: &'a [Revision<P, O>],
+/// comes later, skipping a revision of the user's whose node does not count (rule 3), so a
+/// stolen node cannot cancel the user's merge by pushing a newer revision.
+pub fn latest_revision<'a, P: PartialEq, O, N: Ord>(
+    revisions: &'a [Revision<P, O, N>],
     patch_author: &P,
     user: &P,
-) -> Option<&'a Revision<P, O>> {
+    standing: &BTreeMap<N, Standing>,
+    does_writer_stamp: bool,
+) -> Option<&'a Revision<P, O, N>> {
     revisions.iter().rev().find(|revision| {
         revision.liveness == Liveness::Live
             && (revision.author == *patch_author || revision.author == *user)
+            && revision_standing(revision, user, standing, does_writer_stamp) == Standing::Live
     })
 }
 
-/// Judges one carried merge by the carrier merge rule, rule by rule, the first failing rule deciding.
-pub fn judge<P, O, X>(facts: &Facts<P, O>, objects: &X) -> Result<Verdict<O>, X::Error>
+/// Rule 1's clauses on the Merge's own stamp.
+fn judge_merge_stamp<P, O, N: Ord>(facts: &Facts<P, O, N>) -> Option<Verdict<O>> {
+    let nid = match &facts.merge.stamp {
+        None => return Some(Verdict::Refuse(Refusal::NoStamp)),
+        Some(Stamp::Newer) => return Some(Verdict::Wait(Wait::NewerStamp)),
+        Some(Stamp::Node(nid)) => nid,
+    };
+    match standing_of(&facts.standing, nid) {
+        Standing::Live => None,
+        Standing::NotAdded => Some(Verdict::Wait(Wait::NotAdded)),
+        Standing::Held => Some(Verdict::Wait(Wait::HeldNode)),
+        Standing::Forgotten => Some(Verdict::Refuse(Refusal::ForgottenCarrier)),
+        Standing::Reported => Some(Verdict::Refuse(Refusal::ReportedCarrier)),
+    }
+}
+
+/// Rule 3's clause on the revision the Merge names.
+fn judge_revision_standing<P: PartialEq, O, N: Ord>(
+    revision: &Revision<P, O, N>,
+    facts: &Facts<P, O, N>,
+) -> Option<Verdict<O>> {
+    if revision.author == facts.user {
+        match revision.stamp {
+            Some(Stamp::Newer) => return Some(Verdict::Wait(Wait::NewerStamp)),
+            // No node of the user's pushed it, which names no node to report or add
+            None if facts.does_writer_stamp => {
+                return Some(Verdict::Refuse(Refusal::UnstampedRevision));
+            }
+            _ => {}
+        }
+    }
+    match revision_standing(
+        revision,
+        &facts.user,
+        &facts.standing,
+        facts.does_writer_stamp,
+    ) {
+        Standing::Live => None,
+        Standing::Held => Some(Verdict::Wait(Wait::HeldRevision)),
+        Standing::NotAdded => Some(Verdict::Wait(Wait::NotAddedRevision)),
+        Standing::Forgotten | Standing::Reported => {
+            Some(Verdict::Refuse(Refusal::DisownedRevision))
+        }
+    }
+}
+
+/// Whether rule 7 makes a Merge of `revision` that would otherwise be pushed wait for a second
+/// node: code the Merge's own node pushed, code of the user's that came from no node of theirs,
+/// or a newcomer's patch, until two live nodes merged it or the writing node's day is over.
+fn needs_second_node<P: PartialEq, O, N: Ord>(
+    revision: &Revision<P, O, N>,
+    facts: &Facts<P, O, N>,
+) -> bool {
+    let merge_nid = match &facts.merge.stamp {
+        Some(Stamp::Node(nid)) => Some(nid),
+        _ => None,
+    };
+    let is_risky = if revision.author == facts.user {
+        match &revision.stamp {
+            Some(Stamp::Node(nid)) => Some(nid) == merge_nid,
+            Some(Stamp::Newer) => false,
+            None => !revision.is_in_user_history,
+        }
+    } else {
+        facts.is_author_new
+    };
+    if !is_risky || facts.is_second_node_wait_over {
+        return false;
+    }
+    let live: BTreeSet<&N> = facts
+        .merge_nodes
+        .iter()
+        .chain(merge_nid)
+        .filter(|nid| standing_of(&facts.standing, nid) == Standing::Live)
+        .collect();
+    live.len() < 2
+}
+
+/// Judges one carried merge by the carrier merge rule, clause by clause in the shared case
+/// list's order (signer, status, target, allowed, Merge stamp, revision live, newer revision,
+/// the revision's node, head, commit present, base present, up to date, fast-forward, second
+/// node), the first failing clause deciding. Every fact about the patch and the user comes
+/// before the stamp, since none depends on how the merge was signed, and a stamp wait in front
+/// of one would hide a refusal that never clears. Rule 7 asks last, since it only holds back a
+/// merge that would otherwise be pushed.
+pub fn judge<P, O, N, X>(facts: &Facts<P, O, N>, objects: &X) -> Result<Verdict<O>, X::Error>
 where
     P: PartialEq,
     O: PartialEq + Clone,
+    N: Ord,
     X: Objects<O>,
 {
     let merge = &facts.merge;
-    // `carried::find` already keeps only the user's Merges, so this answers only the shared
-    // case list, which Grove's prediction also runs
     if merge.signer != facts.user {
         return Ok(Verdict::Refuse(Refusal::NotUser));
     }
@@ -207,23 +370,51 @@ where
     if facts.target == Target::Other {
         return Ok(Verdict::Refuse(Refusal::NotDefaultTarget));
     }
-    let Some(signed) = facts
+    if !facts.allowed.contains(&facts.user) {
+        return Ok(Verdict::Refuse(Refusal::NotAllowed));
+    }
+    if let Some(verdict) = judge_merge_stamp(facts) {
+        return Ok(verdict);
+    }
+    let Some((signed_at, signed)) = facts
         .revisions
         .iter()
-        .find(|revision| revision.id == merge.revision && revision.liveness == Liveness::Live)
+        .enumerate()
+        .find(|(_, revision)| revision.id == merge.revision)
     else {
         return Ok(Verdict::Refuse(Refusal::Redacted));
     };
-    if let Some(latest) = latest_revision(&facts.revisions, &facts.patch_author, &facts.user)
+    if signed.liveness == Liveness::Redacted {
+        return Ok(Verdict::Refuse(Refusal::Redacted));
+    }
+    let latest = latest_revision(
+        &facts.revisions,
+        &facts.patch_author,
+        &facts.user,
+        &facts.standing,
+        facts.does_writer_stamp,
+    );
+    // A newer revision refuses first only when it comes after the signed one, since a skipped
+    // signed revision leaves an older one the newest that counts
+    if let Some(latest) = latest
+        && facts
+            .revisions
+            .iter()
+            .position(|revision| std::ptr::eq(revision, latest))
+            .is_some_and(|at| at > signed_at)
+    {
+        return Ok(Verdict::Refuse(Refusal::NewerRevision(latest.id.clone())));
+    }
+    if let Some(verdict) = judge_revision_standing(signed, facts) {
+        return Ok(verdict);
+    }
+    if let Some(latest) = latest
         && latest.id != signed.id
     {
         return Ok(Verdict::Refuse(Refusal::NewerRevision(latest.id.clone())));
     }
     if merge.commit != signed.head {
         return Ok(Verdict::Refuse(Refusal::NotHead));
-    }
-    if !facts.allowed.contains(&facts.user) {
-        return Ok(Verdict::Refuse(Refusal::NotAllowed));
     }
     if !objects.has_commit(&merge.commit)? {
         return Ok(Verdict::Wait(Wait::MissingCommit));
@@ -241,15 +432,17 @@ where
     {
         return Ok(Verdict::UpToDate);
     }
-    if objects.is_ancestor(base, &merge.commit)? {
-        return Ok(Verdict::Push);
-    }
     // With no branch, a push creates it with no fast-forward check (radicle-remote-helper push.rs,
     // `push_ref`), so a merge whose commit the canonical head already holds is pushed too
-    if facts.branch_tip.is_none() && objects.is_ancestor(&merge.commit, base)? {
-        return Ok(Verdict::Push);
+    let is_fast_forward = objects.is_ancestor(base, &merge.commit)?
+        || (facts.branch_tip.is_none() && objects.is_ancestor(&merge.commit, base)?);
+    if !is_fast_forward {
+        return Ok(Verdict::Refuse(Refusal::NotFastForward));
     }
-    Ok(Verdict::Refuse(Refusal::NotFastForward))
+    if needs_second_node(signed, facts) {
+        return Ok(Verdict::Wait(Wait::SecondNode));
+    }
+    Ok(Verdict::Push)
 }
 
 impl<O> Refusal<O> {
@@ -257,6 +450,11 @@ impl<O> Refusal<O> {
     pub fn name(&self) -> &'static str {
         match self {
             Refusal::NotUser => "not-user",
+            Refusal::NoStamp => "no-stamp",
+            Refusal::ForgottenCarrier => "forgotten-carrier",
+            Refusal::ReportedCarrier => "reported-carrier",
+            Refusal::DisownedRevision => "disowned-revision",
+            Refusal::UnstampedRevision => "unstamped-revision",
             Refusal::Archived => "archived",
             Refusal::Merged => "merged",
             Refusal::NotDefaultTarget => "not-default-target",
@@ -270,16 +468,30 @@ impl<O> Refusal<O> {
 }
 
 impl Wait {
-    /// The reason as the shared case list and the log spell it.
+    /// The reason as the shared case list spells it.
+    #[cfg(test)]
     pub fn name(self) -> &'static str {
         match self {
             Wait::MissingCommit => "missing-commit",
             Wait::NoBase => "no-base",
+            Wait::NewerStamp => "newer-stamp",
             Wait::NotAdded => "not-added",
+            Wait::HeldNode => "held-node",
+            Wait::HeldRevision => "held-revision",
+            Wait::NotAddedRevision => "not-added-revision",
+            Wait::SecondNode => "second-node",
             Wait::ScopeFollowed => "scope-followed",
             Wait::NoFetch => "no-fetch",
         }
     }
+}
+
+/// Splits a vendored Grove fixture into its header lines and the fixture's exact bytes.
+#[cfg(test)]
+pub fn vendored_body(vendored: &str) -> (&str, &str) {
+    vendored
+        .split_once("\n\n")
+        .expect("the vendored file has a header, a blank line, then the fixture")
 }
 
 #[cfg(test)]
@@ -324,7 +536,23 @@ mod case_list {
         missing: Vec<String>,
         fetched: Option<CaseFetched>,
         scope: Option<String>,
-        carrier: Option<String>,
+        #[serde(default)]
+        standing: BTreeMap<String, String>,
+        #[serde(default)]
+        merge_nodes: Vec<String>,
+        #[serde(default)]
+        is_author_new: bool,
+        #[serde(default, rename = "writerStamps")]
+        does_writer_stamp: bool,
+        #[serde(default, rename = "secondNodeWaitOver")]
+        is_second_node_wait_over: bool,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum CaseStamp {
+        Node { nid: String },
+        Newer(String),
     }
 
     #[derive(Deserialize)]
@@ -335,6 +563,9 @@ mod case_list {
         head: String,
         #[serde(default)]
         is_redacted: bool,
+        stamp: Option<CaseStamp>,
+        #[serde(default)]
+        is_in_user_history: bool,
     }
 
     #[derive(Deserialize)]
@@ -342,6 +573,7 @@ mod case_list {
         revision: String,
         commit: String,
         signer: String,
+        stamp: Option<CaseStamp>,
     }
 
     #[derive(Deserialize)]
@@ -384,7 +616,15 @@ mod case_list {
         }
     }
 
-    fn revision(case: &CaseRevision) -> Revision<String, String> {
+    fn stamp(case: Option<&CaseStamp>) -> Option<Stamp<String>> {
+        match case? {
+            CaseStamp::Node { nid } => Some(Stamp::Node(nid.clone())),
+            CaseStamp::Newer(word) if word == "newer" => Some(Stamp::Newer),
+            CaseStamp::Newer(other) => panic!("unknown stamp {other}"),
+        }
+    }
+
+    fn revision(case: &CaseRevision) -> Revision<String, String, String> {
         Revision {
             id: case.id.clone(),
             author: case.author.clone(),
@@ -394,14 +634,13 @@ mod case_list {
             } else {
                 Liveness::Live
             },
+            stamp: stamp(case.stamp.as_ref()),
+            is_in_user_history: case.is_in_user_history,
         }
     }
 
-    /// Splits the vendored file into its header lines and the case list's exact bytes.
     fn split(vendored: &str) -> (&str, &str) {
-        vendored
-            .split_once("\n\n")
-            .expect("the vendored file has a header, a blank line, then the case list")
+        vendored_body(vendored)
     }
 
     fn header_sha256(header: &str) -> &str {
@@ -434,15 +673,30 @@ mod case_list {
                 revision: facts.merge.revision.clone(),
                 commit: facts.merge.commit.clone(),
                 signer: facts.merge.signer.clone(),
+                stamp: stamp(facts.merge.stamp.as_ref()),
             },
+            standing: facts
+                .standing
+                .iter()
+                .map(|(nid, standing)| {
+                    let standing = match standing.as_str() {
+                        "live" => Standing::Live,
+                        "held" => Standing::Held,
+                        "not-added" => Standing::NotAdded,
+                        "forgotten" => Standing::Forgotten,
+                        "reported" => Standing::Reported,
+                        other => panic!("{}: unknown standing {other}", case.name),
+                    };
+                    (nid.clone(), standing)
+                })
+                .collect(),
+            merge_nodes: facts.merge_nodes.clone(),
+            is_author_new: facts.is_author_new,
+            does_writer_stamp: facts.does_writer_stamp,
+            is_second_node_wait_over: facts.is_second_node_wait_over,
             allowed: facts.allowed.clone(),
             branch_tip: facts.branch_tip.clone(),
             canonical_tip: facts.canonical_tip.clone(),
-        };
-        let listing = match facts.carrier.as_deref() {
-            None | Some("added") => Listing::Added,
-            Some("not-added") => Listing::NotAdded,
-            Some(other) => panic!("{}: unknown carrier {other}", case.name),
         };
         let scope = match facts.scope.as_deref() {
             None | Some("all") => Scope::All,
@@ -461,7 +715,7 @@ mod case_list {
             commits: &facts.commits,
             missing: &facts.missing,
         };
-        let verdict = match judge_carried(listing, scope, fetch, judged, &graph) {
+        let verdict = match judge_carried(scope, fetch, judged, &graph) {
             Ok(verdict) => verdict,
             Err(never) => match never {},
         };
@@ -488,14 +742,20 @@ mod case_list {
     }
 
     #[test]
-    fn the_vendored_case_list_matches_the_sha256_its_header_names() {
-        let (header, body) = split(VENDORED);
-        let actual = format!("{:x}", Sha256::digest(body.as_bytes()));
-        assert_eq!(
-            header_sha256(header),
-            actual,
-            "the case list changed without its header: re-vendor it with `just vendor-cases`"
-        );
+    fn every_vendored_fixture_matches_the_sha256_its_header_names() {
+        for vendored in [
+            VENDORED,
+            include_str!("../tests/fixtures/node-stamp-vectors.vendored"),
+            include_str!("../tests/fixtures/stop-request-vectors.vendored"),
+        ] {
+            let (header, body) = split(vendored);
+            let actual = format!("{:x}", Sha256::digest(body.as_bytes()));
+            assert_eq!(
+                header_sha256(header),
+                actual,
+                "{header}: changed without its header, so re-vendor it with `just vendor-cases`"
+            );
+        }
     }
 
     #[test]
@@ -515,7 +775,7 @@ mod case_list {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         assert_eq!(
             list.cases.len(),
-            33,
+            71,
             "a case was added or lost: check the run above"
         );
     }

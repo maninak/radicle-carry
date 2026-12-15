@@ -65,6 +65,9 @@ pub fn seeding(profile: &Profile, rid: &RepoId) -> Result<Seeding, Error> {
 pub enum Fetched {
     /// At least one connected seed answered.
     Reached,
+    /// The node knows no seed of it other than itself, connected or not, as for a repo
+    /// `rad init` made that was never published.
+    Unpublished,
     NoNode {
         asked: usize,
         last_error: Option<String>,
@@ -77,6 +80,9 @@ pub fn fetch(node: &mut Node, profile: &Profile, rid: RepoId) -> Result<Fetched,
     let seeds = node
         .seeds_for(rid, [*profile.id()])
         .context("asking the node for seeds")?;
+    if !seeds.iter().any(|seed| seed.nid != *profile.id()) {
+        return Ok(Fetched::Unpublished);
+    }
     let connected: Vec<_> = seeds
         .connected()
         .map(|seed| seed.nid)

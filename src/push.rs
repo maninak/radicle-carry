@@ -75,7 +75,7 @@ fn branch_ref(user: &PublicKey, branch: &Qualified) -> String {
 /// git with the inherited environment minus every `GIT_*` variable, because one such as
 /// `GIT_NAMESPACE` or `GIT_OBJECT_DIRECTORY` would point the write somewhere this code never
 /// checks. Callers set the ones they mean.
-fn git_from_env() -> Command {
+pub fn git_from_env() -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
@@ -91,7 +91,12 @@ fn ref_oid(repo: &Repository, name: &str) -> Option<Oid> {
 
 /// A bare repo of rad carry's own whose alternates point at the repo's storage, so `git push`
 /// has every object without copying one.
-fn scratch(carry_dir: &Path, rid: &RepoId, storage: &Path, branch: &str) -> Result<PathBuf, Error> {
+pub fn scratch(
+    carry_dir: &Path,
+    rid: &RepoId,
+    storage: &Path,
+    branch: &str,
+) -> Result<PathBuf, Error> {
     let urn = rid.to_string();
     let dir = carry_dir
         .join("scratch")
@@ -150,16 +155,13 @@ pub fn push(
         .ok_or_else(|| Error::msg("reading the default branch", "not under refs/heads"))?
         .to_owned();
     let sigrefs = ref_oid(&repo, &sigrefs_ref(&user));
-    // The carrier's history counts as seen, because the push's own Merge takes the carrier's tip
-    // as a parent, and the carrier's Merge it then reaches is not one this push wrote
+    // What the carried Merge saw counts as seen, because the push's own Merge takes the tips
+    // as parents, and the carried Merge it then reaches is not one this push wrote
     let mut patch_changes = carried::reachable(
         &repo,
         ref_oid(&repo, &carried::patch_ref(&user, &carried.patch)),
     )?;
-    patch_changes.extend(carried::reachable(
-        &repo,
-        ref_oid(&repo, &carried::patch_ref(&carried.carrier, &carried.patch)),
-    )?);
+    patch_changes.extend(carried::reachable(&repo, Some(carried.entry))?);
     let branch_before = carried::branch_tip(&repo, &user, &branch)?;
     let is_held_by_canonical = match (branch_before, repo.canonical_head()) {
         (None, Ok((_, canonical))) => {

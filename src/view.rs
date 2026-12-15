@@ -137,6 +137,8 @@ pub struct StatusInput<'a> {
     pub key_problem: KeyProblem,
     /// What reading storage could not read.
     pub errors: &'a [String],
+    /// What pauses, reports, queued acts and stop refs add, from `standing_blocks`.
+    pub standing: &'a [Block],
 }
 
 /// The lines of `status`, and whether anything in them needs the user to act.
@@ -156,7 +158,8 @@ pub fn service_of(status: Option<&Status>, now: u64) -> Service {
 }
 
 /// One thing the report says, with the commands and notes under it.
-struct Block {
+#[derive(Debug, Clone)]
+pub struct Block {
     mark: Mark,
     text: String,
     notes: Vec<String>,
@@ -215,7 +218,7 @@ fn fit(text: &str, to: usize) -> String {
 
 /// How a row's mark reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mark {
+pub enum Mark {
     Neutral,
     Warn,
     Fail,
@@ -334,6 +337,11 @@ fn merges_to_show<'a>(
                 (merge, error)
             })
             .collect(),
+        // Before its first sweep judges anything the service lists no merge, so what storage
+        // holds shows meanwhile
+        (Some(status), _) if status.merges.is_empty() && status.sweep != state::Sweep::Done => {
+            stored.iter().map(|merge| (merge, own(merge))).collect()
+        }
         (Some(status), _) => status
             .merges
             .iter()
@@ -604,6 +612,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             commands,
         });
     }
+    blocks.extend(input.standing.iter().cloned());
     if !has_carriers && !is_first_run {
         blocks.push(Block {
             mark: Mark::Warn,
@@ -722,6 +731,197 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     }
 }
 
+/// A paused node, as `status` names it.
+pub struct PausedNode {
+    pub name: String,
+    pub nid: String,
+    /// The node whose stop request paused it.
+    pub by: String,
+    /// When this node read the request.
+    pub seen: u64,
+    pub is_unread: bool,
+}
+
+/// A reported node, as `status` names it.
+pub struct ReportedNode {
+    pub name: String,
+    pub reached: usize,
+    /// Repos where its publish is still queued, or `None` for every repo where you are a
+    /// delegate, not yet listed.
+    pub queued: Option<Vec<String>>,
+}
+
+/// What `status` says beyond the merges: pauses, reports, what reported nodes signed, queued
+/// acts, takeover notices, stop refs naming this node, and the start sweep.
+pub struct Standings<'a> {
+    pub paused: &'a [PausedNode],
+    pub reported: &'a [ReportedNode],
+    /// `<repo>  <revision line>` for each open revision a reported node signed.
+    pub signed: &'a [(String, Vec<String>)],
+    pub queued: &'a [String],
+    pub notices: &'a [state::Notice],
+    pub alarms: &'a [state::Alarm],
+    /// The repos the start sweep could not read, `None` while it reads, empty once done.
+    pub sweep: Option<&'a state::Sweep>,
+    /// Why the sweep cannot read though the node answers.
+    pub stalled: Option<&'a str>,
+    pub now: u64,
+}
+
+/// The blocks `status` shows for `standings`.
+pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    match standings.sweep {
+        Some(state::Sweep::Unread { rids }) => blocks.push(Block {
+            mark: Mark::Fail,
+            text: "Couldn't read the stop requests in every repository, so nothing is pushed yet."
+                .to_owned(),
+            notes: rids
+                .iter()
+                .cloned()
+                .chain([format!(
+                    "`{}` says why each could not be read and how to fix it.",
+                    carry_command(unit, "log")
+                )])
+                .collect(),
+            // The fix differs by reason (a fetch, a seed to name, a broken repo to move), and
+            // only the log holds the reason
+            commands: Vec::new(),
+        }),
+        Some(state::Sweep::Reading) => blocks.push(match standings.stalled {
+            Some(why) => Block {
+                mark: Mark::Fail,
+                text: format!("Couldn't read the stop requests yet, so nothing is pushed: {why}."),
+                notes: vec![format!("`{}` says more.", carry_command(unit, "log"))],
+                commands: Vec::new(),
+            },
+            None => Block {
+                mark: Mark::Neutral,
+                text: "Nothing is pushed until the stop requests in every repository are read."
+                    .to_owned(),
+                notes: Vec::new(),
+                commands: Vec::new(),
+            },
+        }),
+        Some(state::Sweep::Done) | None => {}
+    }
+    for paused in standings.paused {
+        let name = state::printable(&paused.name);
+        let mut notes = vec![format!(
+            "Node {} asked for it, read {}. Nothing {name} signed is pushed until you report it or add it again.",
+            paused.by,
+            term::ago(paused.seen, standings.now)
+        )];
+        if paused.is_unread {
+            notes.push(
+                "The request is in a newer format. Update rad carry to read the rest of it."
+                    .to_owned(),
+            );
+        }
+        blocks.push(Block {
+            mark: Mark::Fail,
+            text: format!("Paused {name}."),
+            notes,
+            commands: vec![
+                carry_command(unit, &format!("report {}", paused.nid)),
+                carry_command(unit, &format!("add {}", paused.nid)),
+            ],
+        });
+    }
+    for reported in standings.reported {
+        let name = state::printable(&reported.name);
+        let (mark, reach) = match (&reported.queued, reported.reached) {
+            (None, _) => (
+                Mark::Neutral,
+                "Its report is queued for every repository where you are a delegate.".to_owned(),
+            ),
+            (Some(queued), reached) if !queued.is_empty() => (
+                Mark::Neutral,
+                format!(
+                    "Its report reached {reached} {} and is queued for {}.",
+                    plural(reached, "repository", "repositories"),
+                    queued.join(", ")
+                ),
+            ),
+            (Some(_), 0) => (
+                Mark::Warn,
+                "Its report reached no other node. Report it on each of your other nodes too."
+                    .to_owned(),
+            ),
+            (Some(_), reached) => (
+                Mark::Ok,
+                format!(
+                    "Its report reached {reached} {}.",
+                    plural(reached, "repository", "repositories")
+                ),
+            ),
+        };
+        blocks.push(Block {
+            mark,
+            text: format!("Reported {name} stolen. rad carry pushes nothing it signed."),
+            notes: vec![reach],
+            commands: Vec::new(),
+        });
+    }
+    if !standings.signed.is_empty() {
+        let mut notes: Vec<String> = standings
+            .signed
+            .iter()
+            .flat_map(|(name, lines)| {
+                lines
+                    .iter()
+                    .map(move |line| format!("{name}: {}", state::printable(line)))
+            })
+            .collect();
+        notes.push("Don't merge these at this computer unless you know them.".to_owned());
+        blocks.push(Block {
+            mark: Mark::Warn,
+            text: "Signed by reported nodes and still open:".to_owned(),
+            notes,
+            commands: Vec::new(),
+        });
+    }
+    for notice in standings.notices {
+        let act = match notice.act.as_deref() {
+            Some("writer") => "make itself your writing node",
+            Some("new-key") => "move you to a new key",
+            _ => "take over",
+        };
+        blocks.push(Block {
+            mark: Mark::Fail,
+            text: format!(
+                "Node {} announced it will {act}. It can run within a day of announcing it. Stop it if it isn't you.",
+                notice.by
+            ),
+            notes: Vec::new(),
+            commands: vec![carry_command(unit, &format!("report {}", notice.by))],
+        });
+    }
+    for alarm in standings.alarms {
+        blocks.push(Block {
+            mark: Mark::Fail,
+            text: "A node tried to pause this node, which rad carry ignores. Report the node that tried."
+                .to_owned(),
+            notes: Vec::new(),
+            commands: vec![carry_command(unit, &format!("report {}", alarm.by))],
+        });
+    }
+    if !standings.queued.is_empty() {
+        blocks.push(Block {
+            mark: Mark::Neutral,
+            text: "Queued: runs when your node starts, before rad carry pushes anything."
+                .to_owned(),
+            notes: standings.queued.to_vec(),
+            commands: Vec::new(),
+        });
+    }
+    blocks
+}
+
+fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
 /// One added carrier, as `list` shows it.
 pub struct AddedCarrier<'a> {
     pub name: &'a str,
@@ -837,6 +1037,7 @@ mod tests {
             has_key: true,
             key_problem: KeyProblem::Absent,
             errors: &[],
+            standing: &[],
         }
     }
 
@@ -846,6 +1047,7 @@ mod tests {
             is_node_running: true,
             problems,
             merges,
+            ..Status::default()
         }
     }
 
@@ -1069,14 +1271,16 @@ mod tests {
             "waiting",
             said(
                 "R1 \"x\" from Pixel",
-                "Ready to push once rad carry runs and fetches",
+                "Ready to push once rad carry has read every stop request and fetched",
             ),
         )];
         let carriers = ["Pixel".to_owned()];
         let mut stopped = input(Some(&status), &stored, &carriers);
         stopped.now = 1_000 + 4 * state::HEARTBEAT.as_secs();
         let text = status_of(&stopped).lines.join("\n");
-        assert!(text.contains("Ready to push once rad carry runs and fetches."));
+        assert!(
+            text.contains("Ready to push once rad carry has read every stop request and fetched.")
+        );
         assert!(!text.contains("Waiting for a fetch"));
         assert!(text.contains("Last error, when rad carry last ran: push refused"));
     }

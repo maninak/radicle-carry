@@ -45,51 +45,56 @@ shell:
 pins:
     ci/pins.sh
 
-# Copy Grove's carrier merge case list in, with a header naming its commit and sha256, so the
-# rule here and Grove's prediction run one list. Vendor from a committed Grove checkout.
+# Copy Grove's shared fixtures in (the carrier merge case list, the node stamp vectors and the stop
+# request vectors), each with a header naming its commit and sha256, so the code here and Grove's
+# run the same bytes. Vendor from a committed Grove checkout.
 vendor-cases grove:
     #!/usr/bin/env sh
     set -eu
-    src=packages/core/test/fixtures/carrier-merge-cases.json
     commit=$(git -C "{{grove}}" rev-parse HEAD)
-    if [ ! -f "{{grove}}/$src" ]; then
-        echo "{{grove}} has no $src" >&2
-        exit 1
-    fi
-    if [ -n "$(git -C "{{grove}}" status --porcelain -- "$src")" ]; then
-        echo "$src is untracked or changed in {{grove}}, so no commit names these bytes" >&2
-        exit 1
-    fi
-    out=tests/fixtures/carrier-merge-cases.vendored
-    {
-        echo "grove-commit: $commit"
-        echo "grove-path: $src"
-        echo "sha256: $(sha256sum "{{grove}}/$src" | cut -d' ' -f1)"
-        echo
-        cat "{{grove}}/$src"
-    } >"$out.tmp"
-    mv "$out.tmp" "$out"
-    echo "vendored $src at $commit"
+    for name in carrier-merge-cases node-stamp-vectors stop-request-vectors; do
+        src=packages/core/test/fixtures/$name.json
+        if [ ! -f "{{grove}}/$src" ]; then
+            echo "{{grove}} has no $src" >&2
+            exit 1
+        fi
+        if [ -n "$(git -C "{{grove}}" status --porcelain -- "$src")" ]; then
+            echo "$src is untracked or changed in {{grove}}, so no commit names these bytes" >&2
+            exit 1
+        fi
+        out=tests/fixtures/$name.vendored
+        {
+            echo "grove-commit: $commit"
+            echo "grove-path: $src"
+            echo "sha256: $(sha256sum "{{grove}}/$src" | cut -d' ' -f1)"
+            echo
+            cat "{{grove}}/$src"
+        } >"$out.tmp"
+        mv "$out.tmp" "$out"
+        echo "vendored $src at $commit"
+    done
 
-# The test only holds the vendored bytes to their own header, so this is the one check that the
-# copy here is still Grove's. Run it on every case list bump and every radicle pin bump.
+# The tests only hold the vendored bytes to their own headers, so this is the one check that the
+# copies here are still Grove's. Run it on every fixture bump and every radicle pin bump.
 
-# Fail unless Grove's case list at the checkout's HEAD has the sha256 the vendored header names
+# Fail unless each of Grove's fixtures at the checkout's HEAD has the sha256 its vendored header names
 cases-drift grove:
     #!/usr/bin/env sh
     set -eu
-    src=packages/core/test/fixtures/carrier-merge-cases.json
-    want=$(sed -n 's/^sha256: //p' tests/fixtures/carrier-merge-cases.vendored)
-    if ! git -C "{{grove}}" cat-file -e "HEAD:$src" 2>/dev/null; then
-        echo "{{grove}} has no $src at HEAD, so nothing committed can match" >&2
-        exit 1
-    fi
-    have=$(git -C "{{grove}}" show "HEAD:$src" | sha256sum | cut -d' ' -f1)
-    if [ "$have" != "$want" ]; then
-        echo "drift: Grove's HEAD has $have, the vendored header names $want. Re-vendor with 'just vendor-cases {{grove}}'." >&2
-        exit 1
-    fi
-    echo "the vendored case list is Grove's at $(git -C "{{grove}}" rev-parse --short HEAD)"
+    for name in carrier-merge-cases node-stamp-vectors stop-request-vectors; do
+        src=packages/core/test/fixtures/$name.json
+        want=$(sed -n 's/^sha256: //p' "tests/fixtures/$name.vendored")
+        if ! git -C "{{grove}}" cat-file -e "HEAD:$src" 2>/dev/null; then
+            echo "{{grove}} has no $src at HEAD, so nothing committed can match" >&2
+            exit 1
+        fi
+        have=$(git -C "{{grove}}" show "HEAD:$src" | sha256sum | cut -d' ' -f1)
+        if [ "$have" != "$want" ]; then
+            echo "drift: Grove's HEAD has $have for $name, the vendored header names $want. Re-vendor with 'just vendor-cases {{grove}}'." >&2
+            exit 1
+        fi
+    done
+    echo "the vendored fixtures are Grove's at $(git -C "{{grove}}" rev-parse --short HEAD)"
 
 # Needs rad, radicle-node and git-remote-rad at the pinned release, jq, ss and sqlite3. A
 # scratch dir keeps the run's nodes and logs there. About ten minutes.

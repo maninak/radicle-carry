@@ -1,0 +1,17 @@
+grove-commit: 873f733e76052660db411b3d549ce0abee8ac368
+grove-path: packages/core/test/fixtures/stop-request-vectors.json
+sha256: e0cb635f5d37065aa1c67a7142b8da86fb78cb7ee5269b983172e99ec0f397d3
+
+{
+  "version": 1,
+  "about": "The stop request (stolen-carrier spec, SC-5) every implementation writes byte for byte. The commit sits at refs/carry/hold/<node> in the namespace of `by`, has no parent, and its tree holds one blob `hold` with `body`, canonical JSON. `gpgsig` is an SSH signature over the tree oid with the user key whose Ed25519 seed is `userSecretKey` (hex), as a COB change is signed. `ident` is author and committer. A reader takes the named node from the ref name, never from the body.",
+  "userSecretKey": "0707070707070707070707070707070707070707070707070707070707070707",
+  "by": "z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX",
+  "node": "z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3",
+  "id": "00112233445566778899aabbccddeeff",
+  "ident": "kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000",
+  "body": "{\"by\":\"z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX\",\"id\":\"00112233445566778899aabbccddeeff\",\"node\":\"z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\",\"v\":1}",
+  "tree": "4488a9d632794ee660a436bb67b0548e623da8eb",
+  "commitOid": "515cbcb79cbc88b31260a965b35237003acc2caf",
+  "commit": "tree 4488a9d632794ee660a436bb67b0548e623da8eb\nauthor kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000\ncommitter kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg6kpsY+KcUgq+9VB7Ey7F+ZVHdq\n 6+vnuSQh7qaRRG0iwAAAAHcmFkaWNsZQAAAAAAAAAGc2hhMjU2AAAAUwAAAAtzc2gtZWQy\n NTUxOQAAAEAh7xITA853FGpB2yiRul7qU+hiJdq+y41Q+TUyFEQCGE0ur9R20qHOyxe6rO\n mWlxrcGNgfrVy6sCOPEGWftM8M\n -----END SSH SIGNATURE-----\n\nPause z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\n"
+}

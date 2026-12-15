@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # rad carry against local radicle-node processes: a carried merge is pushed, a newer revision or a
-# stopped node stops it, a removed carrier's merge is never pushed, the retries back off, a laptop
-# that slept pushes on waking, and the push problems status keeps. Every node, key and repo is a
+# stopped node stops it, a merge from a node never added or removed is never pushed, a stop
+# request pauses a node until `add` lifts it, a report made with the node down is acted on before
+# anything is pushed, the retries back off, a laptop that slept pushes on waking, and the push
+# problems status keeps. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
@@ -27,7 +29,7 @@ export GIT_AUTHOR_NAME=two-nodes GIT_AUTHOR_EMAIL=two-nodes@localhost
 export GIT_COMMITTER_NAME=two-nodes GIT_COMMITTER_EMAIL=two-nodes@localhost
 printf '[user]\n\tname = two-nodes\n\temail = two-nodes@localhost\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n' >"$GIT_CONFIG_GLOBAL"
 
-# The tablet is a node of the user's that is never added, and also stands in for a carrier of
+# The tablet is a node of the user's, added only from case H on, and also stands in for a carrier of
 # alice's that carries her newer revision
 NAMES=(seed laptop phone alice observer tablet)
 declare -A PORT NID PID
@@ -172,13 +174,13 @@ open_patch() {
         || { fail "the phone never got patch $label"; exit 1; }
 }
 
-# Signs a Merge of the patch's first revision with the user's key and publishes it in the
-# namespace of node `$2` (the phone by default), as phone Grove does. Sets TIP.
+# Signs a Merge of the patch's first revision with the user's key, stamped by node `$2` (the
+# phone by default), and publishes it in that node's namespace, as phone Grove does. Sets TIP.
 carry_merge() {
     local label=$1 by=${2:-phone} scratch="$ROOT/sim/$1"
     mkdir -p "$scratch"
     cp -a "$(storage "$by")" "$scratch/"
-    TIP=$(as laptop "$SIM" sign "$RID" "$PATCH" "$PATCH" "$COMMIT" "$scratch")
+    TIP=$(CARRY_SIM_STAMP_HOME="$ROOT/$by" as laptop "$SIM" sign "$RID" "$PATCH" "$PATCH" "$COMMIT" "$scratch")
     as "$by" "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 }
 
@@ -195,6 +197,19 @@ stop_carry() {
     wait "$CARRY_PID" 2>/dev/null || true
     CARRY_PID=
 }
+
+# --- alice's first patch, merged at the laptop by hand ---------------------------------------
+# So alice is not a first-time author, whose patch merged on one node waits a day for a second
+
+open_patch m
+wait_for 30 has_any_ref laptop "$(patch_ref "${NID[alice]}" "$PATCH")" \
+    || { fail "the laptop never got patch m"; exit 1; }
+git -C "$ROOT/work/laptop" fetch --quiet "$(storage laptop)" \
+    "refs/namespaces/${NID[alice]}/refs/heads/patches/$PATCH"
+git -C "$ROOT/work/laptop" merge --quiet --ff-only FETCH_HEAD
+(cd "$ROOT/work/laptop" && as laptop git push --quiet rad master)
+wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $PATCH --repo $RID 2>/dev/null | grep -qi merged" \
+    || { fail "the laptop's own push did not mark patch m merged"; exit 1; }
 
 # --- add ------------------------------------------------------------------------------------
 
@@ -387,15 +402,13 @@ start_carry
 wait_for 30 status_has "R1 \"patch g\" from phone. The master branch moved" \
     || fail "G: status dropped the push problem after a restart"
 
-# --- E0: a never-added node's merge waits, and is pushed once an added carrier writes on top ---
-# Kept as documented: your carriers decide where rad carry looks, and every
-# change takes all tips as parents, so cutting this would also cut the added phone's own merges.
+# --- E0: a never-added node's merge is never pushed, even once an added carrier writes on top ---
 
 open_patch f
 main_f=$(laptop_main)
 carry_merge f tablet
 wait_for 60 laptop_has_merge tablet || { fail "E0: the laptop never got the tablet's merge"; exit 1; }
-wait_for 30 status_has "R1 \"patch f\" from a node you have not added" \
+wait_for 30 status_has "If node ${NID[tablet]} is yours, add it" \
     || fail "E0: status does not show the merge from a node that was not added"
 [ "$(laptop_main)" = "$main_f" ] || fail "E0: a never-added node's merge was pushed on its own"
 status_has "R1 \"patch g\"" || fail "E0: status dropped G's problem before a clean push"
@@ -404,12 +417,14 @@ wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$PATCH")" "$TIP" \
 scratch="$ROOT/sim/f-comment"
 mkdir -p "$scratch"
 cp -a "$(storage phone)" "$scratch/"
-TIP=$(as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
+TIP=$(CARRY_SIM_STAMP_HOME="$ROOT/phone" as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
 as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
-pushed f 120 || fail "E0: the merge was not pushed once the added phone wrote on top of it"
-wait_for 30 status_lacks "R1 \"patch g\"" || fail "E0: a clean push did not clear G's problem"
+wait_for 60 has_ref laptop "$(patch_ref "${NID[phone]}" "$PATCH")" "$TIP" \
+    || fail "E0: the laptop never got the phone's comment, so the case is not set up"
+sleep 10
+[ "$(laptop_main)" = "$main_f" ] || fail "E0: an added carrier's comment let a never-added node's merge through"
 
-# --- E: a removed carrier's merge is never pushed ------------------------
+# --- E: a removed carrier's merge is never pushed, nor once it is added again ---------------
 
 as laptop "$CARRY" rm "${NID[phone]}" >/dev/null
 follows_phone && fail "E: rm left the follow add made"
@@ -417,9 +432,112 @@ open_patch e
 main_e=$(laptop_main)
 carry_merge e
 wait_for 60 laptop_has_merge || fail "E: the laptop never got the phone's merge, so the case is not set up"
-sleep 10
+# A removed node has no name any more, so the log names it by its Node ID
+wait_for 30 log_has "R1 of \"patch e\" in $RID from node ${NID[phone]: -8}: won't be pushed (removed-carrier)" \
+    || fail "E: no refusal of a removed carrier's merge"
 [ "$(laptop_main)" = "$main_e" ] || fail "E: a removed carrier's merge was pushed"
-log_has "patch e" && fail "E: rad carry judged a removed carrier's merge"
+out=$(as laptop "$CARRY" add "${NID[phone]}" --name phone)
+grep -qF "Set aside" <<<"$out" || fail "E: add did not say it set aside what the node signed while removed: $out"
+grep -qF "patch ${PATCH:0:7}" <<<"$out" || fail "E: add did not list patch e among what it set aside: $out"
+jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
+    'any(.refused[]; startswith($key) and endswith($node))' "$ROOT/laptop/carry/config.json" >/dev/null \
+    || fail "E: the set-aside merge is not recorded"
+sleep 10
+[ "$(laptop_main)" = "$main_e" ] || fail "E: adding the node again pushed what it signed while removed"
+
+# --- H: a stop request pauses the phone before anything is pushed, and add lifts it ---------
+
+# The tablet merges again at the end of H. Added now, it pushes the merge F left waiting first,
+# so patch h opens on that master and the tablet's merge of it is a fast-forward.
+as laptop "$CARRY" add "${NID[tablet]}" --name tablet >/dev/null
+wait_for 120 log_has "Pushed R1 of \"patch f\" in $RID" \
+    || { fail "H: adding the tablet did not push the merge F left waiting"; exit 1; }
+wait_for 30 status_lacks "R1 \"patch g\"" || fail "H: the push of F's merge did not clear G's problem"
+stop_carry
+open_patch h
+carry_merge h
+wait_for 30 laptop_has_merge || { fail "H: the laptop never got the phone's merge"; exit 1; }
+main_h=$(laptop_main)
+scratch="$ROOT/sim/h-hold"
+mkdir -p "$scratch"
+cp -a "$(storage tablet)" "$scratch/"
+# The tablet is a node of the user's, so it signs the request with the user's key
+hold=$(as laptop "$SIM" hold "$RID" "${NID[tablet]}" "${NID[phone]}" "$scratch")
+as tablet "$SIM" publish-hold "$RID" "${NID[phone]}" "$hold" "$scratch"
+hold_ref="refs/namespaces/${NID[tablet]}/refs/carry/hold/${NID[phone]}"
+wait_for 60 has_ref laptop "$hold_ref" "$hold" \
+    || { fail "H: the laptop never got the stop request"; exit 1; }
+# Published while rad carry was off, so its first pass must read it before it pushes
+start_carry
+wait_for 60 log_has "Paused phone (node ${NID[phone]: -8}): node ${NID[tablet]} asked in $RID" \
+    || fail "H: the stop request did not pause the phone"
+wait_for 30 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8}): waiting, as node ${NID[phone]} is paused" \
+    || fail "H: the paused phone's merge does not wait"
+[ "$(laptop_main)" = "$main_h" ] || fail "H: a paused node's merge was pushed"
+log_has "Pushed R1 of \"patch h\"" && fail "H: the merge was pushed before the stop request was read"
+status_has "Paused phone." || fail "H: status does not show the pause"
+out=$(as laptop "$CARRY" add "${NID[phone]}")
+grep -qF "phone is no longer paused." <<<"$out" || fail "H: add did not lift the pause: $out"
+jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
+    'any(.refused[]; startswith($key) and endswith($node))' "$ROOT/laptop/carry/config.json" >/dev/null \
+    || fail "H: the merge signed while paused is not set aside"
+# The service sees the config `add` wrote by its next heartbeat at the latest
+wait_for 90 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (set-aside)" \
+    || fail "H: the set-aside merge is not refused"
+[ "$(laptop_main)" = "$main_h" ] || fail "H: lifting the pause pushed what it signed while paused"
+jq -e '.held == []' "$ROOT/laptop/carry/config.json" >/dev/null \
+    || fail "H: the answered request paused the phone again"
+# The same Merge from the phone again is the set-aside one, so it takes another node of the user's
+carry_merge h-again
+sleep 10
+[ "$(laptop_main)" = "$main_h" ] || fail "H: the set-aside merge, made again on the same node, was pushed"
+carry_merge h-tablet tablet
+pushed h 120 || fail "H: merging again from another node after the lift was not pushed"
+
+# --- R: a report made with the node down is acted on before anything is pushed --------------
+# The tablet's merge waits beside the phone's, so the order of the block, the report and the
+# first push after the start shows
+
+stop_carry
+open_patch s
+carry_merge s
+wait_for 30 laptop_has_merge || { fail "R: the laptop never got the phone's merge"; exit 1; }
+S_COMMIT=$COMMIT
+open_patch t
+carry_merge t tablet
+wait_for 30 laptop_has_merge tablet || { fail "R: the laptop never got the tablet's merge"; exit 1; }
+stop_node laptop
+config_before=$(sha256sum <"$ROOT/laptop/carry/config.json")
+as laptop "$CARRY" report "${NID[phone]}" </dev/null >/dev/null 2>&1 \
+    && fail "R: report ran without the node's name typed"
+as laptop "$CARRY" report phone --confirm phonee >/dev/null 2>&1 \
+    && fail "R: report ran with the wrong name typed"
+[ "$(sha256sum <"$ROOT/laptop/carry/config.json")" = "$config_before" ] \
+    || fail "R: a refused report changed the config"
+out=$(as laptop "$CARRY" report phone --confirm phone) || fail "R: report failed with the node down: $out"
+grep -qF "Queued: runs when your node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
+start_node laptop
+check_isolation
+start_carry
+pushed t 300 || fail "R: the tablet's merge was not pushed after the report"
+line_of() { grep -nF -- "$1" "$ROOT/laptop/carry/log" | tail -1 | cut -d: -f1; }
+blocked=$(line_of "Blocked node ${NID[phone]}")
+published=$(line_of "Published the report of node ${NID[phone]} in $RID")
+pushing=$(line_of "Pushing R1 of \"patch t\"")
+if [ -z "$blocked" ] || [ -z "$published" ] || [ -z "$pushing" ]; then
+    fail "R: missing a line: blocked '$blocked', published '$published', pushing '$pushing'"
+elif [ "$blocked" -gt "$pushing" ] || [ "$published" -gt "$pushing" ]; then
+    fail "R: a push started before the queued block and report ran"
+fi
+wait_for 30 log_has "R1 of \"patch s\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (reported-carrier)" \
+    || fail "R: the reported node's merge is not refused"
+git --git-dir "$(storage laptop)" merge-base --is-ancestor "$S_COMMIT" \
+    "refs/namespaces/${NID[laptop]}/refs/heads/master" \
+    && fail "R: a reported node's merge was pushed"
+report_ref="refs/namespaces/${NID[laptop]}/refs/carry/hold/${NID[phone]}"
+wait_for 60 has_any_ref observer "$report_ref" \
+    || fail "R: the final report never reached another node"
+as laptop "$CARRY" add "${NID[phone]}" >/dev/null 2>&1 && fail "R: add took back a reported node"
 
 check_isolation
 stop_carry

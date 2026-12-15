@@ -1,10 +1,10 @@
-grove-commit: 7d04a9f234ea22eebca85e1811788c2518f8eb4e
+grove-commit: 873f733e76052660db411b3d549ce0abee8ac368
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
+sha256: 7b5ccb72836c6cebbf1903d3c662290a2d87089a0bd514e717973c616e1c0e57
 
 {
   "version": 1,
-  "about": "The carrier merge rule (carrier merge spec, CM-3), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, commits are names whose parents the commits map lists, missing lists commits not held locally. A case marked executorOnly needs a fact only an executor has (its list of added carriers, its seeding scope, its fetch before the push), so the phone's implementation skips it. expect.verdict is push, up-to-date (the branch already holds the commit, its tip included, so the merge counts with nothing to push and is never pushed again), wait or refuse, with the reason a wait or a refusal names. Clauses are checked in this order, the first failing deciding: signer, status, target, revision live, newer revision, head, allowed, commit present, base present, up-to-date, fast-forward. Up-to-date is asked only of a user who has a branch, so for a user with none, a canonical head that already holds the commit gives push, which creates the branch.",
+  "about": "The carrier merge rule (carrier merge spec, CM-3, with the stolen-carrier spec's SC-6), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, rad-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, nodes are names, commits are names whose parents the commits map lists, missing lists commits not held locally. A stamp (merge.stamp, and a revision's stamp) is { \"nid\": <node> } for a stamp that verifies, \"newer\" for a stamp of a version above 1, and absent for none or one that fails. standing gives each node's standing at the judging node (live, held, not-added, forgotten, reported), a node it leaves out being not-added. Rule 7 reads mergeNodes (the nodes stamping the user's Merges of the merged revision, default none), isAuthorNew (the patch author is no delegate and has no merged patch in the repo, default false), a revision's isInUserHistory (its change is in the user's own namespace's history of the patch, default false) and secondNodeWaitOver (the executor held the Merge a day, default false). writerStamps (default false) says the writing node stamps its own changes, so an unstamped revision of the user's does not count and a Merge of one refuses as unstamped-revision. A case marked executorOnly needs a fact only an executor has (its seeding scope, its fetch before the push), so the phone's implementation skips it. expect.verdict is push, up-to-date (the branch already holds the commit, its tip included, so the merge counts with nothing to push and is never pushed again), wait or refuse, with the reason a wait or a refusal names (held-node for a Merge whose node is paused, held-revision for a merged revision whose node is paused). Every fact about the patch and the user is checked before any stamp, since none depends on how the merge was signed. Clauses are checked in this order, the first failing deciding: signer, status, target, allowed, Merge stamp, revision live, newer revision, the merged revision's node, head, commit present, base present, up-to-date, fast-forward, second node. A revision of the user's whose node is not live is skipped when finding the newest, and a revision by anyone else is judged without its stamp. Up-to-date is asked only of a user who has a branch, so for a user with none, a canonical head that already holds the commit gives push, which creates the branch.",
   "cases": [
     {
       "name": "the patch author's newest revision is pushed",
@@ -17,7 +17,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2" }
         ],
-        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "merge": {
+          "revision": "R2",
+          "commit": "a2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "canonicalTip": "m0",
@@ -36,7 +42,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2" }
         ],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -54,7 +66,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "maninak", "head": "k2" }
         ],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
@@ -70,9 +88,15 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "user": "maninak",
         "revisions": [
           { "id": "R1", "author": "alice", "head": "a1" },
-          { "id": "R2", "author": "maninak", "head": "k2" }
+          { "id": "R2", "author": "maninak", "head": "k2", "isInUserHistory": true }
         ],
-        "merge": { "revision": "R2", "commit": "k2", "signer": "maninak" },
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
@@ -90,7 +114,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "mallory", "head": "x2" }
         ],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "x2": ["a1"] }
@@ -108,7 +138,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
         ],
-        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "merge": {
+          "revision": "R2",
+          "commit": "a2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -123,7 +159,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -138,7 +180,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -153,7 +201,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -168,7 +222,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["bob"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -183,7 +243,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "mallory" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "mallory",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak", "mallory"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -198,7 +264,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a2" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -213,7 +285,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m1",
         "canonicalTip": "m1",
@@ -229,7 +307,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "canonicalTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -244,7 +328,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "canonicalTip": "m1",
         "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
@@ -259,7 +349,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak", "bob"],
         "canonicalTip": "m1",
         "commits": { "m0": [], "a1": ["m0"], "m1": ["a1"] }
@@ -274,7 +370,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["bob"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] },
@@ -293,7 +395,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2" }
         ],
-        "merge": { "revision": "R1", "commit": "a2", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -311,7 +419,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
         ],
-        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "merge": {
+          "revision": "R2",
+          "commit": "a2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -326,7 +440,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["bob"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -341,7 +461,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "bob" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "bob",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak", "bob"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -356,7 +482,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -374,7 +506,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
           { "id": "R1", "author": "alice", "head": "a1" },
           { "id": "R2", "author": "alice", "head": "a2", "isRedacted": true }
         ],
-        "merge": { "revision": "R2", "commit": "a2", "signer": "maninak" },
+        "merge": {
+          "revision": "R2",
+          "commit": "a2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -382,19 +520,25 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
       "expect": { "verdict": "refuse", "reason": "not-default-target" }
     },
     {
-      "name": "a commit other than the revision's head the user may not merge refuses as not the head",
+      "name": "a commit other than the revision's head the user may not merge refuses as not allowed",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a2" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["bob"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
       },
-      "expect": { "verdict": "refuse", "reason": "not-head" }
+      "expect": { "verdict": "refuse", "reason": "not-allowed" }
     },
     {
       "name": "a missing commit with no branch and no canonical head waits on the commit",
@@ -404,7 +548,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "commits": { "m0": [], "a1": ["m0"] },
         "missing": ["a1"]
@@ -419,7 +569,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m1",
         "commits": { "a1": [], "m1": ["a1"] }
@@ -434,7 +590,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak", "bob"],
         "branchTip": "a1",
         "canonicalTip": "m0",
@@ -450,7 +612,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak", "bob"],
         "commits": { "m0": [], "a1": ["m0"] }
       },
@@ -464,7 +632,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] },
@@ -482,7 +656,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
         "fetched": { "revisions": [{ "id": "R2", "author": "alice", "head": "a2" }] },
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "a2": ["a1"] }
@@ -499,7 +679,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
         "fetched": { "reachedNode": false },
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -516,7 +702,13 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
         "scope": "followed",
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -525,20 +717,877 @@ sha256: cd9857ee16ab3db2e92d815f7c4d1181c289bb123c347b9b8b0edf22dd44cc2d
     },
     {
       "name": "a merge from a carrier not added with rad carry add waits",
-      "executorOnly": true,
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
         "patchAuthor": "alice",
         "user": "maninak",
         "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
-        "carrier": "not-added",
-        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": {},
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
       "expect": { "verdict": "wait", "reason": "not-added" }
+    },
+    {
+      "name": "a Merge with no node stamp refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "no-stamp" }
+    },
+    {
+      "name": "a Merge with a stamp of a newer version waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak", "stamp": "newer" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "newer-stamp" }
+    },
+    {
+      "name": "a Merge from a paused node waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "held" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "held-node" }
+    },
+    {
+      "name": "a Merge from a forgotten node refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "forgotten" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "forgotten-carrier" }
+    },
+    {
+      "name": "a Merge from a reported node refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "reported" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "reported-carrier" }
+    },
+    {
+      "name": "an unstamped Merge another key signed refuses as not the user's",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "eve" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-user" }
+    },
+    {
+      "name": "an unstamped Merge on an archived patch refuses as archived",
+      "facts": {
+        "status": "archived",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "archived" }
+    },
+    {
+      "name": "an unstamped Merge on a merged patch refuses as merged",
+      "facts": {
+        "status": "merged",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "merged" }
+    },
+    {
+      "name": "an unstamped Merge on a patch no longer targeting the default branch refuses as not the default target",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": false,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": { "revision": "R1", "commit": "a1", "signer": "maninak" },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-default-target" }
+    },
+    {
+      "name": "a Merge from a paused node by a user no longer allowed refuses as not allowed",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "held" },
+        "allowed": [],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "not-allowed" }
+    },
+    {
+      "name": "a newer revision of the user's from a reported node does not refuse",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "reported" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a newer revision of the user's from a paused node does not refuse",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "held" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a newer revision of the user's from a node not added does not refuse",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stranger" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a newer unstamped revision of the user's does not refuse when the writing node stamps",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2" }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "writerStamps": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a newer unstamped revision of the user's refuses when the writing node does not stamp",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2" }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a newer revision of the user's with a newer stamp still refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": "newer" }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a newer revision of the user's from another live node refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "laptop" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "laptop": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "a merge of the user's revision from a paused node waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "held" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "held-revision" }
+    },
+    {
+      "name": "a merge of the user's revision from a node not added waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stranger" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "not-added-revision" }
+    },
+    {
+      "name": "a merge of the user's revision from a reported node refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "reported" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "disowned-revision" }
+    },
+    {
+      "name": "a merge of the user's revision from a forgotten node refuses",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "old" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "old": "forgotten" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "disowned-revision" }
+    },
+    {
+      "name": "a merge of the user's unstamped revision refuses as unstamped when the writing node stamps",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "isInUserHistory": true }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "writerStamps": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "unstamped-revision" }
+    },
+    {
+      "name": "a merge of the user's revision with a newer stamp waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": "newer" }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "newer-stamp" }
+    },
+    {
+      "name": "a merge of an older revision whose newer one came from a reported node refuses as newer revision only for a live newer one",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "laptop" } },
+          { "id": "R3", "author": "maninak", "head": "k3", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "laptop": "live", "stolen": "reported" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"], "k3": ["k2"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "newer-revision", "newerRevision": "R2" }
+    },
+    {
+      "name": "another author's revision is judged without its stamp",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1", "stamp": { "nid": "stolen" } }
+        ],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "reported" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a merge of the user's revision the same node pushed waits for a second node",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "second-node" }
+    },
+    {
+      "name": "a merge of the user's revision the same node pushed is pushed once a second live node merged it",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "laptop": "live" },
+        "mergeNodes": ["phone", "laptop"],
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a second Merge from a reported node does not count",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "stolen": "reported" },
+        "mergeNodes": ["phone", "stolen"],
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "second-node" }
+    },
+    {
+      "name": "a merge of the user's revision the same node pushed is pushed once the day is over",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "secondNodeWaitOver": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a merge from a held node waits though the day is over",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "held" },
+        "secondNodeWaitOver": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "held-node" }
+    },
+    {
+      "name": "a merge from a reported node refuses though the day is over",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "reported" },
+        "secondNodeWaitOver": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "reported-carrier" }
+    },
+    {
+      "name": "a second Merge from a held node does not count",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "phone" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "laptop": "held" },
+        "mergeNodes": ["phone", "laptop"],
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "second-node" }
+    },
+    {
+      "name": "a merge of the user's revision another live node pushed is pushed",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2", "stamp": { "nid": "laptop" } }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live", "laptop": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a merge of the user's unstamped revision outside the user's history waits for a second node",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [
+          { "id": "R1", "author": "alice", "head": "a1" },
+          { "id": "R2", "author": "maninak", "head": "k2" }
+        ],
+        "merge": {
+          "revision": "R2",
+          "commit": "k2",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
+      },
+      "expect": { "verdict": "wait", "reason": "second-node" }
+    },
+    {
+      "name": "a merge of a newcomer's patch waits for a second node",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "isAuthorNew": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "wait", "reason": "second-node" }
+    },
+    {
+      "name": "a merge of a newcomer's patch is pushed once the day is over",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "isAuthorNew": true,
+        "secondNodeWaitOver": true,
+        "allowed": ["maninak"],
+        "branchTip": "m0",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "push" }
+    },
+    {
+      "name": "a merge of a newcomer's patch that is no fast-forward refuses before it waits",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "isAuthorNew": true,
+        "allowed": ["maninak"],
+        "branchTip": "m1",
+        "commits": { "m0": [], "m1": ["m0"], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "refuse", "reason": "non-fast-forward" }
+    },
+    {
+      "name": "a merge of a newcomer's patch the branch already holds has nothing to push",
+      "facts": {
+        "status": "open",
+        "isDefaultTarget": true,
+        "patchAuthor": "alice",
+        "user": "maninak",
+        "revisions": [{ "id": "R1", "author": "alice", "head": "a1" }],
+        "merge": {
+          "revision": "R1",
+          "commit": "a1",
+          "signer": "maninak",
+          "stamp": { "nid": "phone" }
+        },
+        "standing": { "phone": "live" },
+        "isAuthorNew": true,
+        "allowed": ["maninak"],
+        "branchTip": "a1",
+        "commits": { "m0": [], "a1": ["m0"] }
+      },
+      "expect": { "verdict": "up-to-date" }
     }
   ]
 }

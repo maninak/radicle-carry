@@ -4,23 +4,28 @@ mod carried;
 mod config;
 mod credits;
 mod error;
+mod hold;
 mod node;
 mod push;
 mod rule;
 mod run;
 mod service;
+mod stamp;
 mod state;
 mod term;
 mod view;
 
 use std::env;
 use std::io::{IsTerminal as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 use radicle::Profile;
+use radicle::identity::RepoId;
 use radicle::node::policy::Policy;
 use radicle::node::{AliasStore as _, Handle as _, NodeId};
+use radicle::storage::ReadStorage as _;
 
 use crate::config::Carrier;
 use crate::error::{Context as _, Error};
@@ -62,7 +67,15 @@ enum Command {
         /// The carrier node's Node ID
         nid: NodeId,
     },
-    /// Show the carrier nodes you added
+    /// Report a node stolen: rad carry pushes nothing it signed, before or after, blocks it, and tells your other nodes. Works with your node stopped, and cannot be undone
+    Report {
+        /// The node's Node ID, or the name it was added with
+        node: String,
+        /// Its name, typed out, in place of the prompt when there is no terminal
+        #[arg(long, value_name = "NAME")]
+        confirm: Option<String>,
+    },
+    /// Show the nodes you added, paused and reported
     List,
     /// Show whether all is well, what waits and why (the default)
     Status,
@@ -256,6 +269,7 @@ fn main() -> ExitCode {
         Command::Man => generated(&Generated::Man),
         Command::Add { nid, name } => add(nid, name).map(|()| ExitCode::SUCCESS),
         Command::Rm { nid } => rm(nid).map(|()| ExitCode::SUCCESS),
+        Command::Report { node, confirm } => report(&node, confirm.as_deref()),
         Command::List => list().map(|()| ExitCode::SUCCESS),
         Command::Status => status(),
         Command::Log => log().map(|()| ExitCode::SUCCESS),
@@ -492,100 +506,312 @@ fn print_service_hint(style: Style, dir: &std::path::Path) {
     );
 }
 
+/// Where `RAD_HOME` points, else `~/.radicle`, read without loading the profile, because
+/// `rm`, `report`, `list` and `status` must run where no profile loads: with the key locked, or
+/// on a NixOS host, whose `/var/lib/radicle` lacks the profile's config and public key.
+fn rad_home_from_env() -> Result<PathBuf, Failure> {
+    if let Some(home) = env::var_os("RAD_HOME") {
+        return Ok(PathBuf::from(home));
+    }
+    env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".radicle"))
+        .ok_or_else(|| {
+            refused("Neither RAD_HOME nor HOME is set, so rad carry cannot find its files")
+        })
+}
+
+/// The profile when it loads. A verb that can do without it says what it skipped, with the
+/// reason, rather than refusing.
+fn try_profile() -> Result<Profile, String> {
+    // Loading makes radicle's directories in a home that lacks them, so a home with no profile
+    // is left as it is
+    let home = rad_home_from_env().map_err(|_| "neither RAD_HOME nor HOME is set".to_owned())?;
+    if !home.join("config.json").exists() {
+        return Err(format!("no Radicle profile at {}", home.display()));
+    }
+    Profile::load().map_err(|err| err.to_string())
+}
+
+/// Takes `carry/lock`, so no push starts while this command changes standing. Returns the
+/// line of a push that was under way, for the command to print once it is done.
+fn take_lock(dir: &Path) -> Result<(config::Lock, Option<String>), Failure> {
+    let style = Style::for_stderr_from_env();
+    let took = config::lock(dir, || {
+        eprintln!(
+            "{} Waiting for a push or another rad carry command to finish...",
+            style.dot_mark()
+        );
+    })
+    .context("taking rad carry's lock")?;
+    Ok(match took {
+        config::Took::Free(lock) => (lock, None),
+        config::Took::AfterPush(lock, line) => (lock, Some(line)),
+    })
+}
+
+fn print_after_push(style: Style, line: Option<&str>) {
+    if let Some(line) = line {
+        println!(
+            "  {}",
+            style.dim(&term::sentence(&format!(
+                "A push was under way and finished first: {}",
+                state::printable(line)
+            )))
+        );
+    }
+}
+
+/// Fetches every watched repo before `add` takes a node back, so a Merge it signed while
+/// paused or removed that a seed holds and this node did not fetch yet is set aside too. One
+/// that cannot be fetched refuses the `add`, because that Merge would push once it arrived.
+fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
+    let shown = state::printable(name);
+    let Some(mut node) = node::running(profile) else {
+        return Err(Failure::Refused(
+            Refusal::new(format!(
+                "Your node is not running, so rad carry cannot fetch what {shown} signed before taking it back. Start it and run this again"
+            ))
+            .run(view::node_fix(service::unit_from_env())),
+        ));
+    };
+    let user = *profile.id();
+    for rid in run::repos(profile.storage.path()) {
+        if !run::is_watched(profile, rid, &user) {
+            continue;
+        }
+        let unit = service::unit_from_env();
+        let fetch = || Some(view::rad_command(unit, &format!("sync --fetch {rid}")));
+        let (reason, fix) = match node::fetch(&mut node, profile, rid) {
+            Ok(node::Fetched::Reached) => continue,
+            Ok(node::Fetched::Unpublished) if run::is_only_users(profile, rid, &user) => continue,
+            // Its reason names both ways out, since a plain fetch asks no seed
+            Ok(node::Fetched::Unpublished) => (run::no_seed_known(unit, rid), None),
+            Ok(node::Fetched::NoNode { asked: 0, .. }) => {
+                ("no connected seed has it".to_owned(), fetch())
+            }
+            Ok(node::Fetched::NoNode { last_error, .. }) => (
+                last_error.unwrap_or_else(|| "no seed answered".to_owned()),
+                fetch(),
+            ),
+            Err(error) => (error.to_string(), fetch()),
+        };
+        let refusal = Refusal::new(format!(
+            "Couldn't fetch {rid} ({reason}), so rad carry won't take {shown} back yet: a merge it signed in the meantime could arrive later and be pushed. Fetch it and run this again"
+        ));
+        return Err(Failure::Refused(match fix {
+            Some(command) => refusal.run(command),
+            None => refusal,
+        }));
+    }
+    Ok(())
+}
+
+/// Every Merge `nid` stamped of a patch still open that storage holds now, for `add` to set aside when it lifts a
+/// pause or takes back a removed node. A repo that cannot be read refuses the `add`, because
+/// a Merge left out would be pushed.
+fn stamped_merges(
+    profile: &Profile,
+    nid: &NodeId,
+) -> Result<Vec<(RepoId, carried::Carried)>, Failure> {
+    let user = *profile.id();
+    let mut found = Vec::new();
+    for rid in run::repos(profile.storage.path()) {
+        let repo = profile
+            .storage
+            .repository(rid)
+            .map_err(|err| Error::msg(format!("opening {rid}"), err.to_string()))?;
+        let mut errors = Vec::new();
+        let merges = carried::find_all(&repo, &user, &Default::default(), &mut errors)
+            .map_err(|err| Error::msg(format!("reading the merges in {rid}"), err.to_string()))?;
+        if let Some(error) = errors.first() {
+            return Err(Failure::Error(Error::msg(
+                format!("reading the merges in {rid}"),
+                error.clone(),
+            )));
+        }
+        for merge in merges
+            .into_iter()
+            .filter(|merge| merge.node() == Some(*nid))
+        {
+            // A merged or archived patch has nothing left to push
+            if carried::is_open(&repo, &merge.patch)
+                .map_err(|err| Error::msg(format!("reading a patch in {rid}"), err.to_string()))?
+            {
+                found.push((rid, merge));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The trees of every stop request in storage that names `nid`, which `add` answers so none
+/// of them pauses it again.
+fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<String>, Failure> {
+    let mut trees = Vec::new();
+    for rid in run::repos(profile.storage.path()) {
+        let read = run::read_repo_stops(profile, rid)
+            .map_err(|err| Error::msg(format!("reading the stop requests in {rid}"), err))?;
+        trees.extend(
+            read.requests
+                .into_iter()
+                .filter(|request| request.node == *nid)
+                .map(|request| request.tree.to_string()),
+        );
+    }
+    Ok(trees)
+}
+
 fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
-    let mut config = config::load(&dir).context("reading your carriers")?;
-    let name = name.unwrap_or_else(|| {
-        carrier_name(
-            profile
-                .alias(&nid)
-                .as_ref()
-                .map(radicle::node::Alias::as_str),
-            &nid,
-        )
-    });
     let style = Style::for_stdout_from_env();
     if nid == *profile.id() {
         return Err(refused(
             "That is this node's own NID, which rad carry never adds",
         ));
     }
-    if let Some(added) = config.carrier(&nid) {
+    let (_lock, after_push) = take_lock(&dir)?;
+    let mut config = config::load(&dir).context("reading your carriers")?;
+    if let Some(reported) = config.reported(&nid) {
+        return Err(refused(format!(
+            "{} was reported stolen, and a report is final. Reset that node and list its new Node ID",
+            state::printable(&reported.name)
+        )));
+    }
+    let held = config.held(&nid).cloned();
+    let name = name
+        .or_else(|| config.carrier(&nid).map(|carrier| carrier.name.clone()))
+        .or_else(|| held.as_ref().and_then(|held| held.name.clone()))
+        .unwrap_or_else(|| {
+            carrier_name(
+                profile
+                    .alias(&nid)
+                    .as_ref()
+                    .map(radicle::node::Alias::as_str),
+                &nid,
+            )
+        });
+    let is_added = config.carrier(&nid).is_some();
+    if is_added && held.is_none() {
         println!(
             "{} {} was already added.",
             style.dot_mark(),
-            style.bold(&state::printable(&added.name))
+            style.bold(&state::printable(&name))
         );
         return Ok(());
     }
-    let Some(mut node) = node::running(&profile) else {
-        return Err(Failure::Refused(
-            Refusal::new(format!(
-                "Your node is not running, so rad carry cannot follow {}. Start it and run this again",
-                state::printable(&name)
-            ))
-            .run(view::node_fix(service::unit_from_env())),
-        ));
-    };
-    let policies = profile.policies().context("opening the policy database")?;
-    if policies
-        .is_blocked(&nid)
-        .context("reading the follow policy")?
-    {
-        return Err(Failure::Refused(
-            Refusal::new(format!(
-                "This node blocks {nid}, so rad carry won't add it. If this carrier node is yours, unblock it first"
-            ))
-            .run(view::rad_command(
-                service::unit_from_env(),
-                &format!("unblock {nid}"),
-            )),
-        ));
-    }
-    let was_followed_before = policies
-        .is_following(&nid)
-        .context("reading the follow policy")?;
-    drop(policies);
-    // The carrier is recorded before the follow, so a follow never happens without its record
     let was_removed = config.removed.contains(&nid);
-    config.removed.retain(|removed| *removed != nid);
-    config.carriers.push(Carrier {
-        nid,
-        name: name.clone(),
-        added: state::now(),
-        was_followed_before,
-    });
-    config::save(&dir, &config).context("writing your carriers")?;
-    if !was_followed_before && let Err(err) = node.follow(nid, None) {
-        config.carriers.retain(|carrier| carrier.nid != nid);
-        if was_removed {
-            config.removed.push(nid);
+    // A lift or a return sets aside every Merge the node stamped until now, because the user
+    // does not know what it signed while it was paused or removed. Merging again pushes.
+    let set_aside = if held.is_some() || was_removed {
+        fetch_every_repo(&profile, &name)?;
+        stamped_merges(&profile, &nid)?
+    } else {
+        Vec::new()
+    };
+    let answered = if held.is_some() {
+        requests_naming(&profile, &nid)?
+    } else {
+        Vec::new()
+    };
+    let mut node = None;
+    let mut was_followed_before = false;
+    if !is_added {
+        let Some(running) = node::running(&profile) else {
+            return Err(Failure::Refused(
+                Refusal::new(format!(
+                    "Your node is not running, so rad carry cannot follow {}. Start it and run this again",
+                    state::printable(&name)
+                ))
+                .run(view::node_fix(service::unit_from_env())),
+            ));
+        };
+        let policies = profile.policies().context("opening the policy database")?;
+        if policies
+            .is_blocked(&nid)
+            .context("reading the follow policy")?
+        {
+            return Err(Failure::Refused(
+                Refusal::new(format!(
+                    "This node blocks {nid}, so rad carry won't add it. If this carrier node is yours, unblock it first"
+                ))
+                .run(view::rad_command(
+                    service::unit_from_env(),
+                    &format!("unblock {nid}"),
+                )),
+            ));
         }
-        config::save(&dir, &config).context("writing your carriers")?;
+        was_followed_before = policies
+            .is_following(&nid)
+            .context("reading the follow policy")?;
+        node = Some(running);
+    }
+    let before = config.clone();
+    if let Some(held) = &held {
+        config.held.retain(|other| other.nid != nid);
+        for tree in answered.iter().chain([&held.hold]) {
+            if !config.answered.contains(tree) {
+                config.answered.push(tree.clone());
+            }
+        }
+    }
+    for (rid, merge) in &set_aside {
+        let key = merge.key(*rid);
+        if !config.refused.contains(&key) {
+            config.refused.push(key);
+        }
+    }
+    config.removed.retain(|removed| *removed != nid);
+    config.pending.retain(|pending| pending.nid != nid);
+    if !is_added {
+        // The carrier is recorded before the follow, so a follow never happens without its record
+        config.carriers.push(Carrier {
+            nid,
+            name: name.clone(),
+            added: state::now(),
+            was_followed_before,
+            other: Default::default(),
+        });
+    }
+    config::save(&dir, &config).context("writing your carriers")?;
+    if let Some(mut node) = node
+        && !was_followed_before
+        && let Err(err) = node.follow(nid, None)
+    {
+        config::save(&dir, &before).context("writing your carriers")?;
         return Err(Failure::Error(Error::msg(
             "following the carrier",
             err.to_string(),
         )));
     }
+    let shown = state::printable(&name);
+    let verb = if is_added { "Let" } else { "Added" };
     state::record(
         &dir,
         Level::Info,
-        &format!("Added {}", log_who(&name, &nid)),
+        &format!(
+            "{verb} {}{}",
+            log_who(&name, &nid),
+            if held.is_some() {
+                " push again after a pause"
+            } else {
+                ""
+            }
+        ),
     );
-    let shown = state::printable(&name);
     // Said once, and only while it is true: a stopped service pushes nothing yet
     let outlook = if is_service_running(&dir) {
         " rad carry pushes the merges it signs from now on."
     } else {
         ""
     };
-    println!(
-        "{} {}{outlook}",
-        style.ok_mark(),
-        style.bold(&format!("Added {shown}."))
-    );
-    if !was_followed_before {
+    let head = if is_added {
+        format!("{shown} is no longer paused.")
+    } else {
+        format!("Added {shown}.")
+    };
+    println!("{} {}{outlook}", style.ok_mark(), style.bold(&head));
+    if !is_added && !was_followed_before {
         println!(
             "  {}",
             style.dim(&format!(
@@ -593,19 +819,35 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             ))
         );
     }
-    if was_removed {
+    if !set_aside.is_empty() {
         println!(
             "  {}",
-            style.dim("Merges it signed while it was removed can be pushed again.")
+            style.dim(&format!(
+                "Set aside {} it merged before now, so rad carry never pushes {}. To push one, merge it again from another node of yours:",
+                plural(set_aside.len(), "a merge", &format!("{} merges", set_aside.len())),
+                plural(set_aside.len(), "it", "them"),
+            ))
         );
+        for (rid, merge) in &set_aside {
+            let repo = run::repo_name(&profile, *rid).unwrap_or_else(|| rid.to_string());
+            println!(
+                "    {}",
+                style.dim(&format!("{repo}  patch {}", &merge.patch.to_string()[..7]))
+            );
+        }
     }
+    print_after_push(style, after_push.as_deref());
     print_service_hint(style, &dir);
     Ok(())
 }
 
+fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
 fn rm(nid: NodeId) -> Result<(), Failure> {
-    let profile = profile()?;
-    let dir = config::dir(profile.home.path());
+    let dir = config::dir(&rad_home_from_env()?);
+    let (_lock, after_push) = take_lock(&dir)?;
     let mut config = config::load(&dir).context("reading your carriers")?;
     let Some(carrier) = config.carrier(&nid).cloned() else {
         return Err(Failure::Refused(
@@ -613,10 +855,20 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
                 .run(view::carry_command(service::unit_from_env(), "list")),
         ));
     };
-    // Removing comes first and needs no node, because it is what stops a lost carrier's merges
+    // Removing comes first and needs no node and no profile, because it is what stops a
+    // node's merges
     config.carriers.retain(|carrier| carrier.nid != nid);
+    config.held.retain(|held| held.nid != nid);
     if !config.removed.contains(&nid) {
         config.removed.push(nid);
+    }
+    let unfollow = config::Pending {
+        act: config::Act::Unfollow,
+        nid,
+        rid: None,
+    };
+    if !carrier.was_followed_before && !config.pending.contains(&unfollow) {
+        config.pending.push(unfollow.clone());
     }
     config::save(&dir, &config).context("writing your carriers")?;
     state::record(
@@ -626,90 +878,400 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     );
     let style = Style::for_stdout_from_env();
     let shown = state::printable(&carrier.name);
-    let report_removed = |style: Style| {
-        println!(
-            "{} {} rad carry no longer pushes merges from its node.",
-            style.ok_mark(),
-            style.bold(&format!("Removed {shown}."))
-        );
-    };
-    if carrier.was_followed_before {
-        report_removed(style);
-        return Ok(());
-    }
-    // One read of the node's follow policy serves both branches. The database needs no node.
-    // `rad unfollow` deletes the row whatever it holds, a Block too, so a block is left alone.
-    let policy = profile
-        .policies()
-        .and_then(|policies| policies.follow_policy(&nid))
-        .map(|found| found.map(|found| found.policy));
-    let policy = match policy {
-        Ok(policy) => policy,
-        Err(err) => {
-            // The removal is done and is what matters for a lost carrier. Never claim a
-            // state that is unknown, and never unfollow blind, which could lift a block.
-            report_removed(style);
-            let message = format!("Could not read your node's follow policy ({err})");
-            state::record(
-                &dir,
-                Level::Error,
-                &format!("{message} for {}", short(&nid)),
-            );
-            println!(
-                "{} {}",
-                style.warn_mark(),
-                style.bold(&format!(
-                    "{message}. If rad carry followed it at add and you have not blocked it, unfollow it with:"
-                ))
-            );
-            println!("    {}", style.command(&unfollow_command(&nid)));
-            return Ok(());
-        }
-    };
-    match policy {
-        Some(Policy::Block) => {
-            report_removed(style);
-            println!("  {}", style.dim("It stays blocked, as you set."));
-        }
-        None => report_removed(style),
-        Some(Policy::Allow) => match node::running(&profile) {
-            // A node that is down leaves the unfollow to the user and is no failure. The `!`
-            // only informs.
-            None => {
+    println!(
+        "{} {} rad carry no longer pushes merges from its node.",
+        style.ok_mark(),
+        style.bold(&format!("Removed {shown}."))
+    );
+    if !carrier.was_followed_before {
+        match unfollow_now(&nid) {
+            Ok(line) => {
+                config.pending.retain(|pending| *pending != unfollow);
+                config::save(&dir, &config).context("writing your carriers")?;
+                println!("  {}", style.dim(&line));
+            }
+            Err(why) => {
+                state::record(
+                    &dir,
+                    Level::Info,
+                    &format!("Queued the unfollow of node {nid}: {why}"),
+                );
                 println!(
                     "{} {}",
-                    style.warn_mark(),
-                    style.bold(&format!(
-                        "Removed {shown}, but your node is not running, so it stays followed. Once it runs, unfollow it with:"
-                    ))
+                    style.dot_mark(),
+                    style.bold(
+                        "Queued: runs when your node starts, before rad carry pushes anything."
+                    )
                 );
-                println!("    {}", style.command(&unfollow_command(&nid)));
+                println!("  {}", style.dim(&format!("Unfollow {nid} ({why}).")));
             }
-            Some(mut node) => {
-                report_removed(style);
-                node.unfollow(nid)
-                    .map_err(|err| Error::msg("unfollowing the carrier", err.to_string()))?;
-                println!(
-                    "  {}",
-                    style.dim(&format!(
-                        "Unfollowed {nid}, as rad carry followed it at `add`."
-                    ))
-                );
-            }
-        },
+        }
     }
+    print_after_push(style, after_push.as_deref());
     Ok(())
 }
 
-/// The command that unfollows `nid`, as the user types it under the running setup.
-fn unfollow_command(nid: &NodeId) -> String {
-    view::rad_command(service::unit_from_env(), &format!("unfollow {nid}"))
+/// Unfollows `nid` through the running node, unless the user blocked it, since `rad unfollow`
+/// deletes the row whatever it holds, a block too. The error says why it could not run now.
+fn unfollow_now(nid: &NodeId) -> Result<String, String> {
+    let profile = try_profile().map_err(|err| format!("the profile does not load: {err}"))?;
+    let policy = profile
+        .policies()
+        .and_then(|policies| policies.follow_policy(nid))
+        .map_err(|err| format!("the follow policy cannot be read: {err}"))?
+        .map(|found| found.policy);
+    match policy {
+        Some(Policy::Block) => Ok("It stays blocked, as you set.".to_owned()),
+        None => Ok("Your node does not follow it.".to_owned()),
+        Some(Policy::Allow) => {
+            let mut node = node::running(&profile).ok_or("your node is not running")?;
+            node.unfollow(*nid).map_err(|err| err.to_string())?;
+            Ok(format!(
+                "Unfollowed {nid}, as rad carry followed it at `add`."
+            ))
+        }
+    }
+}
+
+/// The node `report` names: a Node ID, or the name of a node added, paused or reported.
+fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String), Failure> {
+    let unit = service::unit_from_env();
+    if let Ok(nid) = node.parse::<NodeId>() {
+        let name = config
+            .name_of(&nid)
+            .map_or_else(|| format!("node {}", short(&nid)), str::to_owned);
+        return Ok((nid, name));
+    }
+    let named: Vec<NodeId> = config
+        .carriers
+        .iter()
+        .filter(|carrier| carrier.name == node)
+        .map(|carrier| carrier.nid)
+        .chain(
+            config
+                .held
+                .iter()
+                .filter(|held| held.name.as_deref() == Some(node))
+                .map(|held| held.nid),
+        )
+        .collect();
+    match named.as_slice() {
+        [nid] => Ok((*nid, node.to_owned())),
+        [] => Err(Failure::Refused(
+            Refusal::new(format!(
+                "No node named {} is added, so give its Node ID",
+                state::printable(node)
+            ))
+            .run(view::carry_command(unit, "report <NID>")),
+        )),
+        _ => Err(Failure::Refused(
+            Refusal::new(format!(
+                "More than one node is named {}, so give its Node ID",
+                state::printable(node)
+            ))
+            .run(view::carry_command(unit, "list")),
+        )),
+    }
+}
+
+/// Asks the user to type `name`, or takes `--confirm`. A report cannot be undone, so nothing
+/// changes until the name matches exactly.
+fn confirm_report(name: &str, confirm: Option<&str>) -> Result<(), Failure> {
+    let shown = state::printable(name);
+    let typed = match confirm {
+        Some(typed) => typed.to_owned(),
+        None if std::io::stdin().is_terminal() => {
+            let style = Style::for_stderr_from_env();
+            eprint!(
+                "{} ",
+                style.bold(&format!(
+                    "Type {shown} to report it stolen. A report cannot be undone."
+                ))
+            );
+            let _ = std::io::stderr().flush();
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .context("reading the name you typed")?;
+            line.trim_end_matches(['\n', '\r']).to_owned()
+        }
+        None => {
+            return Err(refused(format!(
+                "A report cannot be undone, so it needs the node's name typed. Run it at a terminal, or pass --confirm '{shown}'"
+            )));
+        }
+    };
+    if typed == name {
+        Ok(())
+    } else {
+        Err(refused(format!("That isn't {shown}. Nothing changed")))
+    }
+}
+
+fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
+    let dir = config::dir(&rad_home_from_env()?);
+    let style = Style::for_stdout_from_env();
+    let profile = try_profile();
+    let (nid, name) = {
+        let config = config::load(&dir).context("reading your carriers")?;
+        let target = report_target(&config, node)?;
+        if let Some(reported) = config.reported(&target.0) {
+            println!(
+                "{} {} was already reported stolen.",
+                style.dot_mark(),
+                style.bold(&state::printable(&reported.name))
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        target
+    };
+    if let Ok(profile) = &profile
+        && nid == *profile.id()
+    {
+        return Err(refused(
+            "That is this node's own Node ID, which rad carry never reports",
+        ));
+    }
+    confirm_report(&name, confirm)?;
+
+    let (_lock, after_push) = take_lock(&dir)?;
+    let mut config = config::load(&dir).context("reading your carriers")?;
+    let id = hold::new_id().context("making the report's id")?;
+    config.carriers.retain(|carrier| carrier.nid != nid);
+    // Its own stop requests are void, so a node it paused counts again
+    config.held.retain(|held| held.nid != nid && held.by != nid);
+    config.pending.retain(|pending| pending.nid != nid);
+    config.pending.push(config::Pending {
+        act: config::Act::Block,
+        nid,
+        rid: None,
+    });
+    config.pending.push(config::Pending {
+        act: config::Act::Publish,
+        nid,
+        rid: None,
+    });
+    let reported = config::Reported {
+        nid,
+        name: name.clone(),
+        at: state::now(),
+        id,
+        published: Vec::new(),
+    };
+    config.reported.push(reported.clone());
+    config::save(&dir, &config).context("writing your carriers")?;
+    state::record(
+        &dir,
+        Level::Info,
+        &format!("Reported {} stolen", log_who(&name, &nid)),
+    );
+    let shown = state::printable(&name);
+
+    // The parts that need the profile and the node run now when they can, else stay queued
+    let mut queued = Vec::new();
+    let mut is_needing_user = false;
+    let mut lines = Vec::new();
+    match &profile {
+        Err(err) => {
+            state::record(
+                &dir,
+                Level::Info,
+                &format!(
+                    "Queued the block and the report of node {nid}: the profile does not load: {err}"
+                ),
+            );
+            queued.push(format!("Block {nid}."));
+            queued.push(
+                "Publish the report in every repository where you are a delegate.".to_owned(),
+            );
+        }
+        Ok(profile) => {
+            let delegate = run::delegate_repos(profile);
+            match node::running(profile) {
+                None => {
+                    queued.push(format!("Block {nid}."));
+                    if !delegate.is_empty() {
+                        queued.push(format!(
+                            "Publish the report in {} {}.",
+                            delegate.len(),
+                            plural(delegate.len(), "repository", "repositories")
+                        ));
+                    }
+                }
+                Some(mut running) => {
+                    match running.block(nid) {
+                        Ok(_) => {
+                            config.pending.retain(|pending| {
+                                !(pending.nid == nid && pending.act == config::Act::Block)
+                            });
+                            lines.push(format!("Blocked {nid}."));
+                        }
+                        Err(err) => {
+                            state::record(
+                                &dir,
+                                Level::Error,
+                                &format!("Couldn't block node {nid}, so it stays queued: {err}"),
+                            );
+                            queued.push(format!("Block {nid} ({err})."));
+                        }
+                    }
+                    let mut failed = Vec::new();
+                    for rid in &delegate {
+                        match hold::publish_report(profile, &dir, *rid, &reported) {
+                            Ok(()) => {
+                                if let Some(entry) =
+                                    config.reported.iter_mut().find(|entry| entry.nid == nid)
+                                {
+                                    entry.published.push(rid.to_string());
+                                }
+                            }
+                            Err(err) => {
+                                state::record(
+                                    &dir,
+                                    Level::Error,
+                                    &format!(
+                                        "{rid}: couldn't publish the report of node {nid}, so it stays queued: {err}"
+                                    ),
+                                );
+                                failed.push(*rid);
+                            }
+                        }
+                    }
+                    config.pending.retain(|pending| {
+                        !(pending.nid == nid && pending.act == config::Act::Publish)
+                    });
+                    config
+                        .pending
+                        .extend(failed.iter().map(|rid| config::Pending {
+                            act: config::Act::Publish,
+                            nid,
+                            rid: Some(rid.to_string()),
+                        }));
+                    let reached = delegate.len() - failed.len();
+                    if reached > 0 {
+                        lines.push(format!(
+                            "Published the report in {reached} {}, so your other nodes stop using {shown}.",
+                            plural(reached, "repository", "repositories")
+                        ));
+                    }
+                    if !failed.is_empty() {
+                        queued.push(format!(
+                            "Publish the report in {}.",
+                            failed
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                }
+            }
+            if delegate.is_empty() {
+                config
+                    .pending
+                    .retain(|pending| !(pending.nid == nid && pending.act == config::Act::Publish));
+                is_needing_user = true;
+            }
+            config::save(&dir, &config).context("writing your carriers")?;
+        }
+    }
+
+    if is_needing_user {
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!("Reported {shown} stolen here. You are a delegate of no repository this node seeds, so the report reached no other node. Report it on each of your other nodes too."))
+        );
+    } else {
+        println!(
+            "{} {}",
+            style.ok_mark(),
+            style.bold(&format!(
+                "Reported {shown} stolen. rad carry pushes nothing it signed, before or after today."
+            ))
+        );
+    }
+    for line in &lines {
+        println!("  {}", style.dim(line));
+    }
+    if !queued.is_empty() {
+        println!(
+            "{} {}",
+            style.dot_mark(),
+            style.bold("Queued: runs when your node starts, before rad carry pushes anything.")
+        );
+        for line in &queued {
+            println!("  {}", style.dim(line));
+        }
+    }
+    if let Ok(profile) = &profile {
+        let signed = signed_by(profile, &nid);
+        if !signed.is_empty() {
+            is_needing_user = true;
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(&format!("Signed by {shown} and still open:"))
+            );
+            for (repo, revisions) in &signed {
+                for revision in revisions {
+                    println!("    {}  {}", style.bold(repo), revision);
+                }
+            }
+            println!(
+                "  {}",
+                style.dim("Don't merge these at this computer unless you know them.")
+            );
+        }
+    }
+    print_after_push(style, after_push.as_deref());
+    Ok(if is_needing_user {
+        ExitCode::from(EXIT_NEEDS_USER)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// The open revisions of the user's that `nid` stamped, by repo name. A repo that cannot be
+/// read is logged and listed with a line saying so, since the list then may miss what it holds.
+fn signed_by(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
+    let user = *profile.id();
+    let dir = config::dir(profile.home.path());
+    let mut signed = Vec::new();
+    for rid in run::repos(profile.storage.path()) {
+        let lines = profile
+            .storage
+            .repository(rid)
+            .map_err(|err| err.to_string())
+            .and_then(|repo| {
+                carried::open_revisions_on(&repo, &user, nid).map_err(|err| err.to_string())
+            });
+        match lines {
+            Ok(lines) if lines.is_empty() => {}
+            Ok(lines) => signed.push((
+                run::repo_name(profile, rid).unwrap_or_else(|| rid.to_string()),
+                lines,
+            )),
+            // Shown as well as logged, so a short list does not read as complete
+            Err(err) => {
+                state::record(
+                    &dir,
+                    Level::Error,
+                    &format!("{rid}: couldn't list what node {nid} signed: {err}"),
+                );
+                signed.push((
+                    run::repo_name(profile, rid).unwrap_or_else(|| rid.to_string()),
+                    vec!["Couldn't read it, so this list may be short".to_owned()],
+                ));
+            }
+        }
+    }
+    signed
 }
 
 fn list() -> Result<(), Failure> {
-    let profile = profile()?;
     let config =
-        config::load(&config::dir(profile.home.path())).context("reading your carriers")?;
+        config::load(&config::dir(&rad_home_from_env()?)).context("reading your carriers")?;
     let carriers: Vec<view::AddedCarrier<'_>> = config
         .carriers
         .iter()
@@ -720,31 +1282,171 @@ fn list() -> Result<(), Failure> {
         })
         .collect();
     let unit = service::unit_from_env();
-    for line in view::list(Style::for_stdout_from_env(), unit, &carriers, state::now()) {
+    let style = Style::for_stdout_from_env();
+    for line in view::list(style, unit, &carriers, state::now()) {
         println!("{line}");
+    }
+    for held in &config.held {
+        let name = held
+            .name
+            .as_deref()
+            .map_or_else(|| format!("node {}", short(&held.nid)), state::printable);
+        println!(
+            "{}  {}  {}",
+            style.bold(&name),
+            style.dim("paused"),
+            held.nid
+        );
+    }
+    for reported in &config.reported {
+        println!(
+            "{}  {}  {}",
+            style.bold(&state::printable(&reported.name)),
+            style.dim("reported stolen"),
+            reported.nid
+        );
     }
     Ok(())
 }
 
 fn status() -> Result<ExitCode, Failure> {
-    let profile = profile()?;
-    let dir = config::dir(profile.home.path());
+    let dir = config::dir(&rad_home_from_env()?);
     let config = config::load(&dir).context("reading your carriers")?;
     let status = state::read_status(&dir);
     let now = state::now();
+    let unit = service::unit_from_env();
+    let profile = try_profile();
+    let service_state = view::service_of(status.as_ref(), now);
     // The service's own record carries its retry times, but it only reflects what the service
-    // last judged. With none running, storage is read afresh with the service's judgement.
+    // last judged. With none running, or one that judged nothing yet because its first sweep
+    // is still reading, storage is read afresh with the service's judgement.
+    let is_unjudged = status
+        .as_ref()
+        .is_some_and(|status| status.merges.is_empty() && status.sweep != state::Sweep::Done);
     let mut errors = Vec::new();
-    let stored = if view::service_of(status.as_ref(), now) == view::Service::Running {
-        Vec::new()
-    } else {
-        run::stored_merges(&profile, service::unit_from_env(), &mut errors)
+    let stored = match &profile {
+        Ok(profile) if service_state != view::Service::Running || is_unjudged => {
+            let first_seen = status
+                .as_ref()
+                .map(|status| status.first_seen.clone())
+                .unwrap_or_default();
+            run::stored_merges(profile, unit, &config, &first_seen, &mut errors)
+        }
+        Ok(_) => Vec::new(),
+        // Under the NixOS module the profile exists only inside the running service, so a
+        // direct run with it down has none by design, and the service line says to start it
+        Err(_) if service::is_system_unit_from_env() => Vec::new(),
+        Err(err) => {
+            errors.push(format!(
+                "Your Radicle profile does not load, so storage was not read ({err})"
+            ));
+            Vec::new()
+        }
     };
     let carriers: Vec<String> = config
         .carriers
         .iter()
         .map(|carrier| carrier.name.clone())
         .collect();
+    let paused: Vec<view::PausedNode> = config
+        .held
+        .iter()
+        .map(|held| view::PausedNode {
+            name: held
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("node {}", short(&held.nid))),
+            nid: held.nid.to_string(),
+            by: held.by.to_string(),
+            seen: held.seen,
+            is_unread: held.is_unread,
+        })
+        .collect();
+    let reported: Vec<view::ReportedNode> = config
+        .reported
+        .iter()
+        .map(|reported| {
+            let publishes: Vec<&config::Pending> = config
+                .pending
+                .iter()
+                .filter(|pending| {
+                    pending.nid == reported.nid && pending.act == config::Act::Publish
+                })
+                .collect();
+            view::ReportedNode {
+                name: reported.name.clone(),
+                reached: reported.published.len(),
+                queued: if publishes.iter().any(|pending| pending.rid.is_none()) {
+                    None
+                } else {
+                    Some(
+                        publishes
+                            .iter()
+                            .filter_map(|pending| pending.rid.clone())
+                            .collect(),
+                    )
+                },
+            }
+        })
+        .collect();
+    let signed: Vec<(String, Vec<String>)> = match &profile {
+        Ok(profile) => config
+            .reported
+            .iter()
+            .flat_map(|reported| signed_by(profile, &reported.nid))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let queued: Vec<String> = config
+        .pending
+        .iter()
+        .map(|pending| match (pending.act, &pending.rid) {
+            (config::Act::Block, _) => format!("Block {}.", pending.nid),
+            (config::Act::Unfollow, _) => format!("Unfollow {}.", pending.nid),
+            (config::Act::Publish, Some(rid)) => {
+                format!("Publish the report of {} in {rid}.", pending.nid)
+            }
+            (config::Act::Publish, None) => format!(
+                "Publish the report of {} in every repository where you are a delegate.",
+                pending.nid
+            ),
+        })
+        .collect();
+    let is_running = service_state == view::Service::Running;
+    let (is_node_down, has_key, key_problem) = match &profile {
+        Ok(profile) => (
+            node::running(profile).is_none(),
+            profile.signer().is_ok(),
+            service::key_problem_from_env(profile),
+        ),
+        // Without a profile neither is known, so neither is claimed: no key line, and the node
+        // reads as running, which is what the service's own record then speaks for
+        Err(_) => (false, true, view::KeyProblem::Absent),
+    };
+    let standing = view::standing_blocks(
+        unit,
+        &view::Standings {
+            paused: &paused,
+            reported: &reported,
+            signed: &signed,
+            queued: &queued,
+            notices: status.as_ref().map_or(&[], |status| &status.notices),
+            alarms: status.as_ref().map_or(&[], |status| &status.alarms),
+            sweep: status
+                .as_ref()
+                .filter(|_| is_running)
+                .map(|status| &status.sweep),
+            stalled: status
+                .as_ref()
+                // Asked of the node now where a profile allows, as the service's record of it
+                // can be older than a stop
+                .filter(|status| {
+                    is_running && !is_node_down && (profile.is_ok() || status.is_node_running)
+                })
+                .and_then(|status| status.stalled.as_deref()),
+            now,
+        },
+    );
     let report = view::status(
         Style::for_stdout_from_env(),
         &view::StatusInput {
@@ -752,11 +1454,12 @@ fn status() -> Result<ExitCode, Failure> {
             now,
             stored: &stored,
             carriers: &carriers,
-            unit: service::unit_from_env(),
-            is_node_down: node::running(&profile).is_none(),
-            has_key: profile.signer().is_ok(),
-            key_problem: service::key_problem_from_env(&profile),
+            unit,
+            is_node_down,
+            has_key,
+            key_problem,
             errors: &errors,
+            standing: &standing,
         },
     );
     for line in &report.lines {

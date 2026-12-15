@@ -9,6 +9,14 @@
 //! profile's key, whose head commit the scratch storage must hold.
 //! `carry_sim publish <rid> <patch> <tip> <scratch-storage>` runs as the carrier, takes that
 //! tip into the carrier's own namespace, signs its refs and announces them.
+//! `carry_sim hold <rid> <by> <node> <scratch-storage>` runs as the user and writes a stop
+//! request from node `by` naming node `node`, printing its commit, and
+//! `carry_sim publish-hold <rid> <node> <commit> <scratch-storage>` runs as `by` and publishes
+//! it at `refs/carry/hold/<node>` in its own namespace.
+//!
+//! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment` and `revise` stamp
+//! the change with that node's key, as a carrier node names itself in each change it writes,
+//! and sign the change again with the profile's key over its new tree.
 
 use std::env;
 use std::process::{Command, ExitCode};
@@ -43,8 +51,17 @@ fn main() -> ExitCode {
             .and_then(|base| Ok((base, head.parse::<Oid>()?)))
             .map_err(Into::into)
             .and_then(|(base, head)| write(rid, patch, scratch, Op::Revise(base, head))),
-        ["publish", rid, patch, tip, scratch] => publish(rid, patch, tip, scratch),
-        _ => Err("usage: carry_sim sign|comment|revise|publish ...".into()),
+        ["publish", rid, patch, tip, scratch] => publish(
+            rid,
+            &format!("refs/cobs/xyz.radicle.patch/{patch}"),
+            tip,
+            scratch,
+        ),
+        ["hold", rid, by, node, scratch] => hold(rid, by, node, scratch),
+        ["publish-hold", rid, node, commit, scratch] => {
+            publish(rid, &format!("refs/carry/hold/{node}"), commit, scratch)
+        }
+        _ => Err("usage: carry_sim sign|comment|revise|publish|hold|publish-hold ...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -98,24 +115,131 @@ fn write(rid: &str, patch: &str, scratch: &str, op: Op) -> Result<()> {
             handle.update("a newer revision", base, head)?;
         }
     }
-    let tip = repo.backend.refname_to_id(&format!(
+    let refname = format!(
         "refs/namespaces/{}/refs/cobs/xyz.radicle.patch/{patch}",
         profile.id()
-    ))?;
+    );
+    let mut tip = repo.backend.refname_to_id(&refname)?;
+    if let Ok(home) = env::var("CARRY_SIM_STAMP_HOME") {
+        tip = stamp(&repo.backend, rid, *patch, tip, &home, &signer)?;
+        repo.backend
+            .reference(&refname, tip, true, "carry_sim: stamp the change")?;
+    }
     println!("{tip}");
     Ok(())
 }
 
-fn publish(rid: &str, patch: &str, tip: &str, scratch: &str) -> Result<()> {
+/// Adds a `node` entry to the change `tip`, signed by the key under `home` over the repo, the
+/// patch, the manifest and the action blobs, then signs the commit again with `signer` over
+/// its new tree, as a carrier node writes a change. Returns the new change.
+fn stamp(
+    repo: &git::raw::Repository,
+    rid: RepoId,
+    patch: Oid,
+    tip: git::raw::Oid,
+    home: &str,
+    signer: &radicle::profile::Signer,
+) -> Result<git::raw::Oid> {
+    let key = radicle::crypto::ssh::Keystore::new(&std::path::Path::new(home).join("keys"))
+        .secret_key(radicle::profile::env::passphrase())?
+        .ok_or("no key to stamp with")?;
+    let nid = *key.as_ref();
+    let dalek = ed25519_dalek::SigningKey::from_keypair_bytes(&key.to_keypair_bytes())?;
+    let commit = repo.find_commit(tip)?;
+    let tree = commit.tree()?;
+    let manifest = tree
+        .get_name("manifest")
+        .ok_or("the change has no manifest")?
+        .id();
+    let mut actions = std::collections::BTreeMap::new();
+    for entry in &tree {
+        if let Some(number) = entry.name().ok().and_then(|name| name.parse::<i8>().ok()) {
+            actions.insert(number, entry.id());
+        }
+    }
+    let object = if Oid::from(tip) == patch {
+        String::new()
+    } else {
+        patch.to_string()
+    };
+    let mut payload =
+        format!("radicle-node-stamp/1\n{rid}\nxyz.radicle.patch\n{object}\n{manifest}\n");
+    for action in actions.values() {
+        payload.push_str(&format!("{action}\n"));
+    }
+    let signature = ed25519_dalek::Signer::sign(&dalek, payload.as_bytes());
+    let body = format!(
+        r#"{{"nid":"{}","sig":"{}","v":1}}"#,
+        nid.to_human(),
+        multibase::encode(multibase::Base::Base58Btc, signature.to_bytes())
+    );
+    let blob = repo.blob(body.as_bytes())?;
+    let mut builder = repo.treebuilder(Some(&tree))?;
+    builder.insert("node", blob, 0o100644)?;
+    let new_tree = builder.write()?;
+    let (_, signed) = repo.extract_signature(&tip, Some("gpgsig"))?;
+    let content = std::str::from_utf8(&signed)?.replacen(
+        &format!("tree {}\n", tree.id()),
+        &format!("tree {new_tree}\n"),
+        1,
+    );
+    let pem =
+        radicle::crypto::ExtendedSignature::try_sign(signer, new_tree.as_bytes())?.to_pem()?;
+    Ok(repo.commit_signed(&content, pem.trim_end(), Some("gpgsig"))?)
+}
+
+/// Writes a stop request from `by` naming `node`, signed by the profile's key, in the scratch
+/// storage, and prints its commit.
+fn hold(rid: &str, by: &str, node: &str, scratch: &str) -> Result<()> {
+    let profile = Profile::load()?;
+    let rid: RepoId = rid.parse()?;
+    let signer = profile.signer()?;
+    let storage = Storage::open(
+        scratch,
+        git::UserInfo {
+            alias: profile.config.alias().clone(),
+            key: *profile.id(),
+        },
+    )?;
+    let repo = storage.repository(rid)?;
+    let repo = &repo.backend;
+    let id: String = (0..16).map(|_| format!("{:02x}", rand_byte())).collect();
+    let body = format!(r#"{{"by":"{by}","id":"{id}","node":"{node}","v":1}}"#);
+    let blob = repo.blob(body.as_bytes())?;
+    let mut builder = repo.treebuilder(None)?;
+    builder.insert("hold", blob, 0o100644)?;
+    let tree = repo.find_tree(builder.write()?)?;
+    let who = git::raw::Signature::now(
+        profile.config.alias().as_str(),
+        &format!("did:key:{}", profile.id().to_human()),
+    )?;
+    let buffer = repo.commit_create_buffer(&who, &who, &format!("Pause {node}\n"), &tree, &[])?;
+    let pem =
+        radicle::crypto::ExtendedSignature::try_sign(&signer, tree.id().as_bytes())?.to_pem()?;
+    let commit = repo.commit_signed(
+        std::str::from_utf8(&buffer)?,
+        pem.trim_end(),
+        Some("gpgsig"),
+    )?;
+    println!("{commit}");
+    Ok(())
+}
+
+fn rand_byte() -> u8 {
+    use std::io::Read as _;
+    let mut byte = [0u8; 1];
+    // A test helper, so a read that fails leaves a zero, which still makes a valid id
+    let _ = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut byte));
+    byte[0]
+}
+
+fn publish(rid: &str, reference: &str, tip: &str, scratch: &str) -> Result<()> {
     let profile = Profile::load()?;
     let rid: RepoId = rid.parse()?;
     let urn = rid.to_string();
     let z = urn.trim_start_matches("rad:");
     let repo = profile.storage.repository(rid)?;
-    let target = format!(
-        "refs/namespaces/{}/refs/cobs/xyz.radicle.patch/{patch}",
-        profile.id()
-    );
+    let target = format!("refs/namespaces/{}/{reference}", profile.id());
     // No `+`, so the carrier's own patch history only ever moves forward
     let status = Command::new("git")
         .arg("--git-dir")
@@ -123,6 +247,7 @@ fn publish(rid: &str, patch: &str, tip: &str, scratch: &str) -> Result<()> {
         .args(["fetch", "--quiet", "--no-tags"])
         .arg(format!("{scratch}/{z}"))
         .arg(format!("{tip}:{target}"))
+        // A stop request is a parentless commit, so a later one replaces it
         .status()?;
     if !status.success() {
         return Err("git fetch of the signed change failed".into());
