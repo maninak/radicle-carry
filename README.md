@@ -18,35 +18,6 @@ rad carry service install                                # run it as a systemd u
 rad carry                                                # what was pushed, what waits and why
 ```
 
-## What it looks like
-
-`rad carry status` shows what waits, what was refused and what was pushed:
-
-![rad carry status, in colour](docs/example-status.svg)
-
-`rad carry log` keeps a line each time a merge changes state:
-
-![rad carry log, in colour](docs/example-log.svg)
-
-## Usage
-
-```
-rad carry add <NID> [--name <name>]   add a carrier, follow its NID, record whether it was followed already
-rad carry rm <NID>                    remove a node you wiped, and unfollow it unless you followed it before add
-rad carry report <NID>                report a lost or stolen node: final, refuses all it ever signed
-rad carry list                        the nodes you added, paused and reported
-rad carry status                      the service and node, then the merges waiting, won't be pushed, errors and done (the default)
-rad carry log                         every push and every error, newest last
-rad carry run                         push merges until stopped (what the service runs)
-rad carry service install|uninstall   the systemd user unit
-```
-
-A bare `rad carry` prints the status and never pushes anything.
-
-`rm`, `report`, `list` and `status` work with the node stopped. What needs the node is queued and runs when it starts, before anything is pushed.
-
-Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are needed: `rad carry status` marks anything with `!` or `✗`, `rad carry report` lists revisions the node pushed that are still open, or `rad carry service install` finishes but the service cannot reach your ssh-agent.
-
 ## Install
 
 A build from source is reproducible (`just repro`). The prebuilt release binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
@@ -106,20 +77,34 @@ With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the fla
 
 </details>
 
-## How it works
+## Usage
 
-![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
+```
+rad carry add <NID> [--name <name>]   add a carrier, follow its NID, record whether it was followed already
+rad carry rm <NID>                    remove a node you wiped, and unfollow it unless you followed it before add
+rad carry report <NID>                report a lost or stolen node: final, refuses all it ever signed
+rad carry list                        the nodes you added, paused and reported
+rad carry status                      the service and node, then the merges waiting, won't be pushed, errors and done (the default)
+rad carry log                         every push and every error, newest last
+rad carry run                         push merges until stopped (what the service runs)
+rad carry service install|uninstall   the systemd user unit
+```
 
-`rad carry` pushes a merge only when all of these pass, in this order:
+A bare `rad carry` prints the status and never pushes anything.
 
-1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
-2. The patch is open or a draft, and targets the default branch.
-3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added, so a lost node cannot cancel your merge by pushing a newer one. An unstamped one counts, since the Radicle CLI does not stamp.
-4. The merge names that revision's head, and your identity is allowed to move the default branch.
-5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
-6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+`rm`, `report`, `list` and `status` work with the node stopped. What needs the node is queued and runs when it starts, before anything is pushed.
 
-A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
+Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are needed: `rad carry status` marks anything with `!` or `✗`, `rad carry report` lists revisions the node pushed that are still open, or `rad carry service install` finishes but the service cannot reach your ssh-agent.
+
+### Example output
+
+`rad carry status` shows what waits, what was refused and what was pushed:
+
+![rad carry status, in colour](docs/example-status.svg)
+
+`rad carry log` keeps a line each time a merge changes state:
+
+![rad carry log, in colour](docs/example-log.svg)
 
 ## Running in the background
 
@@ -151,6 +136,21 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 ```
 
 </details>
+
+## How it works
+
+![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
+
+`rad carry` pushes a merge only when all of these pass, in this order:
+
+1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
+2. The patch is open or a draft, and targets the default branch.
+3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added, so a lost node cannot cancel your merge by pushing a newer one. An unstamped one counts, since the Radicle CLI does not stamp.
+4. The merge names that revision's head, and your identity is allowed to move the default branch.
+5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
+6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+
+A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 
 ## If you lose a phone
 
