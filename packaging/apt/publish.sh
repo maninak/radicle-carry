@@ -4,9 +4,8 @@
 #
 # The repository is shared with radicle-backup, and each publish rebuilds the indexes from the
 # whole pool, pulled down first, so the two packages coexist. The index page below is written
-# whole by whichever repository publishes last, so it is kept word for word the same as
-# radicle-backup's, rather than naming this package. TODO: when both ship, list both packages
-# on that page, in both copies of this script at once.
+# whole by whichever repository publishes last, so it lists both packages and stays word for
+# word the same as radicle-backup's copy.
 #
 #   ./packaging/apt/publish.sh <directory of .deb files>
 #
@@ -139,10 +138,12 @@ cat > "$ROOT/index.html" <<EOF
 <pre>
 curl -fsSL $SITE/pubkey.asc | sudo tee /etc/apt/keyrings/radicle-tools.asc > /dev/null
 echo "deb [signed-by=/etc/apt/keyrings/radicle-tools.asc] $SITE $SUITE $COMPONENT" | sudo tee /etc/apt/sources.list.d/radicle-tools.list
-sudo apt update && sudo apt install radicle-backup
+sudo apt update
+sudo apt install radicle-backup   # rad backup
+sudo apt install rad-carry        # rad carry
 </pre>
 <p>Origin <code>$ORIGIN</code>, suite <code>$SUITE</code>, component <code>$COMPONENT</code>, architectures <code>$ARCHITECTURES</code>.</p>
-<p><a href="https://radicle.tools">radicle.tools</a> &middot; <a href="https://github.com/maninak/radicle-backup">source</a></p>
+<p><a href="https://radicle.tools">radicle.tools</a> &middot; source of <a href="https://github.com/maninak/radicle-backup">radicle-backup</a> and <a href="https://github.com/maninak/rad-carry">rad-carry</a></p>
 EOF
 
 # The pool goes up before the indexes that name it, so no index ever points at a .deb that is
