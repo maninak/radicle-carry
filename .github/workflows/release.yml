@@ -199,11 +199,14 @@ jobs:
       - name: Publish
         if: ${{ env.R2_ENDPOINT != '' && env.APT_GPG_PRIVATE_KEY != '' }}
         run: ./packaging/apt/publish.sh incoming
-      # A missing credential warns and passes, because the release's other artifacts went out
-      - name: Say so when the apt repository is not refreshed
+      # A missing credential fails the job, because a release that skips the apt repository
+      # leaves `apt install` on the last version while the tag says otherwise. A dispatch builds
+      # and publishes a real release too, so it fails the same way.
+      - name: Fail when the apt repository cannot be refreshed
         if: ${{ env.R2_ENDPOINT == '' || env.APT_GPG_PRIVATE_KEY == '' }}
         run: |
-          echo "::warning::apt repository not refreshed: R2_ENDPOINT or APT_GPG_PRIVATE_KEY is not set"
+          echo "::error::apt repository not refreshed: R2_ENDPOINT or APT_GPG_PRIVATE_KEY is not set"
+          exit 1
 
   crate:
     name: publish to crates.io
@@ -224,8 +227,9 @@ jobs:
         # No verify build, because the artifacts job already built this tag and a verify build
         # would hand the token to every dependency's build script
         run: cargo publish --locked --no-verify
-      # A missing credential warns and passes, because the release's other artifacts went out
-      - name: Say so when the crate is not published
+      # A missing credential fails the job, because the tag says a version that crates.io lacks
+      - name: Fail when the crate cannot be published
         if: ${{ env.CARGO_REGISTRY_TOKEN == '' }}
         run: |
-          echo "::warning::crate not published: CARGO_REGISTRY_TOKEN is not set"
+          echo "::error::crate not published: CARGO_REGISTRY_TOKEN is not set"
+          exit 1
