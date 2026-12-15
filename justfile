@@ -97,7 +97,7 @@ cases-drift grove:
 # Run tests/two_nodes.sh, six local nodes on 127.0.0.1 (spec intents 5, 10, 11)
 integration scratch="":
     cargo build --locked --bin rad-carry --example carry_sim
-    tests/two_nodes.sh target/debug/rad-carry target/debug/examples/carry_sim {{ if scratch == "" { "" } else { quote(scratch) } }}
+    tests/two_nodes.sh {{quote(target_dir / "debug" / "rad-carry")}} {{quote(target_dir / "debug" / "examples" / "carry_sim")}} {{ if scratch == "" { "" } else { quote(scratch) } }}
 
 # A blanket `cargo update` is not here, because Cargo.lock was seeded from heartwood's own lock
 # so that the crates under `radicle` match the ones it was built and tested with, and a free
