@@ -6,21 +6,13 @@ Patches are welcome either way: `rad patch` against that clone, or a GitHub pull
 
 **Issues live on Radicle only.** `rad issue open` in a clone of this repository. GitHub issues are turned off. If Radicle is not an option for you, the `#support` channel on the [Radicle Zulip](https://radicle.zulipchat.com) reaches the same person.
 
+## Security
+
+Do not open a public issue or pull request for a vulnerability. `SECURITY.md` says where to send it.
+
 ## Before you start
 
 Open an issue for anything that changes behaviour, adds a command or touches the rule that decides what is pushed. Small fixes need no ceremony.
-
-## Checks
-
-```sh
-just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, the README examples check, clippy, then the tests: what CI runs, in that order
-```
-
-CI also runs the formatting, clippy and tests on macOS, an MSRV check, a release binary and the Nix flake each built twice to match, a NixOS VM test of the module, a Debian package built and linted, the two-node integration suite against the pinned Radicle release, and the advisory, action-pin and dependency-age checks. The cross-compiled release builds run only on master and on tags, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
-
-The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
-
-**Every bug fix gets a test that would have caught the bug.** Prove it is not vacuous: flip what it asserts, watch it go red, put it back.
 
 ## Code
 
@@ -38,14 +30,6 @@ Match these habits:
 - Comments say *why*. The code already says what it does.
 
 Every constraint states its reason. If you meet one whose reason no longer holds, say so and propose the change.
-
-## The shared rule cases
-
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them by hand. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only holds a copy to its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
-
-## The diagram
-
-`docs/how-it-works.svg` is generated. Change its wording in `docs/make-diagram.py` and run `just diagram`. A hand edit to the SVG breaks the padding the script measures. The script needs three Python packages in a venv: `python3 -m venv .venv && .venv/bin/pip install uharfbuzz fonttools brotli`, then `PATH=.venv/bin:$PATH just diagram`. The embedded font bytes depend on the installed fontTools and brotli, so a rerun can change the file without changing the picture. Commit it only with a wording change.
 
 ## Messages and docs
 
@@ -68,12 +52,28 @@ feat: wait for a fresh fetch before judging a merge
 docs: say why the unit is not enabled at install
 ```
 
+## Checks
+
+```sh
+just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, the README examples check, clippy, then the tests: what CI runs, in that order
+```
+
+CI also runs the formatting, clippy and tests on macOS, an MSRV check, a release binary and the Nix flake each built twice to match, a NixOS VM test of the module, a Debian package built and linted, the two-node integration suite against the pinned Radicle release, and the advisory, action-pin and dependency-age checks. The cross-compiled release builds run only on master and on tags, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
+
+The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
+
+**Every bug fix gets a test that would have caught the bug.** Prove it is not vacuous: flip what it asserts, watch it go red, put it back.
+
+## The shared rule cases
+
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them by hand. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only holds a copy to its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
+
+## The diagram
+
+`docs/how-it-works.svg` is generated. Change its wording in `docs/make-diagram.py` and run `just diagram`. A hand edit to the SVG breaks the padding the script measures. The script needs three Python packages in a venv: `python3 -m venv .venv && .venv/bin/pip install uharfbuzz fonttools brotli`, then `PATH=.venv/bin:$PATH just diagram`. The embedded font bytes depend on the installed fontTools and brotli, so a rerun can change the file without changing the picture. Commit it only with a wording change.
+
 ## Releasing
 
 Maintainer only. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, turns `CHANGELOG.md`'s `## [Unreleased]` heading into the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag publishes: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. With `push.followTags` on, the next push of master pushes the tag too, and so publishes.
 
 A released changelog carries no empty `## [Unreleased]` heading. The first change after a release opens one, in the same commit that adds the first entry under it.
-
-## Security
-
-Do not open a public issue or pull request for a vulnerability. `SECURITY.md` says where to send it.
