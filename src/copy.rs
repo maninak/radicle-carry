@@ -27,6 +27,7 @@ use radicle::node::NodeId;
 use radicle::storage::git::Repository;
 use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
+use crate::carried;
 use crate::config::Config;
 use crate::error::{Context as _, Error};
 use crate::rule::Standing;
@@ -235,13 +236,9 @@ fn holds_unpushed_merge(
             return false;
         };
         op.actions.iter().any(|action| match action {
-            patch::Action::Merge { commit, .. } => !main.is_some_and(|main| {
-                main == *commit
-                    || repo
-                        .backend
-                        .graph_descendant_of(main.into(), (*commit).into())
-                        .unwrap_or(false)
-            }),
+            patch::Action::Merge { commit, .. } => {
+                !main.is_some_and(|main| carried::holds(repo, main, *commit))
+            }
             _ => false,
         })
     })

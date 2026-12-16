@@ -447,8 +447,8 @@ fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<sta
 
 /// Whether `user`'s default branch already holds `commit`, so a Merge of it has nothing left
 /// to push. Unlike the patch's merged state, which follows every delegate's branch, this
-/// holds for a patch that waits for another delegate and stops holding when the branch moves
-/// back. A branch that cannot be read holds nothing.
+/// holds for a patch that waits for another delegate, and not for a branch moved back below
+/// `commit` by the time it is asked. A branch that cannot be read holds nothing.
 pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
     let Ok(branch) = repo.default_branch() else {
         return false;
@@ -459,7 +459,12 @@ pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) ->
     else {
         return false;
     };
-    let main = Oid::from(main);
+    holds(repo, main.into(), commit)
+}
+
+/// Whether the branch at `main` holds `commit`, as its tip or an ancestor. A graph that
+/// cannot be walked holds nothing.
+pub fn holds(repo: &Repository, main: Oid, commit: Oid) -> bool {
     main == commit
         || repo
             .backend
