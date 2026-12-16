@@ -147,7 +147,8 @@ fn refs(repo: &Repository, kind: Kind) -> Result<BTreeMap<Oid, Vec<(NodeId, Oid)
 }
 
 /// The changes of `kind` reachable from `tip`, `tip` among them, following change parents and
-/// never the commits a change only refers to. A change that does not load ends its branch.
+/// never the commits a change only refers to. A change that does not load ends its branch and is
+/// kept, so `ancestor_not_live` refuses a tip over it, since what is under it cannot be judged.
 fn history(repo: &Repository, kind: Kind, tip: Oid) -> HashSet<Oid> {
     let mut seen = HashSet::new();
     let mut queue = vec![tip];
@@ -156,6 +157,7 @@ fn history(repo: &Repository, kind: Kind, tip: Oid) -> HashSet<Oid> {
             continue;
         }
         let Ok(entry) = repo.load(oid) else {
+            seen.insert(oid);
             continue;
         };
         if entry.type_name() != kind.type_name() {
@@ -1270,6 +1272,66 @@ mod tests {
             read.skipped
                 .iter()
                 .any(|line| line.contains("was reported")),
+            "{:?}",
+            read.skipped
+        );
+    }
+
+    /// A change this node cannot read under a live node's tip cannot be judged, so the tip is not
+    /// copied, though its history still reaches the object's first change by another parent and
+    /// heartwood, which skips a change it cannot load, still applies it.
+    #[test]
+    fn a_tip_over_a_change_that_cannot_be_read_is_not_copied() {
+        let (_dir, repo) = storage();
+        let (issue, comment) = issue_with_comment(&repo);
+        let phone = stamped(&repo, issue, comment, 8);
+        let odb = repo.backend.odb().expect("odb");
+        let empty = repo
+            .backend
+            .treebuilder(None)
+            .expect("a tree")
+            .write()
+            .expect("the tree");
+        let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
+        let unreadable: Oid = repo
+            .backend
+            .commit(
+                None,
+                &who,
+                &who,
+                "no change",
+                &repo.backend.find_tree(empty).expect("the tree"),
+                &[],
+            )
+            .expect("a commit")
+            .into();
+        assert!(repo.load(unreadable).is_err());
+        let bytes = odb.read(phone.into()).expect("the change").data().to_vec();
+        let bytes = String::from_utf8(bytes).expect("utf-8").replacen(
+            &format!("parent {issue}\n"),
+            &format!("parent {issue}\nparent {unreadable}\n"),
+            1,
+        );
+        let tip: Oid = odb
+            .write(raw::ObjectType::Commit, bytes.as_bytes())
+            .expect("a commit")
+            .into();
+        repo.backend
+            .reference(&issue_ref(&public(8), issue), tip.into(), true, "test")
+            .expect("the ref");
+        let read = super::read(
+            &repo,
+            &public(7),
+            &config(Standing::Live, 8),
+            &mut HashSet::new(),
+        )
+        .expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert!(
+            read.skipped
+                .iter()
+                .any(|line| line
+                    .contains(&format!("the change {unreadable} under it cannot be read"))),
             "{:?}",
             read.skipped
         );
