@@ -628,13 +628,14 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every Merge `nid` stamped, that storage holds now, of a patch still open or that cannot be
-/// read, for `add` to set aside when it lifts a pause or takes back a removed node. A repo that
-/// cannot be read refuses the `add`, because a Merge left out would be pushed.
+/// Every Merge `nid` stamped that storage holds now, for `add` to set aside when it lifts a
+/// pause or takes back a removed node, each with whether its patch may still be open. One on a
+/// merged or archived patch is set aside too, since an archived patch can be opened again. A
+/// repo that cannot be read refuses the `add`, because a Merge left out would be pushed.
 fn stamped_merges(
     profile: &Profile,
     nid: &NodeId,
-) -> Result<Vec<(RepoId, carried::Carried)>, Failure> {
+) -> Result<Vec<(RepoId, carried::Carried, bool)>, Failure> {
     let user = *profile.id();
     let dir = config::dir(profile.home.path());
     let mut found = Vec::new();
@@ -656,11 +657,9 @@ fn stamped_merges(
             .into_iter()
             .filter(|merge| merge.node() == Some(*nid))
         {
-            // A merged or archived patch has nothing left to push
             let mut notes = Vec::new();
-            if carried::may_be_open(&repo, &merge.patch, &mut notes) {
-                found.push((rid, merge));
-            }
+            let may_be_open = carried::may_be_open(&repo, &merge.patch, &mut notes);
+            found.push((rid, merge, may_be_open));
             for note in notes {
                 state::record(&dir, Level::Error, &format!("{rid}: {note}"));
             }
@@ -772,7 +771,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     }
     let before = config.clone();
     run::answer(&mut config, &nid, &answered);
-    for (rid, merge) in &set_aside {
+    for (rid, merge, _) in &set_aside {
         let key = merge.key(*rid);
         if !config.refused.contains(&key) {
             config.refused.push(key);
@@ -845,11 +844,26 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
                 plural(set_aside.len(), "it", "them"),
             ))
         );
-        for (rid, merge) in &set_aside {
+        // Only the ones that can be pushed now are listed, as a node paused for long may have
+        // merged many patches since closed
+        let mut closed = 0;
+        for (rid, merge, may_be_open) in &set_aside {
+            if !may_be_open {
+                closed += 1;
+                continue;
+            }
             let repo = run::repo_name(&profile, *rid).unwrap_or_else(|| rid.to_string());
             println!(
                 "    {}",
                 style.dim(&format!("{repo}  patch {}", &merge.patch.to_string()[..7]))
+            );
+        }
+        if closed > 0 {
+            println!(
+                "    {}",
+                style.dim(&format!(
+                    "{closed} on patches merged or archived now, in case one opens again"
+                ))
             );
         }
     }

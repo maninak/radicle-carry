@@ -518,11 +518,14 @@ wait_for 30 log_has "on issue $ISSUE is not copied: node ${NID[phone]} is paused
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
     && fail "H: the paused phone's issue was copied into the laptop's namespace"
 H_ISSUE=$ISSUE
+# Archived while add runs and reopened after, so a Merge on a closed patch is set aside too
+as laptop rad patch archive "$PATCH" --repo "$RID" --no-announce -q
 out=$(as laptop "$CARRY" add "${NID[phone]}")
 grep -qF "phone is no longer paused." <<<"$out" || fail "H: add did not lift the pause: $out"
 jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
     'any(.refused[]; startswith($key) and endswith($node))' "$ROOT/laptop/carry/config.json" >/dev/null \
-    || fail "H: the merge signed while paused is not set aside"
+    || fail "H: the merge signed while paused on a patch archived then is not set aside"
+as laptop rad patch archive "$PATCH" --repo "$RID" --undo --no-announce -q
 # The service sees the config `add` wrote by its next heartbeat at the latest
 wait_for 90 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (set-aside)" \
     || fail "H: the set-aside merge is not refused"
