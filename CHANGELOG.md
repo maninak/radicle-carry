@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Before it pushes anything, `rad carry run` waits until each of your preferred seeds that seeds a repository answers its fetch, not only one connected seed, and `rad carry status` names a preferred seed that did not. A repository no seed of which is known is read without a fetch only while no carrier is added.
 - `rad carry report` lists each private repository whose identity still lets the reported node read it, with the `rad id update` command that stops that, and exits 3 while one does. A report blocks the node but does not take it off an allow list.
 
 ### Fixed

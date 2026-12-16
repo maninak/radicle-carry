@@ -1,11 +1,12 @@
 //! What rad carry asks of the Radicle CLI's node: whether it runs, its seeding scope, a fetch.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use radicle::Profile;
 use radicle::identity::RepoId;
 use radicle::node::policy::{Scope as PolicyScope, SeedingPolicy};
-use radicle::node::{FetchResult, Handle as _, Node};
+use radicle::node::{FetchResult, Handle as _, Node, NodeId};
 
 use crate::error::{Context as _, Error};
 use crate::rule;
@@ -63,8 +64,9 @@ pub fn seeding(profile: &Profile, rid: &RepoId) -> Result<Seeding, Error> {
 /// What the fetch before the push reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
-    /// At least one connected seed answered.
-    Reached,
+    /// At least one seed answered. `missed` holds each of your preferred seeds that seeds it and
+    /// did not answer, with why, so a caller that must not miss a stop request can wait.
+    Reached { missed: Vec<(NodeId, String)> },
     /// The node knows no seed of it other than itself, connected or not, as for a repo
     /// `rad init` made that was never published.
     Unpublished,
@@ -75,7 +77,8 @@ pub enum Fetched {
 }
 
 /// Fetches `rid` from every connected node that seeds it, as `rad sync --fetch` does from the
-/// connected ones.
+/// connected ones, and from each of your preferred seeds the node knows seeds it, connected or
+/// not, since a stop request may sit only there.
 pub fn fetch(node: &mut Node, profile: &Profile, rid: RepoId) -> Result<Fetched, Error> {
     let seeds = node
         .seeds_for(rid, [*profile.id()])
@@ -83,26 +86,101 @@ pub fn fetch(node: &mut Node, profile: &Profile, rid: RepoId) -> Result<Fetched,
     if !seeds.iter().any(|seed| seed.nid != *profile.id()) {
         return Ok(Fetched::Unpublished);
     }
-    let connected: Vec<_> = seeds
-        .connected()
+    let preferred = preferred(profile);
+    let known: Vec<NodeId> = seeds
+        .iter()
         .map(|seed| seed.nid)
         .filter(|nid| nid != profile.id())
         .collect();
-    let asked = connected.len();
-    let mut answered = 0;
+    let asked: BTreeSet<NodeId> = seeds
+        .connected()
+        .map(|seed| seed.nid)
+        .filter(|nid| nid != profile.id())
+        .chain(known.iter().copied().filter(|nid| preferred.contains(nid)))
+        .collect();
+    let mut answers = BTreeMap::new();
     let mut last_error = None;
-    for nid in connected {
-        match node.fetch(rid, nid, FETCH_TIMEOUT, None) {
-            Ok(FetchResult::Success { .. }) => answered += 1,
-            Ok(FetchResult::Failed { reason }) => {
-                last_error = Some(format!("{nid}: {}", crate::state::printable(&reason)));
-            }
-            Err(err) => last_error = Some(format!("{nid}: {err}")),
+    for nid in &asked {
+        let answer = match node.fetch(rid, *nid, FETCH_TIMEOUT, None) {
+            Ok(FetchResult::Success { .. }) => Ok(()),
+            Ok(FetchResult::Failed { reason }) => Err(crate::state::printable(&reason)),
+            Err(err) => Err(err.to_string()),
+        };
+        if let Err(why) = &answer {
+            last_error = Some(format!("{nid}: {why}"));
         }
+        answers.insert(*nid, answer);
     }
-    Ok(if answered > 0 {
-        Fetched::Reached
+    Ok(if answers.values().any(Result::is_ok) {
+        Fetched::Reached {
+            missed: missed(&preferred, &known, &answers),
+        }
     } else {
-        Fetched::NoNode { asked, last_error }
+        Fetched::NoNode {
+            asked: asked.len(),
+            last_error,
+        }
     })
+}
+
+/// The Node IDs of your preferred seeds, as `rad` reads them from the profile's config.
+fn preferred(profile: &Profile) -> BTreeSet<NodeId> {
+    profile
+        .config
+        .preferred_seeds
+        .iter()
+        .map(|seed| <(NodeId, radicle::node::Address)>::from(seed.clone()).0)
+        .collect()
+}
+
+/// Each seed in `preferred` that `known` lists as seeding the repo and that did not answer in
+/// `answers`, with why, sorted. One no fetch was asked of counts as not answering.
+pub fn missed(
+    preferred: &BTreeSet<NodeId>,
+    known: &[NodeId],
+    answers: &BTreeMap<NodeId, Result<(), String>>,
+) -> Vec<(NodeId, String)> {
+    let mut missed: Vec<(NodeId, String)> = known
+        .iter()
+        .filter(|nid| preferred.contains(*nid))
+        .filter_map(|nid| match answers.get(nid) {
+            Some(Ok(())) => None,
+            Some(Err(why)) => Some((*nid, why.clone())),
+            None => Some((*nid, "it was not asked".to_owned())),
+        })
+        .collect();
+    missed.sort();
+    missed.dedup();
+    missed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nid(byte: u8) -> NodeId {
+        NodeId::from(radicle::crypto::PublicKey::from([byte; 32]))
+    }
+
+    /// A stop request may sit only at one of your preferred seeds, so one that seeds the repo
+    /// and did not answer, or was never asked as it is not connected, is missed though another
+    /// seed answered. A preferred seed the node does not know seeds the repo is not.
+    #[test]
+    fn a_preferred_seed_of_the_repo_that_did_not_answer_is_missed() {
+        let preferred: BTreeSet<NodeId> = [nid(1), nid(2), nid(3), nid(4)].into();
+        let known = [nid(1), nid(2), nid(3), nid(5)];
+        let answers: BTreeMap<NodeId, Result<(), String>> = [
+            (nid(1), Ok(())),
+            (nid(2), Err("peer is not connected".to_owned())),
+            (nid(5), Ok(())),
+        ]
+        .into();
+        assert_eq!(
+            missed(&preferred, &known, &answers),
+            vec![
+                (nid(2), "peer is not connected".to_owned()),
+                (nid(3), "it was not asked".to_owned()),
+            ]
+        );
+    }
 }

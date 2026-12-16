@@ -563,26 +563,38 @@ impl Service {
         }
         let profile = self.profile.clone();
         let unit = self.unit;
+        let carriers = match config::load(&self.dir) {
+            Ok(config) if config.carriers.is_empty() => Carriers::None,
+            Ok(_) | Err(_) => Carriers::Some,
+        };
         let mut unpublished = Vec::new();
+        let mut seeds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut unread = sweep(
             &watched,
-            |rid| match node::fetch(&mut node, &profile, rid) {
-                Ok(Fetched::Reached) => Ok(()),
-                // No seed is known and no other node ever wrote here, as for a repo `rad init`
-                // made and never published, so no request can have reached it. A repo that
-                // other nodes wrote to fails closed, since a seed this node never heard of, or
-                // whose routing entry it dropped past `routing_max_size`, may hold one.
-                Ok(Fetched::Unpublished) if is_only_users(&profile, rid, &user) => {
-                    unpublished.push(rid);
-                    Ok(())
+            |rid| {
+                let fetched = node::fetch(&mut node, &profile, rid).map_err(|err| err.to_string());
+                match swept(
+                    fetched,
+                    || is_only_users(&profile, rid, &user),
+                    carriers,
+                    unit,
+                    rid,
+                ) {
+                    Ok(Swept::Fetched) => Ok(()),
+                    Ok(Swept::Unpublished) => {
+                        unpublished.push(rid);
+                        Ok(())
+                    }
+                    Err((why, missed)) => {
+                        if !missed.is_empty() {
+                            seeds.insert(
+                                rid.to_string(),
+                                missed.iter().map(ToString::to_string).collect(),
+                            );
+                        }
+                        Err(why)
+                    }
                 }
-                Ok(Fetched::Unpublished) => Err(no_seed_known(unit, rid)),
-                Ok(Fetched::NoNode { asked: 0, .. }) => Err("no connected seed has it".to_owned()),
-                Ok(Fetched::NoNode { asked, last_error }) => {
-                    Err(last_error
-                        .unwrap_or_else(|| format!("{asked} connected seeds did not answer")))
-                }
-                Err(err) => Err(err.to_string()),
             },
             |rid| self.read_stops(rid),
         );
@@ -629,7 +641,10 @@ impl Service {
                 .map_or(0, |(step, _)| step + 1)
                 .min(BACKOFF.len() - 1);
             self.sweep_retry = Some((step, Instant::now() + BACKOFF[step]));
-            self.sweep = Sweep::Unread { rids: unread };
+            self.sweep = Sweep::Unread {
+                rids: unread,
+                seeds,
+            };
         }
     }
 
@@ -851,14 +866,17 @@ impl Service {
                         "{rid}: couldn't read its stop requests, so nothing is pushed in any repository yet ({reason})"
                     ),
                 );
-                let mut unread = match &self.sweep {
-                    Sweep::Unread { rids } => rids.clone(),
-                    Sweep::Reading | Sweep::Done => Vec::new(),
+                let (mut unread, seeds) = match &self.sweep {
+                    Sweep::Unread { rids, seeds } => (rids.clone(), seeds.clone()),
+                    Sweep::Reading | Sweep::Done => (Vec::new(), BTreeMap::new()),
                 };
                 if !unread.contains(&rid.to_string()) {
                     unread.push(rid.to_string());
                 }
-                self.sweep = Sweep::Unread { rids: unread };
+                self.sweep = Sweep::Unread {
+                    rids: unread,
+                    seeds,
+                };
                 // A push runs only after a sweep that started subscribed
                 self.arm_sweep_retry();
                 return Err(Error::msg(
@@ -1084,14 +1102,14 @@ impl Service {
         // waits for the next full sweep
         // read_stops logged why
         if self.read_stops(rid).is_err() {
-            let mut rids = match &self.sweep {
-                Sweep::Unread { rids } => rids.clone(),
-                Sweep::Reading | Sweep::Done => Vec::new(),
+            let (mut rids, seeds) = match &self.sweep {
+                Sweep::Unread { rids, seeds } => (rids.clone(), seeds.clone()),
+                Sweep::Reading | Sweep::Done => (Vec::new(), BTreeMap::new()),
             };
             if !rids.contains(&rid.to_string()) {
                 rids.push(rid.to_string());
             }
-            self.sweep = Sweep::Unread { rids };
+            self.sweep = Sweep::Unread { rids, seeds };
             if self.is_subscribed {
                 self.arm_sweep_retry();
             }
@@ -1422,7 +1440,7 @@ impl Service {
         // A fetch that reached no node leaves the storage view as it was, so the rule's
         // `no-fetch` wait decides, and the reason it failed goes with it
         let (fetch, fetch_error) = match node::fetch(&mut node, &self.profile, rid) {
-            Ok(Fetched::Reached) => (Fetch::Reached(Vec::new()), None),
+            Ok(Fetched::Reached { .. }) => (Fetch::Reached(Vec::new()), None),
             Ok(Fetched::Unpublished) => (Fetch::NoNode, Some("no seed has it".to_owned())),
             Ok(Fetched::NoNode { asked, last_error }) => (
                 Fetch::NoNode,
@@ -1846,6 +1864,72 @@ pub fn is_only_users(profile: &Profile, rid: RepoId, user: &NodeId) -> bool {
             })
             .unwrap_or(false)
     })
+}
+
+/// How the start sweep's fetch of one repo went, when it counts as read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Swept {
+    Fetched,
+    /// No seed is known and no other node wrote to it, with no carrier added.
+    Unpublished,
+}
+
+/// Whether the start sweep counts `rid` as fetched, from what its fetch reached, else why not and
+/// which of your preferred seeds were not read. `is_only_users` says whether storage holds no
+/// namespace but yours, asked only for a repo no seed of which is known.
+fn swept(
+    fetched: Result<Fetched, String>,
+    is_only_users: impl FnOnce() -> bool,
+    carriers: Carriers,
+    unit: Unit,
+    rid: RepoId,
+) -> Result<Swept, (String, Vec<NodeId>)> {
+    match fetched {
+        Ok(Fetched::Reached { missed }) if missed.is_empty() => Ok(Swept::Fetched),
+        Ok(Fetched::Reached { missed }) => {
+            let seeds: Vec<NodeId> = missed.iter().map(|(nid, _)| *nid).collect();
+            let whys: Vec<String> = missed
+                .iter()
+                .map(|(nid, why)| format!("{nid}: {why}"))
+                .collect();
+            Err((
+                format!(
+                    "your preferred {} not read ({}), and a stop request may sit only there. Connect your node with `{}`, the address as preferredSeeds in your Radicle config gives it",
+                    if seeds.len() == 1 {
+                        "seed was"
+                    } else {
+                        "seeds were"
+                    },
+                    whys.join("; "),
+                    view::rad_command(unit, "node connect <NID>@<ADDRESS>"),
+                ),
+                seeds,
+            ))
+        }
+        // No seed is known and no other node ever wrote here, as for a repo `rad init` made and
+        // never published, so no request can have reached it unless a carrier could have
+        // written there through a seed this node never heard of, or whose routing entry it
+        // dropped past `routing_max_size`
+        Ok(Fetched::Unpublished) if carriers == Carriers::None && is_only_users() => {
+            Ok(Swept::Unpublished)
+        }
+        Ok(Fetched::Unpublished) => Err((no_seed_known(unit, rid), Vec::new())),
+        Ok(Fetched::NoNode { asked: 0, .. }) => {
+            Err(("no connected seed has it".to_owned(), Vec::new()))
+        }
+        Ok(Fetched::NoNode { asked, last_error }) => Err((
+            last_error.unwrap_or_else(|| format!("{asked} connected seeds did not answer")),
+            Vec::new(),
+        )),
+        Err(err) => Err((err, Vec::new())),
+    }
+}
+
+/// Whether any node is added, as a config that cannot be read counts as some.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carriers {
+    None,
+    Some,
 }
 
 /// Fetches each watched repo with `fetch` and reads its stop requests with `read`, returning
@@ -2946,9 +3030,61 @@ mod tests {
         assert!(sweep_wait(&Sweep::Reading, &name).is_some());
         let unread = Sweep::Unread {
             rids: vec!["rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5".to_owned()],
+            seeds: BTreeMap::new(),
         };
         assert!(sweep_wait(&unread, &name).is_some());
         assert!(sweep_wait(&Sweep::Done, &name).is_none());
+    }
+
+    /// A stop request may sit only at one of your preferred seeds, or, once a carrier is added,
+    /// at a seed this node never heard of, so neither counts a repo as read.
+    #[test]
+    fn a_repo_is_unread_while_a_preferred_seed_did_not_answer_or_a_carrier_could_have_written() {
+        let rid: RepoId = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5"
+            .parse()
+            .expect("a repo id");
+        let seed = NodeId::from(radicle::crypto::PublicKey::from([2; 32]));
+        let reached = |missed: Vec<(NodeId, String)>| Ok(Fetched::Reached { missed });
+        assert_eq!(
+            swept(
+                reached(Vec::new()),
+                || false,
+                Carriers::Some,
+                Unit::AtLogin,
+                rid
+            ),
+            Ok(Swept::Fetched)
+        );
+        let (why, seeds) = swept(
+            reached(vec![(seed, "peer is not connected".to_owned())]),
+            || false,
+            Carriers::Some,
+            Unit::AtLogin,
+            rid,
+        )
+        .expect_err("a preferred seed did not answer");
+        assert_eq!(seeds, vec![seed]);
+        assert!(why.contains(&seed.to_string()), "{why}");
+        assert_eq!(
+            swept(
+                Ok(Fetched::Unpublished),
+                || true,
+                Carriers::None,
+                Unit::AtLogin,
+                rid
+            ),
+            Ok(Swept::Unpublished)
+        );
+        assert!(
+            swept(
+                Ok(Fetched::Unpublished),
+                || true,
+                Carriers::Some,
+                Unit::AtLogin,
+                rid
+            )
+            .is_err()
+        );
     }
 
     #[test]

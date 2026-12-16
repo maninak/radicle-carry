@@ -1,5 +1,6 @@
 //! The log and the status file the service writes and `rad carry status` reads.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -181,8 +182,14 @@ pub enum Sweep {
     /// It has not finished, so nothing is pushed.
     #[default]
     Reading,
-    /// These repos could not be fetched, so nothing is pushed in any repo.
-    Unread { rids: Vec<String> },
+    /// These repos could not be fetched, so nothing is pushed in any repo. `seeds` names, by
+    /// repo, your preferred seeds that were not read, and is left out when there are none, so a
+    /// reader that predates it reads the rest.
+    Unread {
+        rids: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        seeds: BTreeMap<String, Vec<String>>,
+    },
     /// Every watched repo was fetched and read.
     Done,
 }

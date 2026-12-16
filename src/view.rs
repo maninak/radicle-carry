@@ -774,13 +774,22 @@ pub struct Standings<'a> {
 pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     let mut blocks = Vec::new();
     match standings.sweep {
-        Some(state::Sweep::Unread { rids }) => blocks.push(Block {
+        Some(state::Sweep::Unread { rids, seeds }) => blocks.push(Block {
             mark: Mark::Fail,
             text: "Couldn't read the stop requests in every repository, so nothing is pushed yet."
                 .to_owned(),
             notes: rids
                 .iter()
-                .cloned()
+                .map(|rid| match seeds.get(rid) {
+                    Some(seeds) if !seeds.is_empty() => {
+                        format!(
+                            "{rid}: not read from your preferred {} {}",
+                            if seeds.len() == 1 { "seed" } else { "seeds" },
+                            seeds.join(", ")
+                        )
+                    }
+                    _ => rid.clone(),
+                })
                 .chain([format!(
                     "`{}` says why each could not be read and how to fix it.",
                     carry_command(unit, "log")

@@ -590,7 +590,7 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
         let unit = service::unit_from_env();
         let fetch = || Some(view::rad_command(unit, &format!("sync --fetch {rid}")));
         let (reason, fix) = match node::fetch(&mut node, profile, rid) {
-            Ok(node::Fetched::Reached) => continue,
+            Ok(node::Fetched::Reached { .. }) => continue,
             Ok(node::Fetched::Unpublished) if run::is_only_users(profile, rid, &user) => continue,
             // Its reason names both ways out, since a plain fetch asks no seed
             Ok(node::Fetched::Unpublished) => (run::no_seed_known(unit, rid), None),
