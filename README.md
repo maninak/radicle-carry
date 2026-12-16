@@ -191,7 +191,7 @@ A carrier publishes what it signs under its own Node ID, and a node that ran `ra
 
 Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.
 
-Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes stop trusting it too. `rad carry rm <NID>` is for a node you wiped yourself.
+Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints, for each one whose identity lets that node read it, the `rad id update` command that does. `rad carry rm <NID>` is for a node you wiped yourself.
 
 Another node of yours can pause a lost one from afar, by publishing a stop request. `rad carry` then pushes nothing that node signed until you report it or `rad carry add` it again. SECURITY.md has the rest.
 

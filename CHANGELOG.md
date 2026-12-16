@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except Merges. A node's redaction of a comment, revision or review it did not make itself is never copied.
 
+### Changed
+
+- `rad carry report` lists each private repository whose identity still lets the reported node read it, with the `rad id update` command that stops that, and exits 3 while one does. A report blocks the node but does not take it off an allow list.
+
 ### Fixed
 
 - The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro` fails on a binary that names the builder's std source or checkout.

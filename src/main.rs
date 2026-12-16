@@ -26,7 +26,7 @@ use radicle::Profile;
 use radicle::identity::RepoId;
 use radicle::node::policy::Policy;
 use radicle::node::{AliasStore as _, Handle as _, NodeId};
-use radicle::storage::ReadStorage as _;
+use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::config::Carrier;
 use crate::error::{Context as _, Error};
@@ -1030,7 +1030,12 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                 style.dot_mark(),
                 style.bold(&state::printable(&reported.name))
             );
-            return Ok(ExitCode::SUCCESS);
+            let shown = state::printable(&reported.name);
+            return Ok(if print_allowing(style, &profile, &target.0, &shown) {
+                ExitCode::from(EXIT_NEEDS_USER)
+            } else {
+                ExitCode::SUCCESS
+            });
         }
         target
     };
@@ -1264,12 +1269,132 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             );
         }
     }
+    if print_allowing(style, &profile, &nid, &shown) {
+        is_needing_user = true;
+    }
     print_after_push(style, after_push.as_deref());
     Ok(if is_needing_user {
         ExitCode::from(EXIT_NEEDS_USER)
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// A private repository whose identity lets a node read it, or one whose identity cannot be read.
+#[derive(Debug, PartialEq, Eq)]
+enum Allowing {
+    Yes(RepoId),
+    Unread(RepoId, String),
+}
+
+/// The repos in `storage` whose identity lets `nid` read them while private, as a report blocks
+/// the node and nothing else takes it off that list. Sorted by RID.
+fn allowing(
+    storage: &radicle::storage::git::Storage,
+    nid: &NodeId,
+) -> Result<Vec<Allowing>, Error> {
+    let did = radicle::identity::Did::from(*nid);
+    let mut rids = run::repos(storage.path())?;
+    rids.sort();
+    Ok(rids
+        .into_iter()
+        .filter_map(|rid| {
+            let doc = storage
+                .repository(rid)
+                .map_err(|err| err.to_string())
+                .and_then(|repo| repo.identity_doc().map_err(|err| err.to_string()));
+            match doc {
+                Ok(doc) => match doc.doc.visibility() {
+                    radicle::identity::doc::Visibility::Private { allow }
+                        if allow.contains(&did) =>
+                    {
+                        Some(Allowing::Yes(rid))
+                    }
+                    _ => None,
+                },
+                Err(err) => Some(Allowing::Unread(rid, err)),
+            }
+        })
+        .collect())
+}
+
+/// Prints each private repository whose identity still lets `nid` read it, with the command
+/// that stops that, and whether there was any, so `report` exits needing the user.
+fn print_allowing(
+    style: Style,
+    profile: &Result<Profile, String>,
+    nid: &NodeId,
+    shown: &str,
+) -> bool {
+    let dir = rad_home_from_env().ok().map(|home| config::dir(&home));
+    let found = profile
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|profile| allowing(&profile.storage, nid).map_err(|err| err.to_string()));
+    let found = match found {
+        Ok(found) if found.is_empty() => return false,
+        Ok(found) => found,
+        Err(err) => {
+            if let Some(dir) = &dir {
+                state::record(
+                    dir,
+                    Level::Error,
+                    &format!(
+                        "Couldn't list the private repositories that let node {nid} read them: {err}"
+                    ),
+                );
+            }
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(&format!("Couldn't list the private repositories whose identity lets {shown} read them ({err}). Run rad carry report again to list them once that is fixed."))
+            );
+            return true;
+        }
+    };
+    println!(
+        "{} {}",
+        style.warn_mark(),
+        style.bold(&format!(
+            "These private repositories still let {shown} read them, because their identity allows it:"
+        ))
+    );
+    for entry in &found {
+        match entry {
+            Allowing::Yes(rid) => println!("    {}", style.bold(&disallow_command(*rid, nid))),
+            Allowing::Unread(rid, err) => {
+                if let Some(dir) = &dir {
+                    state::record(
+                        dir,
+                        Level::Error,
+                        &format!("{rid}: couldn't read who may read it: {err}"),
+                    );
+                }
+                println!(
+                    "    {}  {}",
+                    style.bold(&rid.to_string()),
+                    format_args!(
+                        "Couldn't read its identity ({err}), so check by hand whether it lets {shown} read it"
+                    )
+                );
+            }
+        }
+    }
+    println!(
+        "  {}",
+        style.dim("Run each command to stop it reading that repository. Only a delegate can, and where a repository needs more than one delegate, the others must accept the change too.")
+    );
+    true
+}
+
+/// The command that takes `nid` off the allow list of `rid` and announces it. Printed for the
+/// user to run, never run here, since it changes who may read the repository.
+fn disallow_command(rid: RepoId, nid: &NodeId) -> String {
+    format!(
+        "rad id update --repo {rid} --disallow {} --title \"Stop node {} reading this repo\" && rad sync --announce {rid}",
+        radicle::identity::Did::from(*nid),
+        short(nid)
+    )
 }
 
 /// The open revisions of the user's that `nid` stamped, by repo name. A repo that cannot be
@@ -1605,5 +1730,78 @@ mod tests {
         );
         assert_eq!(carrier_name(Some("evil\nname"), &nid), "node EwHD9Z3L");
         assert_eq!(carrier_name(None, &nid), "node EwHD9Z3L");
+    }
+
+    /// A report blocks a node, and a private repository whose identity lets it read the
+    /// repository still serves it, so `report` names each such repository and the command that
+    /// takes the node off its list.
+    #[test]
+    fn a_private_repository_that_allows_the_reported_node_is_listed_with_its_fix() {
+        use radicle::identity::{Did, Doc, doc::Visibility, project::Project};
+        use radicle::storage::{WriteRepository as _, WriteStorage as _};
+        let key = |byte: u8| {
+            radicle::crypto::SigningKey::from(ed25519_dalek::SigningKey::from_bytes(&[byte; 32]))
+        };
+        let user = key(7);
+        let stolen = NodeId::from(radicle::crypto::PublicKey::from([8; 32]));
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let storage = radicle::storage::git::Storage::open(
+            dir.path(),
+            radicle::git::UserInfo {
+                alias: "x".parse().expect("an alias"),
+                key: *radicle::crypto::Signer::public_key(&user),
+            },
+        )
+        .expect("storage");
+        let mut made = Vec::new();
+        for (name, visibility) in [
+            (
+                "allowing",
+                Visibility::Private {
+                    allow: [Did::from(stolen)].into(),
+                },
+            ),
+            (
+                "other",
+                Visibility::Private {
+                    allow: [Did::from(radicle::crypto::PublicKey::from([9; 32]))].into(),
+                },
+            ),
+            ("public", Visibility::Public),
+        ] {
+            let project = Project::new(
+                name.parse().expect("a name"),
+                String::new(),
+                radicle::git::fmt::RefString::try_from("master").expect("a branch"),
+            )
+            .expect("a project");
+            let doc = Doc::initial(
+                project,
+                (*radicle::crypto::Signer::public_key(&user)).into(),
+                visibility,
+            );
+            let (_, bytes) = doc.encode().expect("the doc");
+            let rid = RepoId::from(radicle::git::Oid::from(
+                radicle::git::raw::Oid::hash_object(radicle::git::raw::ObjectType::Blob, &bytes)
+                    .expect("a hash"),
+            ));
+            let repo = storage.create(rid).expect("a repo");
+            let head = doc.init(&repo, &user).expect("an identity");
+            repo.set_identity_head_to(head).expect("the identity head");
+            made.push(rid);
+        }
+        assert_eq!(
+            allowing(&storage, &stolen).expect("read"),
+            vec![Allowing::Yes(made[0])]
+        );
+        assert_eq!(
+            disallow_command(made[0], &stolen),
+            format!(
+                "rad id update --repo {} --disallow did:key:{stolen} --title \"Stop node {} reading this repo\" && rad sync --announce {}",
+                made[0],
+                &stolen.to_string()[stolen.to_string().len() - 8..],
+                made[0]
+            )
+        );
     }
 }

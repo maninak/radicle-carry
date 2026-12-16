@@ -105,4 +105,4 @@ An advisory file lock (`flock`). `run` holds it from the last read of standing b
 
 ## Exit code 3
 
-`rad carry status` exits 3 when anything in it is marked `!` or `✗`: a paused or reported node, a stop ref that named the Radicle CLI's own node, a takeover notice, a refused merge, or a sweep that could not read a repository or cannot read yet though the node answers. `rad carry report` exits 3 when revisions the node pushed are still open or a repository could not be read to list them, and when you are a delegate of no repository, so the report reached nobody.
+`rad carry status` exits 3 when anything in it is marked `!` or `✗`: a paused or reported node, a stop ref that named the Radicle CLI's own node, a takeover notice, a refused merge, or a sweep that could not read a repository or cannot read yet though the node answers. `rad carry report` exits 3 when revisions the node pushed are still open or a repository could not be read to list them, when you are a delegate of no repository, so the report reached nobody, and when a private repository's identity still lets the node read it or the repositories cannot be read to tell.
