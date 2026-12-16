@@ -22,6 +22,8 @@ rad carry                                                # what was pushed, what
 
 The x86_64 Linux release binary is reproducible. CI rebuilds it twice on every change, and `just repro` does the same locally with cross and docker. The aarch64 and macOS binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
 
+`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at Radicle 1.10.3, the release the `radicle` crate is pinned to (`Cargo.toml`).
+
 ### Debian, Ubuntu and derivatives
 
 ```sh
@@ -30,6 +32,16 @@ echo "deb [signed-by=/etc/apt/keyrings/radicle-tools.asc] https://apt.radicle.to
 sudo apt update &&
 sudo apt install radicle-carry
 ```
+
+Updates arrive through `apt upgrade`. The package also installs the man page and the bash, zsh and fish completions for `rad-carry`.
+
+### NixOS
+
+```nix
+inputs.rad-carry.url = "github:maninak/radicle-carry";
+```
+
+`rad-carry.packages.<system>.default` is the tool, with its man page and completions. With nixpkgs 26.05 or later and a node that `services.radicle` runs, add `rad-carry.nixosModules.default`, set `services.radicle.carry.enable = true;`, and add a carrier with `sudo rad-carry-system add z6Mk<your carrier's NID> --name chrome-phone`. [docs/nixos.md](docs/nixos.md) covers the flake input, credentials, turning it off and reporting a lost carrier.
 
 ### Prebuilt binary
 
@@ -54,6 +66,8 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
+For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. Each tarball also holds the man page and the shell completions in `generated/`.
+
 ### From source
 
 ```sh
@@ -68,14 +82,31 @@ cd radicle-carry
 cargo install --locked --path .
 ```
 
-`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at Radicle 1.10.3, the release the `radicle` crate is pinned to (`Cargo.toml`).
+The Rust floor is `rust-version` in `Cargo.toml`, and `cargo` says so if yours is older.
 
-<details>
-<summary>On NixOS</summary>
+### Tab completion
 
-With nixpkgs 26.05 or later and a node that `services.radicle` runs, add the flake's module, set `services.radicle.carry.enable = true;`, and add a carrier with `sudo rad-carry-system add z6Mk<your carrier's NID> --name chrome-phone`. If `rad-carry.service` is not running, `sudo rad-carry-system rm <NID>`, `report`, `list` and `status` run directly and say so. Nothing is pushed while they run. [docs/nixos.md](docs/nixos.md) covers the flake input, credentials, turning it off and reporting a lost carrier.
+The Debian package and the Nix flake install completions for bash, fish and zsh already. Everywhere else, run the one line for your shell.
 
-</details>
+bash:
+
+```sh
+rad-carry completions bash | sudo tee /etc/bash_completion.d/rad-carry > /dev/null
+```
+
+zsh:
+
+```sh
+echo 'command -v compdef rad-carry >/dev/null && source <(rad-carry completions zsh)' >> ~/.zshrc
+```
+
+fish:
+
+```sh
+rad-carry completions fish > ~/.config/fish/completions/rad-carry.fish
+```
+
+Completion fires on `rad-carry <TAB>`, not on `rad carry <TAB>`.
 
 ## Usage
 
