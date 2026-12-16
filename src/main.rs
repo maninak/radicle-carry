@@ -1652,7 +1652,7 @@ fn status() -> Result<ExitCode, Failure> {
     let (is_node_down, has_key, key_problem) = match &profile {
         Ok(profile) => (
             node::running(profile).is_none(),
-            profile.signer().is_ok(),
+            service::is_key_reachable_from_env(profile),
             service::key_problem_from_env(profile),
         ),
         // Without a profile neither is known, so neither is claimed: no key line, and the node

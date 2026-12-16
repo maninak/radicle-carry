@@ -202,6 +202,19 @@ pub fn key_problem_from_env(profile: &Profile) -> KeyProblem {
     }
 }
 
+/// Whether this shell reaches your Radicle CLI's private key, told without unlocking it: a key
+/// with no passphrase, or a passphrase in `RAD_PASSPHRASE`, counts as reached, so a wrong
+/// passphrase is left to the service to report. Only with neither is the ssh agent asked.
+pub fn is_key_reachable_from_env(profile: &Profile) -> bool {
+    match profile.keystore.is_encrypted() {
+        Ok(false) => true,
+        Ok(true) if env::var_os("RAD_PASSPHRASE").is_some_and(|value| !value.is_empty()) => true,
+        // radicle reads no passphrase here, so this asks the agent and decrypts nothing
+        Ok(true) => profile.signer().is_ok(),
+        Err(_) => false,
+    }
+}
+
 /// Whether `show-environment`'s output names an ssh agent socket or a passphrase.
 fn has_key_source(environment: &str) -> bool {
     environment
