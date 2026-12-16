@@ -138,8 +138,8 @@ pub struct MergeStatus {
     pub said: Said,
 }
 
-/// The message of a problem that is a change the copy step held back as it redacts what its
-/// node did not make, or repeats a change of yours. `status` shows it as waiting, not
+/// The message of a problem that is a change the copy step held back as it redacts or edits
+/// what its node did not make, or repeats a change of yours. `status` shows it as waiting, not
 /// as an error. Each copy read rebuilds these, so `run` drops the ones the status file kept
 /// when it starts.
 pub const HELD_CHANGE: &str = "A change held back from your namespace";

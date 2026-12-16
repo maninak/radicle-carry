@@ -84,13 +84,14 @@ pub struct Read {
     pub copies: Vec<Copy>,
     /// Tips not copied, each with why.
     pub skipped: Vec<String>,
-    /// Tips held back as they redact what their node did not make or repeat a change of yours,
-    /// which `rad carry status` shows, as one may be a lost node erasing your work or anyone
-    /// replaying it.
+    /// Tips held back as they redact or edit what their node did not make or repeat a change
+    /// of yours, which `rad carry status` shows, as one may be a lost node erasing your work
+    /// or anyone replaying it.
     pub held: Vec<Held>,
 }
 
-/// A tip held back as it redacts what its node did not make or repeats a change of yours.
+/// A tip held back as it redacts or edits what its node did not make, or repeats a change of
+/// yours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
@@ -263,15 +264,24 @@ fn stamp_of(
     )
 }
 
-/// The changes `entry` redacts, `None` when its actions do not parse.
-fn redacted(kind: Kind, entry: &cob::Entry) -> Option<Vec<Oid>> {
+/// What a change does to another change it names.
+#[derive(Clone, Copy)]
+enum Rewrite {
+    Redact,
+    Edit,
+}
+
+/// The comments, revisions and reviews `entry` redacts or edits, each by the change that made
+/// it, `None` when its actions do not parse.
+fn rewritten(kind: Kind, entry: &cob::Entry) -> Option<Vec<(Oid, Rewrite)>> {
     Some(match kind {
         Kind::Issue => Op::<issue::Action>::try_from(entry)
             .ok()?
             .actions
             .into_iter()
             .filter_map(|action| match action {
-                issue::Action::CommentRedact { id } => Some(id),
+                issue::Action::CommentRedact { id } => Some((id, Rewrite::Redact)),
+                issue::Action::CommentEdit { id, .. } => Some((id, Rewrite::Edit)),
                 _ => None,
             })
             .collect(),
@@ -280,20 +290,37 @@ fn redacted(kind: Kind, entry: &cob::Entry) -> Option<Vec<Oid>> {
             .actions
             .into_iter()
             .filter_map(|action| match action {
-                patch::Action::RevisionRedact { revision } => Some(revision.into_inner()),
-                patch::Action::ReviewRedact { review } => Some(review.into_inner()),
+                patch::Action::RevisionRedact { revision } => {
+                    Some((revision.into_inner(), Rewrite::Redact))
+                }
+                patch::Action::ReviewRedact { review } => {
+                    Some((review.into_inner(), Rewrite::Redact))
+                }
                 patch::Action::RevisionCommentRedact { comment, .. }
-                | patch::Action::ReviewCommentRedact { comment, .. } => Some(comment),
+                | patch::Action::ReviewCommentRedact { comment, .. } => {
+                    Some((comment, Rewrite::Redact))
+                }
+                patch::Action::RevisionEdit { revision, .. } => {
+                    Some((revision.into_inner(), Rewrite::Edit))
+                }
+                patch::Action::ReviewEdit(edit) => {
+                    Some((edit.review_id().into_inner(), Rewrite::Edit))
+                }
+                patch::Action::RevisionCommentEdit { comment, .. }
+                | patch::Action::ReviewCommentEdit { comment, .. } => {
+                    Some((comment, Rewrite::Edit))
+                }
                 _ => None,
             })
             .collect(),
     })
 }
 
-/// Why a change of yours in `added` that a node stamped redacts a change that node did not
-/// stamp itself, if one does. A copied redaction of your own work is published as yours and
-/// nothing copied later can bring that work back, so a node redacts only what it made.
-fn redacts_what_its_node_did_not_make(
+/// Why a change of yours in `added` that a node stamped redacts or edits a change that node
+/// did not stamp itself, if one does. A copied redaction or edit of your own work is published
+/// as yours and nothing copied later can bring that text back, so a node redacts or edits only
+/// what it made.
+fn rewrites_what_its_node_did_not_make(
     repo: &Repository,
     user: &PublicKey,
     kind: Kind,
@@ -310,8 +337,9 @@ fn redacts_what_its_node_did_not_make(
         let Ok(stamp::Read::Node(nid)) = stamp_of(repo, kind, object, *change, &entry) else {
             return None;
         };
-        let Some(targets) = redacted(kind, &entry) else {
-            // Not known to be a redaction, so only logged, as any change that cannot be read
+        let Some(targets) = rewritten(kind, &entry) else {
+            // Not known to be a redaction or an edit, so only logged, as any change that
+            // cannot be read
             return Some((
                 format!(
                     "the change {change} cannot be read as a {} change",
@@ -320,7 +348,7 @@ fn redacts_what_its_node_did_not_make(
                 false,
             ));
         };
-        targets.into_iter().find_map(|target| {
+        targets.into_iter().find_map(|(target, rewrite)| {
             let made_by_node = repo.load(target).ok().is_some_and(|made| {
                 matches!(
                     stamp_of(repo, kind, object, target, &made),
@@ -333,9 +361,14 @@ fn redacts_what_its_node_did_not_make(
                     .map_or_else(|| format!("node {nid}"), str::to_owned);
                 let noun = kind.noun();
                 (
-                    format!(
-                        "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
-                    ),
+                    match rewrite {
+                        Rewrite::Redact => format!(
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
+                        ),
+                        Rewrite::Edit => format!(
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
+                        ),
+                    },
                     true,
                 )
             })
@@ -598,7 +631,7 @@ fn plan(
             });
             Some(why)
         } else if let Some((why, is_redaction)) =
-            redacts_what_its_node_did_not_make(repo, user, kind, object, config, &added)
+            rewrites_what_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
             if is_redaction {
                 held.push(Held {
@@ -1511,11 +1544,11 @@ mod tests {
         }
     }
 
-    /// A live node can redact only what it made itself. Its redaction of the laptop's comment is
-    /// held, since nothing copied can bring that comment back, and its redaction of its own
-    /// comment is copied.
+    /// A live node can redact or edit only what it made itself. Its redaction or edit of the
+    /// laptop's comment is held, since nothing copied can bring that text back, and its
+    /// redaction of its own comment is copied.
     #[test]
-    fn a_redaction_of_a_change_another_node_made_is_not_copied() {
+    fn a_redaction_or_edit_of_a_change_another_node_made_is_not_copied() {
         let (_dir, repo) = storage();
         let (issue, laptop) = issue_with_comment(&repo);
         let id = ObjectId::from(issue);
@@ -1555,6 +1588,30 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![format!("Issue {} \"an issue\"", &issue.to_string()[..7])]
         );
+
+        repo.backend
+            .find_reference(&phones)
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let edit = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .edit_comment(laptop, "rewritten", [])
+            .expect("edited");
+        let edit = stamped(&repo, issue, edit, 8);
+        set(&mine, laptop);
+        set(&phones, edit);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert!(
+            read.skipped
+                .iter()
+                .any(|line| line
+                    .contains(&format!("edits the comment, revision or review {laptop}"))),
+            "{:?}",
+            read.skipped
+        );
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
 
         repo.backend
             .find_reference(&phones)
