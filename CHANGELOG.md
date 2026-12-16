@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks. A node's redaction of a comment, revision or review it did not make itself is not copied, and `rad carry status` lists it.
+- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks. A node's redaction or edit of a comment, revision or review it did not make itself is not copied, nor a change of yours committed again under other parents once the change it repeats is here, and `rad carry status` lists each.
 
 ### Changed
 
@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `rad carry add` sets aside a returning node's Merges on patches merged or archived at the time too, so opening such a patch again no longer pushes a merge the node made while it was paused or removed. It lists only the ones on patches that may be open, with a count of the rest.
+- A Merge that `rad carry add` set aside while a push of it waited for `carry/lock` is no longer pushed.
+- `rad carry status` no longer unlocks your Radicle CLI's private key to tell whether this shell reaches it, so it no longer warns of a wrong `RAD_PASSPHRASE`. The service still says so.
 - The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro` fails on a binary that names the builder's std source or checkout.
 
 ## [0.1.0] - 2026-12-15
