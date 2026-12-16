@@ -435,8 +435,8 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
-        // A held redaction waits for the user like a held merge, and is no error
-        let is_held = problem.message == state::HELD_REDACTION;
+        // A held change waits for the user like a held merge, and is no error
+        let is_held = problem.message == state::HELD_CHANGE;
         let row = Row {
             repo: repo_of(&problem.rid, &problem.said),
             mark: if is_held { Mark::Warn } else { Mark::Fail },

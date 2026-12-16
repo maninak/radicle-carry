@@ -162,8 +162,9 @@ struct Service {
     copy_failed: BTreeSet<RepoId>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
-    /// Tips the copy step held back as they redact what their node did not make, by repo, as
-    /// its last read of that repo found them. `status` shows each as a problem.
+    /// Tips the copy step held back as they redact what their node did not make, or repeat a
+    /// change of yours, by repo, as its last read of that repo found them. `status` shows each
+    /// as a problem.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
 }
 
@@ -184,11 +185,11 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         config_seen: None,
         tick: Instant::now() + state::HEARTBEAT,
         tracked: BTreeMap::new(),
-        // A held redaction is read again by the copy step, never kept from a run before
+        // A held change is read again by the copy step, never kept from a run before
         problems: last
             .problems
             .into_iter()
-            .filter(|problem| problem.message != state::HELD_REDACTION)
+            .filter(|problem| problem.message != state::HELD_CHANGE)
             .collect(),
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
@@ -1667,7 +1668,7 @@ impl Service {
                     .chain(self.copy_held.iter().flat_map(|(rid, held)| {
                         held.iter().map(|held| Problem {
                             rid: rid.to_string(),
-                            message: state::HELD_REDACTION.to_owned(),
+                            message: state::HELD_CHANGE.to_owned(),
                             said: state::Said {
                                 subject: Some(held.subject.clone()),
                                 detail: Some(held.why.clone()),

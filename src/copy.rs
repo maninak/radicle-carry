@@ -12,7 +12,7 @@
 //! tip each hold changes the other lacks, one new change signed with your Radicle CLI's private
 //! key joins exactly those, and nothing else storage holds.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -84,12 +84,13 @@ pub struct Read {
     pub copies: Vec<Copy>,
     /// Tips not copied, each with why.
     pub skipped: Vec<String>,
-    /// Tips held back as they redact what their node did not make, which `rad carry status`
-    /// shows, as one may be a lost node erasing your work.
+    /// Tips held back as they redact what their node did not make or repeat a change of yours,
+    /// which `rad carry status` shows, as one may be a lost node erasing your work or anyone
+    /// replaying it.
     pub held: Vec<Held>,
 }
 
-/// A tip held back as it redacts what its node did not make.
+/// A tip held back as it redacts what its node did not make or repeats a change of yours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
@@ -401,6 +402,43 @@ fn ancestor_not_live(
         })
 }
 
+/// Each change signed with your Radicle CLI's private key in the history of any of `tips`
+/// whose signed tree another such change there carries too, with the first such other change.
+/// Neither that signature nor the node stamp covers a change's parents, so anyone holding one
+/// of your changes can commit it again under other parents, and it applies as a new action of
+/// yours. One walk over every namespace's history finds the change it repeats.
+fn repeats(
+    repo: &Repository,
+    user: &PublicKey,
+    tips: impl IntoIterator<Item = Oid>,
+) -> HashMap<Oid, Oid> {
+    let mut by_tree: HashMap<Oid, Vec<Oid>> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut queue: Vec<Oid> = tips.into_iter().collect();
+    while let Some(oid) = queue.pop() {
+        if !seen.insert(oid) {
+            continue;
+        }
+        let Ok(entry) = repo.load(oid) else {
+            continue;
+        };
+        if entry.author() == user {
+            by_tree.entry(entry.revision).or_default().push(oid);
+        }
+        queue.extend(entry.parents.iter().copied());
+    }
+    let mut twins = HashMap::new();
+    for mut changes in by_tree.into_values().filter(|changes| changes.len() > 1) {
+        changes.sort();
+        for change in &changes {
+            if let Some(other) = changes.iter().find(|other| *other != change) {
+                twins.insert(*change, *other);
+            }
+        }
+    }
+    twins
+}
+
 /// Reads what the copy step would write in `repo` for `user`, with standing as `config` says.
 /// `others` holds tips known to be no candidate, as a change never changes, so each pass reads
 /// only the tips it has not seen.
@@ -523,6 +561,16 @@ fn plan(
         .and_then(|own| histories.get(&own))
         .cloned()
         .unwrap_or_default();
+    let twins = repeats(repo, user, tips.iter().map(|(_, tip)| *tip));
+    let subject = format!(
+        "{} {} \"{}\"",
+        match kind {
+            Kind::Issue => "Issue",
+            Kind::Patch => "Patch",
+        },
+        &object.to_string()[..7],
+        evaluated.title
+    );
     let mut copied = Vec::new();
     for (tip, nid) in &live {
         let tip_history = history(repo, *tip);
@@ -536,20 +584,25 @@ fn plan(
         } else if let Some(why) = ancestor_not_live(repo, user, config, kind, object, *tip, &added)
         {
             Some(why)
+        } else if let Some((change, twin)) = added
+            .iter()
+            .find_map(|change| twins.get(change).map(|twin| (*change, *twin)))
+        {
+            let noun = kind.noun();
+            let why = format!(
+                "the change {change} repeats your change {twin}, the same signed content under other parents, which anyone holding it can write. If you made the same change twice from a node you added, your next change to this {noun} from the Radicle CLI takes it in. If you did not, heartwood on this node applies it all the same, so undo what it did from the Radicle CLI"
+            );
+            held.push(Held {
+                subject: subject.clone(),
+                why: why.clone(),
+            });
+            Some(why)
         } else if let Some((why, is_redaction)) =
             redacts_what_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
             if is_redaction {
                 held.push(Held {
-                    subject: format!(
-                        "{} {} \"{}\"",
-                        match kind {
-                            Kind::Issue => "Issue",
-                            Kind::Patch => "Patch",
-                        },
-                        &object.to_string()[..7],
-                        evaluated.title
-                    ),
+                    subject: subject.clone(),
                     why: why.clone(),
                 });
             }
@@ -1401,6 +1454,61 @@ mod tests {
             "{:?}",
             read.skipped
         );
+    }
+
+    /// Anyone can commit a live phone's old change again with other parents, and it still
+    /// verifies, as neither signature covers parents. Over your newer change it would apply as
+    /// your newest action, and over the root it would make a join on every pass. Neither is
+    /// copied, and status lists it.
+    #[test]
+    fn a_change_committed_again_under_other_parents_is_not_copied() {
+        let (_dir, repo) = storage();
+        let (issue, comment) = issue_with_comment(&repo);
+        let phone = stamped(&repo, issue, comment, 8);
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut issues = issue::Cache::no_cache(&repo, &user).expect("issues");
+        repo.backend
+            .reference(&issue_ref(&public(7), issue), phone.into(), true, "test")
+            .expect("the ref");
+        let laptop = issues
+            .get_mut(&ObjectId::from(issue))
+            .expect("the issue")
+            .comment("from the laptop", issue, [])
+            .expect("a comment");
+        repo.backend
+            .reference(&issue_ref(&public(7), issue), laptop.into(), true, "test")
+            .expect("the ref");
+        let odb = repo.backend.odb().expect("odb");
+        let bytes = String::from_utf8(odb.read(phone.into()).expect("the change").data().to_vec())
+            .expect("utf-8");
+        let over_laptop = bytes.replacen(
+            &format!("parent {issue}\n"),
+            &format!("parent {laptop}\n"),
+            1,
+        );
+        // The same parent with another time is another commit over the root
+        let over_root = bytes.replacen("committer ", "committer x", 1);
+        let config = config(Standing::Live, 8);
+        for graft in [over_laptop, over_root] {
+            let graft: Oid = odb
+                .write(raw::ObjectType::Commit, graft.as_bytes())
+                .expect("a commit")
+                .into();
+            assert_ne!(graft, phone);
+            repo.backend
+                .reference(&issue_ref(&public(5), issue), graft.into(), true, "test")
+                .expect("the ref");
+            let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+            assert_eq!(read.copies, Vec::new(), "{:?}", read.skipped);
+            assert!(
+                read.skipped
+                    .iter()
+                    .any(|line| line.contains(&format!("repeats your change {phone}"))),
+                "{:?}",
+                read.skipped
+            );
+            assert_eq!(read.held.len(), 1, "{:?}", read.held);
+        }
     }
 
     /// A live node can redact only what it made itself. Its redaction of the laptop's comment is
