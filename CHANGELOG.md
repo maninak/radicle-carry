@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so.
+
 ### Fixed
 
 - The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro` fails on a binary that names the builder's std source or checkout.

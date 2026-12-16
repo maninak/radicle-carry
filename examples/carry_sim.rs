@@ -9,12 +9,16 @@
 //! profile's key, whose head commit the scratch storage must hold.
 //! `carry_sim publish <rid> <patch> <tip> <scratch-storage>` runs as the carrier, takes that
 //! tip into the carrier's own namespace, signs its refs and announces them.
+//! `carry_sim issue <rid> <title> <scratch-storage>` opens an issue as the profile's key and
+//! prints its id, which is also its tip, and
+//! `carry_sim publish-issue <rid> <issue> <tip> <scratch-storage>` publishes it as `publish`
+//! does a patch.
 //! `carry_sim hold <rid> <by> <node> <scratch-storage>` runs as the user and writes a stop
 //! request from node `by` naming node `node`, printing its commit, and
 //! `carry_sim publish-hold <rid> <node> <commit> <scratch-storage>` runs as `by` and publishes
 //! it at `refs/carry/hold/<node>` in its own namespace.
 //!
-//! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment` and `revise` stamp
+//! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment`, `revise` and `issue` stamp
 //! the change with that node's private key, as a carrier node names itself in each change it writes,
 //! and sign the change again with the profile's key over its new tree.
 
@@ -57,11 +61,18 @@ fn main() -> ExitCode {
             tip,
             scratch,
         ),
+        ["issue", rid, title, scratch] => issue(rid, title, scratch),
+        ["publish-issue", rid, issue, tip, scratch] => publish(
+            rid,
+            &format!("refs/cobs/xyz.radicle.issue/{issue}"),
+            tip,
+            scratch,
+        ),
         ["hold", rid, by, node, scratch] => hold(rid, by, node, scratch),
         ["publish-hold", rid, node, commit, scratch] => {
             publish(rid, &format!("refs/carry/hold/{node}"), commit, scratch)
         }
-        _ => Err("usage: carry_sim sign|comment|revise|publish|hold|publish-hold ...".into()),
+        _ => Err("usage: carry_sim sign|comment|revise|publish|issue|publish-issue|hold|publish-hold ...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -121,7 +132,15 @@ fn write(rid: &str, patch: &str, scratch: &str, op: Op) -> Result<()> {
     );
     let mut tip = repo.backend.refname_to_id(&refname)?;
     if let Ok(home) = env::var("CARRY_SIM_STAMP_HOME") {
-        tip = stamp(&repo.backend, rid, *patch, tip, &home, &signer)?;
+        tip = stamp(
+            &repo.backend,
+            rid,
+            "xyz.radicle.patch",
+            *patch,
+            tip,
+            &home,
+            &signer,
+        )?;
         repo.backend
             .reference(&refname, tip, true, "carry_sim: stamp the change")?;
     }
@@ -129,13 +148,61 @@ fn write(rid: &str, patch: &str, scratch: &str, op: Op) -> Result<()> {
     Ok(())
 }
 
+/// Opens an issue as the profile's key in the scratch storage, and prints its id, which is also
+/// the tip it leaves in the profile's namespace there.
+fn issue(rid: &str, title: &str, scratch: &str) -> Result<()> {
+    let profile = Profile::load()?;
+    let rid: RepoId = rid.parse()?;
+    let signer = profile.signer()?;
+    let storage = Storage::open(
+        scratch,
+        git::UserInfo {
+            alias: profile.config.alias().clone(),
+            key: *profile.id(),
+        },
+    )?;
+    let repo = storage.repository(rid)?;
+    let mut issues = radicle::cob::issue::Cache::no_cache(&repo, &signer)?;
+    let opened = issues.create(radicle::cob::Title::new(title)?, "", &[], &[], [])?;
+    let mut id: Oid = **opened.id();
+    let prefix = format!(
+        "refs/namespaces/{}/refs/cobs/xyz.radicle.issue",
+        profile.id()
+    );
+    if let Ok(home) = env::var("CARRY_SIM_STAMP_HOME") {
+        // The first change is the issue, so stamping it gives the issue a new id
+        let stamped = stamp(
+            &repo.backend,
+            rid,
+            "xyz.radicle.issue",
+            id,
+            id.into(),
+            &home,
+            &signer,
+        )?;
+        repo.backend
+            .find_reference(&format!("{prefix}/{id}"))?
+            .delete()?;
+        id = stamped.into();
+        repo.backend.reference(
+            &format!("{prefix}/{id}"),
+            stamped,
+            true,
+            "carry_sim: stamp the change",
+        )?;
+    }
+    println!("{id}");
+    Ok(())
+}
+
 /// Adds a `node` entry to the change `tip`, signed by the key under `home` over the repo, the
-/// patch, the manifest and the action blobs, then signs the commit again with `signer` over
+/// object, the manifest and the action blobs, then signs the commit again with `signer` over
 /// its new tree, as a carrier node writes a change. Returns the new change.
 fn stamp(
     repo: &git::raw::Repository,
     rid: RepoId,
-    patch: Oid,
+    type_name: &str,
+    object: Oid,
     tip: git::raw::Oid,
     home: &str,
     signer: &radicle::profile::Signer,
@@ -157,13 +224,12 @@ fn stamp(
             actions.insert(number, entry.id());
         }
     }
-    let object = if Oid::from(tip) == patch {
+    let object = if Oid::from(tip) == object {
         String::new()
     } else {
-        patch.to_string()
+        object.to_string()
     };
-    let mut payload =
-        format!("radicle-node-stamp/1\n{rid}\nxyz.radicle.patch\n{object}\n{manifest}\n");
+    let mut payload = format!("radicle-node-stamp/1\n{rid}\n{type_name}\n{object}\n{manifest}\n");
     for action in actions.values() {
         payload.push_str(&format!("{action}\n"));
     }

@@ -3,7 +3,8 @@
 # stopped node stops it, a merge from a node never added or removed is never pushed, a stop
 # request pauses a node until `add` lifts it, a report made with the node down is acted on before
 # anything is pushed, the retries back off, a laptop that slept pushes on waking, and the push
-# problems status keeps. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
+# problems status keeps. What a live node of the user's signed on an issue reaches a node that
+# fetches only the delegates, and what a paused or reported node signed does not. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
@@ -184,6 +185,18 @@ carry_merge() {
     as "$by" "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 }
 
+issue_ref() { echo "refs/namespaces/$1/refs/cobs/xyz.radicle.issue/$2"; }
+
+# Opens an issue with the test identity's private key, stamped by node `$2` (the phone by
+# default), and publishes it in that node's namespace, as phone Grove does. Sets ISSUE.
+carry_issue() {
+    local label=$1 by=${2:-phone} scratch="$ROOT/sim/issue-$1"
+    mkdir -p "$scratch"
+    cp -a "$(storage "$by")" "$scratch/"
+    ISSUE=$(CARRY_SIM_STAMP_HOME="$ROOT/$by" as laptop "$SIM" issue "$RID" "issue $label" "$scratch")
+    as "$by" "$SIM" publish-issue "$RID" "$ISSUE" "$ISSUE" "$scratch"
+}
+
 laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[${1:-phone}]}" "$PATCH")" "$TIP"; }
 status_lacks() { ! status_has "$1"; }
 
@@ -244,6 +257,27 @@ wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observe
 wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $U_PATCH --repo $RID 2>/dev/null | grep -qi merged" \
     || fail "A: the unrelated patch whose head main now holds was not marked merged"
 say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
+
+# --- I: an issue opened on the phone reaches a node that fetches only the delegates ---------
+
+carry_issue i
+t0=$(ms)
+if wait_for 60 has_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" "$ISSUE"; then
+    say "I: copied into the laptop's namespace $(( $(ms) - t0 )) ms after the phone published"
+else
+    fail "I: the phone's issue was not copied into the laptop's namespace"
+fi
+wait_for 30 log_has "Copied what phone (node ${NID[phone]: -8}) signed on issue \"issue i\" in $RID into your namespace" \
+    || fail "I: no Copied line in the log"
+has_any_ref observer "$(issue_ref "${NID[phone]}" "$ISSUE")" \
+    && fail "I: the observer fetched the phone's namespace, so the case shows nothing"
+if wait_for 60 has_ref observer "$(issue_ref "${NID[laptop]}" "$ISSUE")" "$ISSUE"; then
+    say "I: the scope-followed observer has the issue $(( $(ms) - t0 )) ms after the phone published"
+else
+    fail "I: the scope-followed observer never got the phone's issue"
+fi
+wait_for 30 bash -c "RAD_HOME='$ROOT/observer' rad issue show $ISSUE --repo $RID >/dev/null 2>&1" \
+    || fail "I: the observer's rad issue show cannot read the phone's issue"
 
 # --- B: a newer revision only the fetch before the push brings refuses --------
 
@@ -476,6 +510,14 @@ wait_for 30 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8
 [ "$(laptop_main)" = "$main_h" ] || fail "H: a paused node's merge was pushed"
 log_has "Pushed R1 of \"patch h\"" && fail "H: the merge was pushed before the stop request was read"
 status_has "Paused phone." || fail "H: status does not show the pause"
+carry_issue h
+wait_for 60 has_ref laptop "$(issue_ref "${NID[phone]}" "$ISSUE")" "$ISSUE" \
+    || fail "H: the laptop never got the paused phone's issue, so the case is not set up"
+wait_for 30 log_has "on issue $ISSUE is not copied: node ${NID[phone]} is paused" \
+    || fail "H: the copy step did not say it holds back the paused phone's issue"
+has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
+    && fail "H: the paused phone's issue was copied into the laptop's namespace"
+H_ISSUE=$ISSUE
 out=$(as laptop "$CARRY" add "${NID[phone]}")
 grep -qF "phone is no longer paused." <<<"$out" || fail "H: add did not lift the pause: $out"
 jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
@@ -485,6 +527,9 @@ jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
 wait_for 90 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (set-aside)" \
     || fail "H: the set-aside merge is not refused"
 [ "$(laptop_main)" = "$main_h" ] || fail "H: lifting the pause pushed what it signed while paused"
+# Unlike a merge, an issue the phone opened while paused is copied once the pause is lifted
+wait_for 60 has_ref laptop "$(issue_ref "${NID[laptop]}" "$H_ISSUE")" "$H_ISSUE" \
+    || fail "H: the issue the phone opened while paused was not copied once the pause was lifted"
 jq -e '.held == []' "$ROOT/laptop/carry/config.json" >/dev/null \
     || fail "H: the answered request paused the phone again"
 # The same Merge from the phone again is the set-aside one, so it takes another node of the user's
@@ -506,6 +551,10 @@ S_COMMIT=$COMMIT
 open_patch t
 carry_merge t tablet
 wait_for 30 laptop_has_merge tablet || { fail "R: the laptop never got the tablet's merge"; exit 1; }
+carry_issue r
+wait_for 60 has_ref laptop "$(issue_ref "${NID[phone]}" "$ISSUE")" "$ISSUE" \
+    || fail "R: the laptop never got the phone's issue, so the case is not set up"
+R_ISSUE=$ISSUE
 stop_node laptop
 config_before=$(sha256sum <"$ROOT/laptop/carry/config.json")
 as laptop "$CARRY" report "${NID[phone]}" </dev/null >/dev/null 2>&1 \
@@ -538,6 +587,10 @@ report_ref="refs/namespaces/${NID[laptop]}/refs/carry/hold/${NID[phone]}"
 wait_for 60 has_any_ref observer "$report_ref" \
     || fail "R: the final report never reached another node"
 as laptop "$CARRY" add "${NID[phone]}" >/dev/null 2>&1 && fail "R: add took back a reported node"
+wait_for 30 log_has "on issue $R_ISSUE is not copied: node ${NID[phone]} was reported" \
+    || fail "R: the copy step did not say it holds back the reported phone's issue"
+has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$R_ISSUE")" \
+    && fail "R: the reported phone's issue was copied into the laptop's namespace"
 
 check_isolation
 stop_carry

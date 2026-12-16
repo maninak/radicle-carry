@@ -16,6 +16,7 @@ use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::carried::{self, Carried};
 use crate::config::{self, Act, Answered, Config, Held};
+use crate::copy;
 use crate::error::{Context as _, Error};
 use crate::hold;
 use crate::node::{self, Fetched, Seeding};
@@ -157,6 +158,10 @@ struct Service {
     notices: Vec<state::Notice>,
     /// Lines logged once, for what each pass reads again.
     logged: BTreeSet<String>,
+    /// Repos whose last copy failed, tried again at each heartbeat, as nothing else may wake them.
+    copy_failed: BTreeSet<RepoId>,
+    /// Issue and patch tips the copy step read and found no change of yours, which it skips.
+    not_yours: std::collections::HashSet<Oid>,
 }
 
 /// Runs the service until the node's event thread stops.
@@ -183,6 +188,8 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         alarms: Vec::new(),
         notices: Vec::new(),
         logged: BTreeSet::new(),
+        copy_failed: BTreeSet::new(),
+        not_yours: std::collections::HashSet::new(),
     };
     state::log(&service.dir, Level::Info, "rad carry started");
     // Said once at start and as an error, so a key the service cannot use (a wrong passphrase
@@ -414,6 +421,9 @@ impl Service {
         }
         if is_tick {
             self.run_pending();
+            for rid in self.copy_failed.clone() {
+                self.copy_repo(rid);
+            }
         }
         let mut has_acted = is_tick;
         if self.sweep_retry.is_some_and(|(_, due)| due <= now) {
@@ -1058,8 +1068,17 @@ impl Service {
         self.sweep_retry = Some((step, now + BACKOFF[step]));
     }
 
-    /// Reads `rid`'s stop requests, then judges again every user Merge in it.
+    /// Reads `rid`'s stop requests, judges again every user Merge in it, then copies into your
+    /// namespace what nodes you added signed on its issues and patches.
     fn pass_repo(&mut self, rid: RepoId, wake: &Wake) {
+        self.judge_repo(rid, wake);
+        // After the merges, so a Merge this pass pushed is in your history before the copy
+        // reads it, and whatever stopped the merges short, as the copy reads storage on its own
+        self.copy_repo(rid);
+    }
+
+    /// Reads `rid`'s stop requests, then judges again every user Merge in it.
+    fn judge_repo(&mut self, rid: RepoId, wake: &Wake) {
         self.is_node_running = node::running(&self.profile).is_some();
         // A stop request that cannot be read or recorded could name any node, so every push
         // waits for the next full sweep
@@ -1121,6 +1140,155 @@ impl Service {
                 Wake::Start | Wake::Timer => false,
             };
             self.judge(key, found, &config, reset);
+        }
+    }
+
+    /// Copies into your namespace what nodes you added signed on issues and patches in `rid`.
+    /// It writes as you, so it waits for what a push waits for: the sweep's read of every stop
+    /// request, the node, your Radicle CLI's private key, and standing and every stored stop
+    /// request read again under the lock right before the write.
+    fn copy_repo(&mut self, rid: RepoId) {
+        if self.sweep != Sweep::Done {
+            return;
+        }
+        match node::seeding(&self.profile, &rid) {
+            Ok(Seeding::Seeded(_)) => {}
+            Ok(Seeding::NotSeeded) => {
+                self.copy_failed.remove(&rid);
+                return;
+            }
+            Err(err) => {
+                self.log_once(Level::Error, format!("{rid}: {err}"));
+                return;
+            }
+        }
+        let Some(config) = self.config() else {
+            return;
+        };
+        match self.read_copies(rid, &config) {
+            Some(copies) if !copies.is_empty() => {}
+            Some(_) => {
+                self.copy_failed.remove(&rid);
+                return;
+            }
+            None => return,
+        }
+        // The pass after the node answers again copies it, as the sweep passes every repo
+        if node::running(&self.profile).is_none() {
+            return;
+        }
+        if let Err(error) = self.profile.signer() {
+            self.log_once(
+                Level::Error,
+                format!("{rid}: not copying into your namespace until your Radicle CLI's private key can sign ({error})"),
+            );
+            self.copy_failed.insert(rid);
+            return;
+        }
+        let dir = self.dir.clone();
+        let took = config::lock(&self.dir, || {
+            state::log(
+                &dir,
+                Level::Info,
+                "Waiting for another rad carry command to finish before copying",
+            );
+        });
+        let mut lock = match took {
+            Ok(took) => took.into_lock(),
+            Err(err) => {
+                state::log(
+                    &self.dir,
+                    Level::Error,
+                    &format!("{rid}: couldn't take the lock to copy ({err})"),
+                );
+                self.copy_failed.insert(rid);
+                return;
+            }
+        };
+        let mut config = match config::load(&self.dir) {
+            Ok(config) => config,
+            Err(err) => {
+                self.log_once(
+                    Level::Error,
+                    format!("{rid}: not copying, as your carriers cannot be read ({err})"),
+                );
+                self.copy_failed.insert(rid);
+                return;
+            }
+        };
+        // A stop request that reached storage while rad carry missed its event still stops this
+        if let Err(failure) = self.apply_stored_stops(&mut config) {
+            self.log_once(Level::Error, format!("{rid}: not copying ({failure})"));
+            self.copy_failed.insert(rid);
+            return;
+        }
+        let Some(copies) = self.read_copies(rid, &config) else {
+            self.copy_failed.insert(rid);
+            return;
+        };
+        if copies.is_empty() {
+            self.copy_failed.remove(&rid);
+            return;
+        }
+        let lines: Vec<String> = copies
+            .iter()
+            .map(|copy| copied_line(copy, rid, &config))
+            .collect();
+        lock.note(&format!("Copying into your namespace in {rid}"));
+        let outcomes = match copy::write(&self.profile, &self.dir, rid, &copies) {
+            Ok(outcomes) => outcomes,
+            Err(err) => vec![Err(err.to_string()); copies.len()],
+        };
+        let mut failed = 0;
+        for ((copy, line), outcome) in copies.iter().zip(&lines).zip(outcomes) {
+            match outcome {
+                Ok(()) => state::log(&self.dir, Level::Info, line),
+                Err(err) => {
+                    failed += 1;
+                    // Once per run, as it is tried again every minute until it goes through
+                    self.log_once(
+                        Level::Error,
+                        format!(
+                            "{rid}: couldn't copy {} {} into your namespace, so it is tried again every minute: {err}",
+                            copy.kind.noun(),
+                            copy.object,
+                        ),
+                    );
+                }
+            }
+        }
+        if failed == 0 {
+            self.copy_failed.remove(&rid);
+            lock.note(&format!("Copied into your namespace in {rid}"));
+        } else {
+            self.copy_failed.insert(rid);
+            lock.note(&format!(
+                "Couldn't copy {failed} into your namespace in {rid}"
+            ));
+        }
+    }
+
+    /// What the copy step would write in `rid`, `None` when the repo cannot be read, which is
+    /// logged. Each tip it leaves out is logged once, with why.
+    fn read_copies(&mut self, rid: RepoId, config: &Config) -> Option<Vec<copy::Copy>> {
+        let user = *self.profile.id();
+        let read = self
+            .profile
+            .storage
+            .repository(rid)
+            .context("opening the repo")
+            .and_then(|repo| copy::read(&repo, &user, config, &mut self.not_yours));
+        match read {
+            Ok(read) => {
+                for line in read.skipped {
+                    self.log_once(Level::Info, line);
+                }
+                Some(read.copies)
+            }
+            Err(err) => {
+                self.log_once(Level::Error, format!("{rid}: not copying ({err})"));
+                None
+            }
         }
     }
 
@@ -1456,6 +1624,25 @@ impl Service {
             },
         );
     }
+}
+
+/// The log line of a copy that was written.
+fn copied_line(copy: &copy::Copy, rid: RepoId, config: &Config) -> String {
+    let nodes: Vec<String> = copy
+        .nodes
+        .iter()
+        .map(|nid| node_who(nid, config).log)
+        .collect();
+    let joined = match copy.step {
+        copy::Step::Forward(_) => "",
+        copy::Step::Join(_) => ", with a new change that joins them to yours",
+    };
+    format!(
+        "Copied what {} signed on {} \"{}\" in {rid} into your namespace{joined}",
+        nodes.join(" and "),
+        copy.kind.noun(),
+        state::printable(&copy.title),
+    )
 }
 
 /// How one queued act went.

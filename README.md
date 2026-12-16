@@ -183,6 +183,10 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 
 A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 
+### Comments, reviews and issues
+
+A carrier publishes what it signs under its own Node ID, and a node that ran `rad clone` fetches only the repository's delegates and the nodes it follows. Such a node would not see an issue you opened on your phone, or a comment you wrote there, until you next changed that issue or patch from the Radicle CLI. So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows then sees it in repositories you are a delegate of, and elsewhere if it follows you. When you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two histories and keeps the labels they have, in repositories you are a delegate of. In any other repository the copy waits for your next change from the Radicle CLI, as does a patch change that holds a merge `rad carry` has not pushed. Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so. `rad carry log` says why for each change it leaves out, once per start.
+
 ## If you lose a phone
 
 Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.

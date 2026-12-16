@@ -2,6 +2,7 @@
 
 mod carried;
 mod config;
+mod copy;
 mod credits;
 mod error;
 mod hold;
