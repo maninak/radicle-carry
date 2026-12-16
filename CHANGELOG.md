@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - Before it pushes anything, and again before each merge it pushes, `rad carry run` waits until each of your preferred seeds that seeds a repository answers its fetch, not only one connected seed, and `rad carry status` names a preferred seed that did not. `rad carry add` refuses to take a node back while one has not answered. With a carrier added, a repository only on this computer now keeps every push waiting until you publish it or stop seeding it, and `rad carry log` says how.
+- A preferred seed that no longer keeps a repository, as after a seed prunes it, stops counting for that repository at the first try after it has turned away every fetch for 10 minutes, so another seed's answer is enough. When it was the only seed you knew of and a carrier is added, `rad carry status` says so and how to fetch the repository from another seed or stop seeding it. A preferred seed that does not answer still keeps every push waiting, and `rad carry status` and `rad carry log` say which of the two it is, and to take a seed that stays unreachable out of your preferred seeds.
 - `rad carry report` lists each private repository whose identity still lets the reported node read it, with the `rad id update` command that stops that, and exits 3 while one does. A report blocks the node but does not take it off an allow list.
 
 ### Fixed

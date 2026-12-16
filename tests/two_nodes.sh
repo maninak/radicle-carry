@@ -5,7 +5,9 @@
 # anything is pushed, the retries back off, a laptop that slept pushes on waking, and the push
 # problems status keeps. What a live node of the user's signed on an issue reaches a node that
 # fetches only the delegates, and what a paused or reported node signed does not. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
-# throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap or preferred seeds, so nothing reaches the network.
+# throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
+# A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
+# carry tells such a preferred seed from one that is down.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
@@ -198,6 +200,15 @@ carry_issue() {
 }
 
 laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[${1:-phone}]}" "$PATCH")" "$TIP"; }
+# The laptop's node finished the fetch that brought what the phone last published. It writes the
+# refs, then the patches they touch to its cache, then the signed refs to node.db, so this last
+# write says the cache is done. The node may hold node.db's write lock for a moment, so wait it out
+laptop_fetched_phone() {
+    local sigrefs
+    sigrefs=$(ref_of phone "refs/namespaces/${NID[phone]}/refs/rad/sigrefs") || return 1
+    [ "$(sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/node/node.db" \
+        "select oid from refs where repo = '$RID' and namespace = '${NID[phone]}' and ref = 'refs/rad/sigrefs'")" = "$sigrefs" ]
+}
 status_lacks() { ! status_has "$1"; }
 
 start_carry() {
@@ -423,8 +434,14 @@ pushed k 60 || fail "F: the merge was not pushed once your Radicle CLI's private
 
 stop_carry
 open_patch g
+# The node caches a fetch's patches only after writing its refs, so a delete as soon as the
+# merge shows can come first and be undone. It fetches one repo at a time, so once the fetch
+# that brought the merge is done, so is the one that brought alice's patch
+wait_for 30 has_any_ref laptop "$(patch_ref "${NID[alice]}" "$PATCH")" \
+    || { fail "G: the laptop never got patch g"; exit 1; }
 carry_merge g
 wait_for 30 laptop_has_merge || { fail "G: the laptop never got the phone's merge"; exit 1; }
+wait_for 30 laptop_fetched_phone || { fail "G: the laptop's node never finished fetching the merge"; exit 1; }
 # The push marks merged only the patches heartwood's cache lists as open
 # The node may hold the cache's write lock for a moment, so wait it out
 sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
@@ -594,6 +611,38 @@ wait_for 30 log_has "on issue $R_ISSUE is not copied: node ${NID[phone]} was rep
     || fail "R: the copy step did not say it holds back the reported phone's issue"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$R_ISSUE")" \
     && fail "R: the reported phone's issue was copied into the laptop's namespace"
+
+# --- S: a seed that blocks a repo turns the fetch away in the words rad carry counts ---------
+# src/node.rs matches heartwood's reason byte for byte, and a reworded reason would make a seed
+# that dropped a repo wait for good, so this holds the pinned release to the one copy there
+REFUSED=$(sed -n 's/^const REFUSED: &str = "\(.*\)";$/\1/p' "$(dirname "$0")/../src/node.rs")
+[ -n "$REFUSED" ] || { fail "S: no REFUSED constant in src/node.rs"; exit 1; }
+mkdir -p "$ROOT/work/dropped"
+git -C "$ROOT/work/dropped" init -q
+git -C "$ROOT/work/dropped" commit -q --allow-empty -m dropped
+(cd "$ROOT/work/dropped" && as laptop rad init --name dropped --description dropped \
+    --default-branch master --public --no-confirm >/dev/null 2>&1) || fail "S: rad init failed"
+DROPPED=$(cd "$ROOT/work/dropped" && as laptop rad .)
+wait_for 30 test -d "$ROOT/seed/storage/${DROPPED#rad:}" || fail "S: the seed never fetched it"
+as seed rad block "$DROPPED" >/dev/null
+S_OUT=$(as laptop rad sync --fetch --seed "${NID[seed]}" "$DROPPED" --timeout 10sec 2>&1 || true)
+grep -qF -- "${NID[seed]}: $REFUSED" <<<"$S_OUT" \
+    || fail "S: the seed's refusal no longer reads as src/node.rs REFUSED: $S_OUT"
+# rad carry's own fetch tells a preferred seed that turned it away over a session that stayed up
+# from one that is down, as only the first stops counting once it has lasted. This checks the
+# reason through the node's control socket and that a steady session counts, not that a broken
+# session check would refuse to, nor the 10 minutes, which the unit tests in src/node.rs hold
+stop_carry
+config="$ROOT/laptop/config.json"
+jq --arg seed "${NID[seed]}@127.0.0.1:${PORT[seed]}" '.preferredSeeds = [$seed]' "$config" \
+    >"$config.tmp" && mv "$config.tmp" "$config"
+start_carry
+turned_away() {
+    grep -F -- "$DROPPED: couldn't read its stop requests" "$ROOT/laptop/carry/log" \
+        | grep -qF -- "your preferred seed was not read (${NID[seed]}: it turned the fetch away"
+}
+wait_for 60 turned_away \
+    || fail "S: rad carry did not tell the preferred seed that turned the fetch away from one that is down"
 
 check_isolation
 stop_carry

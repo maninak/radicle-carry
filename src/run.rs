@@ -166,6 +166,8 @@ struct Service {
     /// or repeat a change of yours, by repo, as its last read of that repo found them.
     /// `status` shows each as a problem.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
+    /// Seeds turning away every fetch of a repo, so one counts once it has for long enough.
+    refusals: node::Refusals,
 }
 
 /// Runs the service until the node's event thread stops.
@@ -199,6 +201,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         logged: BTreeSet::new(),
         copy_failed: BTreeSet::new(),
         not_yours: std::collections::HashSet::new(),
+        refusals: node::Refusals::default(),
         copy_held: BTreeMap::new(),
     };
     state::log(&service.dir, Level::Info, "rad carry started");
@@ -586,10 +589,13 @@ impl Service {
         };
         let mut unpublished = Vec::new();
         let mut seeds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // Taken out for the sweep, whose stop ref reads borrow the service
+        let mut refusals = std::mem::take(&mut self.refusals);
         let mut unread = sweep(
             &watched,
             |rid| {
-                let fetched = node::fetch(&mut node, &profile, rid).map_err(|err| err.to_string());
+                let fetched = node::fetch(&mut node, &profile, rid, &mut refusals)
+                    .map_err(|err| err.to_string());
                 match swept(
                     fetched,
                     || is_only_users(&profile, rid, &user),
@@ -598,8 +604,8 @@ impl Service {
                     rid,
                 ) {
                     Ok(Swept::Fetched) => Ok(()),
-                    Ok(Swept::Unpublished) => {
-                        unpublished.push(rid);
+                    Ok(Swept::Unpublished { dropped }) => {
+                        unpublished.push((rid, dropped));
                         Ok(())
                     }
                     Err((why, missed)) => {
@@ -615,6 +621,7 @@ impl Service {
             },
             |rid| self.read_stops(rid),
         );
+        self.refusals = refusals;
         // A repo that is not watched holds no push of rad carry's, but its stop refs still count,
         // so one that cannot be read holds every push as a watched one does
         for rid in rids
@@ -626,10 +633,17 @@ impl Service {
             }
         }
         unread.extend(unknown);
-        for rid in unpublished {
+        for (rid, dropped) in unpublished {
             self.log_once(
                 Level::Info,
-                format!("{rid}: no seed has it and no other node wrote to it, so it holds no stop request"),
+                if dropped.is_empty() {
+                    format!("{rid}: no seed has it and no other node wrote to it, so it holds no stop request")
+                } else {
+                    format!(
+                        "{rid}: {}, and no carrier is added, so no stop request in it can pause a node",
+                        no_seed_has(&dropped)
+                    )
+                },
             );
         }
         for (rid, reason) in &unread {
@@ -1462,21 +1476,24 @@ impl Service {
         };
         // A fetch that reached no node leaves the storage view as it was, so the rule's
         // `no-fetch` wait decides, and the reason it failed goes with it
-        let (fetch, fetch_error) = match node::fetch(&mut node, &self.profile, rid) {
-            // A stop request may sit only at a preferred seed, so the push waits for each
-            Ok(Fetched::Missed { seeds }) => {
-                (Fetch::NoNode, Some(preferred_unread(self.unit, &seeds)))
-            }
-            Ok(Fetched::Reached) => (Fetch::Reached(Vec::new()), None),
-            Ok(Fetched::Unpublished) => (Fetch::NoNode, Some("no seed has it".to_owned())),
-            Ok(Fetched::NoNode {
-                asked, last_error, ..
-            }) => (
-                Fetch::NoNode,
-                Some(last_error.unwrap_or_else(|| format!("{asked} connected seeds"))),
-            ),
-            Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
-        };
+        let (fetch, fetch_error) =
+            match node::fetch(&mut node, &self.profile, rid, &mut self.refusals) {
+                // A stop request may sit only at a preferred seed, so the push waits for each
+                Ok(Fetched::Missed { seeds }) => {
+                    (Fetch::NoNode, Some(preferred_unread(self.unit, &seeds)))
+                }
+                Ok(Fetched::Reached) => (Fetch::Reached(Vec::new()), None),
+                Ok(Fetched::Unpublished { dropped }) => {
+                    (Fetch::NoNode, Some(no_seed_has(&dropped)))
+                }
+                Ok(Fetched::NoNode {
+                    asked, last_error, ..
+                }) => (
+                    Fetch::NoNode,
+                    Some(last_error.unwrap_or_else(|| format!("{asked} connected seeds"))),
+                ),
+                Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
+            };
         // The fetch may have brought a newer revision, so the rule runs on a fresh read
         let context = context(config, found, first_seen);
         let (facts, about) = match read_facts(&self.profile, rid, carried, context) {
@@ -1884,11 +1901,29 @@ fn stored_requests(
         .collect()
 }
 
-/// Why a repo that other nodes wrote to and no seed of which is known cannot be fetched, with
-/// both ways out, because a plain `rad sync --fetch` asks no seed.
-pub fn no_seed_known(unit: Unit, rid: RepoId) -> String {
+/// Why a fetch of a repo no seed keeps reached nothing, naming `dropped`, the seeds that
+/// refused it.
+pub fn no_seed_has(dropped: &[NodeId]) -> String {
+    if dropped.is_empty() {
+        return "no seed has it".to_owned();
+    }
     format!(
-        "no seed of it is known, so a stop request on a seed this node never heard of cannot be read. If it is on a seed, fetch it with `{}`. If it is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
+        "no seed has it now, as {} turned the fetch away, which a seed does for a repository it no longer keeps",
+        names(dropped)
+    )
+}
+
+/// Why a repo that other nodes wrote to and no seed keeps cannot be fetched, with both ways
+/// out, because a plain `rad sync --fetch` asks no seed. `dropped` names the seeds that
+/// refused it.
+pub fn no_seed_known(unit: Unit, rid: RepoId, dropped: &[NodeId]) -> String {
+    let none = if dropped.is_empty() {
+        "no seed of it is known".to_owned()
+    } else {
+        no_seed_has(dropped)
+    };
+    format!(
+        "{none}, so a stop request on a seed this node never heard of cannot be read. If it is on a seed, fetch it with `{}`. If it is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
         view::rad_command(unit, &format!("sync --fetch --seed <NID> {rid}")),
         view::rad_command(unit, &format!("unseed {rid}")),
         view::rad_command(unit, &format!("seed {rid}")),
@@ -1896,9 +1931,9 @@ pub fn no_seed_known(unit: Unit, rid: RepoId) -> String {
 }
 
 /// Why a repo counts as unread while preferred seeds that seed it did not answer, with the
-/// way out. The node keeps reconnecting to preferred seeds, but one that is gone or no longer
-/// keeps the repo stays listed for good, so only the user can end the wait. `missed` is not
-/// empty.
+/// way out. The node keeps reconnecting to preferred seeds, and one that keeps turning the
+/// fetch away stops counting, but one that is gone stays listed for good, so only the user can
+/// end that wait. `missed` is not empty.
 pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
     let restart = match unit {
         Unit::Missing => "restart rad carry".to_owned(),
@@ -1908,7 +1943,7 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         ),
     };
     let way_out = format!(
-        "Your node connects to its preferred seeds again by itself, and this clears once each answers. If one stays unreachable or no longer keeps this repository, take it out of preferredSeeds in {} and {restart}",
+        "Your node connects to its preferred seeds again by itself, and this clears once each answers. A seed that turns every fetch away, as one that no longer keeps this repository does, stops counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
         preferred_config(unit)
     );
     format!(
@@ -1920,6 +1955,15 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         },
         seed_whys(missed),
     )
+}
+
+/// Seeds by Node ID, as one clause.
+fn names(seeds: &[NodeId]) -> String {
+    seeds
+        .iter()
+        .map(NodeId::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Each seed with why it did not answer, as one clause.
@@ -1963,11 +2007,14 @@ pub fn is_only_users(profile: &Profile, rid: RepoId, user: &NodeId) -> bool {
 }
 
 /// How the start sweep's fetch of one repo went, when it counts as read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Swept {
     Fetched,
-    /// No seed is known and no other node wrote to it, with no carrier added.
-    Unpublished,
+    /// No seed keeps it and no other node wrote to the copy here, with no carrier added.
+    /// `dropped` names the seeds that turned it away, empty when none is known.
+    Unpublished {
+        dropped: Vec<NodeId>,
+    },
 }
 
 /// Whether the start sweep counts `rid` as fetched, from what its fetch reached, else why not and
@@ -1986,14 +2033,17 @@ fn swept(
             seeds.iter().map(|(nid, _)| *nid).collect(),
         )),
         Ok(Fetched::Reached) => Ok(Swept::Fetched),
-        // No seed is known and no other node ever wrote here, as for a repo `rad init` made and
-        // never published, so no request can have reached it unless a carrier could have
+        // No seed keeps it and no other node ever wrote here, as for a repo `rad init` made
+        // and never published, so no request can have reached it unless a carrier could have
         // written there through a seed this node never heard of, or whose routing entry it
-        // dropped past `routing_max_size`
-        Ok(Fetched::Unpublished) if carriers == Carriers::None && is_only_users() => {
-            Ok(Swept::Unpublished)
+        // dropped past `routing_max_size`. One seeds dropped may have held a request, but with
+        // no carrier added none can pause a node, and `rad carry add` fetches it again first
+        Ok(Fetched::Unpublished { dropped }) if carriers == Carriers::None && is_only_users() => {
+            Ok(Swept::Unpublished { dropped })
         }
-        Ok(Fetched::Unpublished) => Err((no_seed_known(unit, rid), Vec::new())),
+        Ok(Fetched::Unpublished { dropped }) => {
+            Err((no_seed_known(unit, rid, &dropped), Vec::new()))
+        }
         Ok(Fetched::NoNode { asked: 0, .. }) => {
             Err(("no connected seed has it".to_owned(), Vec::new()))
         }
@@ -3150,17 +3200,23 @@ mod tests {
         assert!(why.contains(&seed.to_string()), "{why}");
         assert_eq!(
             swept(
-                Ok(Fetched::Unpublished),
+                Ok(Fetched::Unpublished {
+                    dropped: Vec::new()
+                }),
                 || true,
                 Carriers::None,
                 Unit::AtLogin,
                 rid
             ),
-            Ok(Swept::Unpublished)
+            Ok(Swept::Unpublished {
+                dropped: Vec::new()
+            })
         );
         assert!(
             swept(
-                Ok(Fetched::Unpublished),
+                Ok(Fetched::Unpublished {
+                    dropped: Vec::new()
+                }),
                 || true,
                 Carriers::Some,
                 Unit::AtLogin,

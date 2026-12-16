@@ -589,12 +589,17 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
         }
         let unit = service::unit_from_env();
         let fetch = || Some(view::rad_command(unit, &format!("sync --fetch {rid}")));
-        let (reason, fix) = match node::fetch(&mut node, profile, rid) {
+        let (reason, fix) = match node::fetch(
+            &mut node,
+            profile,
+            rid,
+            &mut node::Refusals::default(),
+        ) {
             Ok(node::Fetched::Reached) => continue,
             // That Merge may sit only at a preferred seed, which no plain fetch reaches
             Ok(node::Fetched::Missed { seeds }) => {
                 return Err(Failure::Refused(Refusal::new(format!(
-                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't take it back yet. Run this again once {} answers. If one no longer keeps this repository, take it out of preferredSeeds in {} first",
+                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't take it back yet. Run this again once {} answers. A seed that turns the fetch away does not count as answering here, so if one no longer keeps this repository, take it out of preferredSeeds in {} for now. That drops it as a preferred seed in every repository, for rad carry, `git push rad` and `rad sync` and for your node once it restarts, so put it back once this is done",
                     if seeds.len() == 1 {
                         "seed was"
                     } else {
@@ -607,7 +612,9 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
             }
             // The node it takes back could have put one on a seed this node never heard of.
             // Its reason names both ways out, since a plain fetch asks no seed
-            Ok(node::Fetched::Unpublished) => (run::no_seed_known(unit, rid), None),
+            Ok(node::Fetched::Unpublished { dropped }) => {
+                (run::no_seed_known(unit, rid, &dropped), None)
+            }
             Ok(node::Fetched::NoNode { asked: 0, .. }) => {
                 ("no connected seed has it".to_owned(), fetch())
             }
