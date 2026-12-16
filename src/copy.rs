@@ -352,13 +352,16 @@ fn rewrites_what_its_node_did_not_make(
             ));
         };
         targets.into_iter().find_map(|(target, rewrite)| {
-            let made_by_node = repo.load(target).ok().is_some_and(|made| {
-                matches!(
-                    stamp_of(repo, kind, object, target, &made),
-                    Ok(stamp::Read::Node(by)) if by == nid
-                )
+            // Only your own work is guarded. A delegate's edit or redaction from that node of
+            // what someone else wrote is moderation, like any other action the node signs
+            let may_rewrite = repo.load(target).ok().is_some_and(|made| {
+                made.author() != user
+                    || matches!(
+                        stamp_of(repo, kind, object, target, &made),
+                        Ok(stamp::Read::Node(by)) if by == nid
+                    )
             });
-            (!made_by_node).then(|| {
+            (!may_rewrite).then(|| {
                 let name = config
                     .name_of(&nid)
                     .map_or_else(|| format!("node {nid}"), str::to_owned);
@@ -368,8 +371,11 @@ fn rewrites_what_its_node_did_not_make(
                         Rewrite::Redact => format!(
                             "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
                         ),
+                        Rewrite::Edit if target == object => format!(
+                            "the change {change} from {name} edits the title of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the title back, then report {name}"
+                        ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the title, comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
                         ),
                     },
                     true,
@@ -587,7 +593,7 @@ fn plan(
                 live.insert(*tip, nid);
             }
             Ok(nid) => skipped.push(format!(
-                "{} is not copied: node {nid} stamped it, and it is not in that node's own namespace, which only that node can write",
+                "{} is not copied yet: node {nid} stamped it, and that node's own namespace does not hold it here",
                 what(*tip)
             )),
             Err(why) => skipped.push(format!("{} is not copied: {why}", what(*tip))),
@@ -1673,9 +1679,13 @@ mod tests {
             let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
             assert_eq!(read.copies, Vec::new());
             assert!(
-                read.skipped.iter().any(|line| line.contains(&format!(
-                    "edits the title, comment, revision or review {target}"
-                ))),
+                read.skipped
+                    .iter()
+                    .any(|line| line.contains(&if target == issue {
+                        "edits the title of this issue".to_owned()
+                    } else {
+                        format!("edits the comment, revision or review {target}")
+                    })),
                 "{:?}",
                 read.skipped
             );
@@ -1706,6 +1716,33 @@ mod tests {
         assert_eq!(read.held, Vec::new());
         assert_eq!(read.copies.len(), 1);
         assert_eq!(read.copies[0].step, Step::Forward(redaction));
+
+        // A delegate's edit from the phone of what someone else wrote is no work of yours, so
+        // it is copied
+        repo.backend
+            .find_reference(&phones)
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let stranger = radicle::crypto::SigningKey::from(key(9));
+        let theirs = issue::Cache::no_cache(&repo, &stranger)
+            .expect("issues")
+            .get_mut(&id)
+            .expect("the issue")
+            .comment("from a contributor", issue, [])
+            .expect("a comment");
+        set(&issue_ref(&public(9), issue), theirs);
+        let edit = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .edit_comment(theirs, "tidied", [])
+            .expect("edited");
+        let edit = stamped(&repo, issue, edit, 8);
+        set(&mine, laptop);
+        set(&phones, edit);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.held, Vec::new(), "{:?}", read.skipped);
+        assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
+        assert_eq!(read.copies[0].step, Step::Forward(edit));
     }
 
     /// heartwood walks every parent of a change whatever object it names, so a change of
