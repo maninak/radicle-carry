@@ -1045,7 +1045,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                 style.bold(&state::printable(&reported.name))
             );
             let shown = state::printable(&reported.name);
-            return Ok(if print_allowing(style, &profile, &target.0, &shown) {
+            return Ok(if print_allowing(style, &target.0, &shown) {
                 ExitCode::from(EXIT_NEEDS_USER)
             } else {
                 ExitCode::SUCCESS
@@ -1283,7 +1283,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             );
         }
     }
-    if print_allowing(style, &profile, &nid, &shown) {
+    if print_allowing(style, &nid, &shown) {
         is_needing_user = true;
     }
     print_after_push(style, after_push.as_deref());
@@ -1303,18 +1303,14 @@ enum Allowing {
 
 /// The repos in `storage` whose identity lets `nid` read them while private, as a report blocks
 /// the node and nothing else takes it off that list. Sorted by RID.
-fn allowing(
-    storage: &radicle::storage::git::Storage,
-    nid: &NodeId,
-) -> Result<Vec<Allowing>, Error> {
+fn allowing(storage: &Path, nid: &NodeId) -> Result<Vec<Allowing>, Error> {
     let did = radicle::identity::Did::from(*nid);
-    let mut rids = run::repos(storage.path())?;
+    let mut rids = run::repos(storage)?;
     rids.sort();
     Ok(rids
         .into_iter()
         .filter_map(|rid| {
-            let doc = storage
-                .repository(rid)
+            let doc = radicle::storage::git::Repository::open(storage.join(rid.canonical()), rid)
                 .map_err(|err| err.to_string())
                 .and_then(|repo| repo.identity_doc().map_err(|err| err.to_string()));
             match doc {
@@ -1333,19 +1329,19 @@ fn allowing(
 }
 
 /// Prints each private repository whose identity still lets `nid` read it, with the command
-/// that stops that, and whether there was any, so `report` exits needing the user.
-fn print_allowing(
-    style: Style,
-    profile: &Result<Profile, String>,
-    nid: &NodeId,
-    shown: &str,
-) -> bool {
-    let dir = rad_home_from_env().ok().map(|home| config::dir(&home));
+/// that stops that, and whether there was any, so `report` exits needing the user. It reads
+/// storage alone and loads no profile, since `report` runs where the key is not.
+fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
+    let home = rad_home_from_env().ok();
+    let dir = home.as_deref().map(config::dir);
     let unit = service::unit_from_env();
-    let found = profile
-        .as_ref()
-        .map_err(Clone::clone)
-        .and_then(|profile| allowing(&profile.storage, nid).map_err(|err| err.to_string()));
+    let found = match &home {
+        Some(home) if home.join("storage").is_dir() => {
+            allowing(&home.join("storage"), nid).map_err(|err| err.to_string())
+        }
+        Some(_) => Ok(Vec::new()),
+        None => Err("neither RAD_HOME nor HOME is set".to_owned()),
+    };
     let found = match found {
         Ok(found) if found.is_empty() => return false,
         Ok(found) => found,
@@ -1840,7 +1836,7 @@ mod tests {
             made.push(rid);
         }
         assert_eq!(
-            allowing(&storage, &stolen).expect("read"),
+            allowing(storage.path(), &stolen).expect("read"),
             vec![Allowing::Yes(made[0])]
         );
         let command = disallow_command(service::Unit::AtLogin, made[0], &stolen);
