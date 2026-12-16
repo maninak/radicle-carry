@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks. A node's redaction of a comment, revision or review it did not make itself is not copied, and `rad carry status` lists it.
+- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks. A node's redaction of a comment, revision or review it did not make itself is not copied, and `rad carry status` lists it.
 
 ### Changed
 
