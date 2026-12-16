@@ -1589,6 +1589,11 @@ impl Service {
                 return Outcome::error(Some(name), &failure, Retry::Backoff);
             }
         };
+        // `add` may have set this Merge aside since it was found, as it lifted the pause that
+        // made it wait, and the standing read here would let it through
+        if config.refused.contains(&carried.key(rid)) {
+            return Outcome::set_aside(name, &followed);
+        }
         // Every stop request storage holds now is applied before the rule runs, so one that
         // reached the node while rad carry missed its event still stops this push
         if let Err(failure) = self.apply_stored_stops(&mut config) {
