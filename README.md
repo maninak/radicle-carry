@@ -110,15 +110,15 @@ Completion fires on `rad-carry <TAB>`, not on `rad carry <TAB>`.
 
 ## Usage
 
-```
-rad carry add <NID> [--name <name>]   add a carrier, follow its NID, record whether it was followed already
-rad carry rm <NID>                    remove a node you wiped, and unfollow it unless you followed it before add
-rad carry report <NID>                report a lost or stolen node: final, refuses all it ever signed
-rad carry list                        the nodes you added, paused and reported
-rad carry status                      the service and node, then the merges waiting, won't be pushed, errors and done (the default)
-rad carry log                         every push and every error, newest last
-rad carry run                         push merges until stopped (what the service runs)
-rad carry service install|uninstall   the systemd user unit
+```sh
+rad carry add <NID> [--name <name>]  # add a carrier, follow its NID, record whether it was followed already
+rad carry rm <NID>                   # remove a node you wiped, and unfollow it unless you followed it before add
+rad carry report <NID>               # report a lost or stolen node: final, refuses all it ever signed
+rad carry list                       # the nodes you added, paused and reported
+rad carry status                     # the service and node, then the merges waiting, won't be pushed, errors and done (the default)
+rad carry log                        # every push and every error, newest last
+rad carry run                        # push merges until stopped (what the service runs)
+rad carry service install|uninstall  # the systemd user unit
 ```
 
 A bare `rad carry` prints the status and never pushes anything.
