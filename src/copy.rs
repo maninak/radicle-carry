@@ -235,6 +235,92 @@ fn holds_unpushed_merge(
     })
 }
 
+fn stamp_of(
+    repo: &Repository,
+    kind: Kind,
+    object: Oid,
+    change: Oid,
+    entry: &cob::Entry,
+) -> Result<stamp::Read, raw::Error> {
+    stamp::read(
+        &repo.backend,
+        repo.id,
+        kind.type_name().as_str(),
+        object,
+        change,
+        entry.revision,
+    )
+}
+
+/// The changes `entry` redacts, `None` when its actions do not parse.
+fn redacted(kind: Kind, entry: &cob::Entry) -> Option<Vec<Oid>> {
+    Some(match kind {
+        Kind::Issue => Op::<issue::Action>::try_from(entry)
+            .ok()?
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                issue::Action::CommentRedact { id } => Some(id),
+                _ => None,
+            })
+            .collect(),
+        Kind::Patch => Op::<patch::Action>::try_from(entry)
+            .ok()?
+            .actions
+            .into_iter()
+            .filter_map(|action| match action {
+                patch::Action::RevisionRedact { revision } => Some(revision.into_inner()),
+                patch::Action::ReviewRedact { review } => Some(review.into_inner()),
+                patch::Action::RevisionCommentRedact { comment, .. }
+                | patch::Action::ReviewCommentRedact { comment, .. } => Some(comment),
+                _ => None,
+            })
+            .collect(),
+    })
+}
+
+/// Why a change of yours in `added` that a node stamped redacts a change that node did not
+/// stamp itself, if one does. A copied redaction of your own work is published as yours and
+/// nothing copied later can bring that work back, so a node redacts only what it made.
+fn redacts_what_its_node_did_not_make(
+    repo: &Repository,
+    user: &PublicKey,
+    kind: Kind,
+    object: Oid,
+    added: &[Oid],
+) -> Option<String> {
+    added.iter().find_map(|change| {
+        // A change that cannot be read, or that no live node stamped, is refused before this
+        let entry = repo.load(*change).ok()?;
+        if entry.author() != user {
+            return None;
+        }
+        let Ok(stamp::Read::Node(nid)) = stamp_of(repo, kind, object, *change, &entry) else {
+            return None;
+        };
+        let Some(targets) = redacted(kind, &entry) else {
+            return Some(format!(
+                "the change {change} of yours under it cannot be read as a {} change",
+                kind.noun()
+            ));
+        };
+        targets.into_iter().find_map(|target| {
+            let made_by_node = repo.load(target).ok().is_some_and(|made| {
+                matches!(
+                    stamp_of(repo, kind, object, target, &made),
+                    Ok(stamp::Read::Node(by)) if by == nid
+                )
+            });
+            (!made_by_node).then(|| {
+                format!(
+                    "the change {change} redacts the change {target}, which node {nid} did not make itself. Report that node if you did not mean this, as your next change to this {} from the Radicle CLI takes the redaction in",
+                    kind.noun()
+                )
+            })
+        })
+    })
+}
+
 /// The node that stamped `change`, when its signature verifies and that node is added and not
 /// paused, else why not.
 fn live_node(
@@ -248,15 +334,7 @@ fn live_node(
     if !entry.valid_signatures() {
         return Err("its signature does not verify".to_owned());
     }
-    let read = stamp::read(
-        &repo.backend,
-        repo.id,
-        kind.type_name().as_str(),
-        object,
-        change,
-        entry.revision,
-    );
-    Err(match read {
+    Err(match stamp_of(repo, kind, object, change, entry) {
         Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
             Standing::Live => return Ok(nid),
             standing => format!("node {nid} {}", standing_text(standing)),
@@ -420,12 +498,18 @@ fn plan(
     let mut copied = Vec::new();
     for (tip, nid) in &live {
         let tip_history = history(repo, kind, *tip);
-        let added: Vec<Oid> = tip_history.difference(&own_history).copied().collect();
+        let mut added: Vec<Oid> = tip_history.difference(&own_history).copied().collect();
+        // Sorted, so the change a skipped line names is the same on every pass
+        added.sort();
         let why = if !tip_history.contains(&object) {
             Some("its history does not reach the object's first change".to_owned())
         } else if !evaluated.applied.contains(tip) {
             Some("heartwood does not apply it".to_owned())
         } else if let Some(why) = ancestor_not_live(repo, user, config, kind, object, *tip, &added)
+        {
+            Some(why)
+        } else if let Some(why) =
+            redacts_what_its_node_did_not_make(repo, user, kind, object, &added)
         {
             Some(why)
         } else if kind == Kind::Patch
@@ -1275,6 +1359,68 @@ mod tests {
             "{:?}",
             read.skipped
         );
+    }
+
+    /// A live node can redact only what it made itself. Its redaction of the laptop's comment is
+    /// held, since nothing copied can bring that comment back, and its redaction of its own
+    /// comment is copied.
+    #[test]
+    fn a_redaction_of_a_change_another_node_made_is_not_copied() {
+        let (_dir, repo) = storage();
+        let (issue, laptop) = issue_with_comment(&repo);
+        let id = ObjectId::from(issue);
+        let mine = issue_ref(&public(7), issue);
+        let phones = issue_ref(&public(8), issue);
+        let set = |name: &str, tip: Oid| {
+            repo.backend
+                .reference(name, tip.into(), true, "test")
+                .expect("the ref");
+        };
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut issues = issue::Cache::no_cache(&repo, &user).expect("issues");
+        set(&mine, laptop);
+        let redaction = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .redact_comment(laptop)
+            .expect("redacted");
+        let redaction = stamped(&repo, issue, redaction, 8);
+        set(&mine, laptop);
+        set(&phones, redaction);
+        let config = config(Standing::Live, 8);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert!(
+            read.skipped
+                .iter()
+                .any(|line| line.contains(&format!("redacts the change {laptop}"))),
+            "{:?}",
+            read.skipped
+        );
+
+        repo.backend
+            .find_reference(&phones)
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let comment = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .comment("from the phone", issue, [])
+            .expect("a comment");
+        let comment = stamped(&repo, issue, comment, 8);
+        set(&mine, comment);
+        let redaction = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .redact_comment(comment)
+            .expect("redacted");
+        let redaction = stamped(&repo, issue, redaction, 8);
+        set(&mine, laptop);
+        set(&phones, redaction);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.skipped, Vec::<String>::new());
+        assert_eq!(read.copies.len(), 1);
+        assert_eq!(read.copies[0].step, Step::Forward(redaction));
     }
 
     /// A change this node cannot read under a live node's tip cannot be judged, so the tip is not
