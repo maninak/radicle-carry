@@ -15,7 +15,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- `rad carry add` sets aside a returning node's Merges on patches archived at the time too, so opening such a patch again no longer pushes a merge the node made while it was paused or removed. It lists only the ones on patches that may be open, with a count of the rest.
+- `rad carry add` sets aside a returning node's Merges on patches closed at the time too, so opening such a patch again no longer pushes a merge the node made while it was paused or removed. It lists only the ones on patches that may be open, with a count of the rest.
 - A Merge that `rad carry add` set aside while a push of it waited for `carry/lock` is no longer pushed.
 - `rad carry status` no longer unlocks your Radicle CLI's private key to tell whether this shell reaches it, so it no longer warns of a wrong `RAD_PASSPHRASE`. The service still says so.
 - The x86_64 Linux release binary is reproducible. A cross build named the builder's std source once cross had added `rust-src`, so a rebuild gave different bytes. CI now builds it twice on every change, and `just repro` fails on a binary that names the builder's std source or checkout.

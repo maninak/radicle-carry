@@ -445,13 +445,26 @@ fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<sta
     .context("reading a revision's node stamp")
 }
 
-/// Whether `patch` reads as merged, which heartwood never undoes, as it applies no lifecycle
-/// change to a merged patch. A patch that cannot be read is not.
-pub fn is_merged(repo: &Repository, patch: &PatchId) -> bool {
-    patch::Patches::open(repo, ReadOnly)
-        .ok()
-        .and_then(|patches| patches.get(patch).ok().flatten())
-        .is_some_and(|patch| patch.is_merged())
+/// Whether `user`'s default branch already holds `commit`, so a Merge of it has nothing left
+/// to push. Unlike the patch's merged state, which follows every delegate's branch, this
+/// holds for a patch that waits for another delegate and stops holding when the branch moves
+/// back. A branch that cannot be read holds nothing.
+pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
+    let Ok(branch) = repo.default_branch() else {
+        return false;
+    };
+    let Ok(main) = repo
+        .backend
+        .refname_to_id(&format!("refs/namespaces/{user}/{branch}"))
+    else {
+        return false;
+    };
+    let main = Oid::from(main);
+    main == commit
+        || repo
+            .backend
+            .graph_descendant_of(main.into(), commit.into())
+            .unwrap_or(false)
 }
 
 /// Whether a Merge of `patch` could still be pushed: `false` only when the patch reads as

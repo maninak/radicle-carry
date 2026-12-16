@@ -628,11 +628,11 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every Merge `nid` stamped that storage holds now, of a patch not merged, for `add` to set
-/// aside when it lifts a pause or takes back a removed node, each with whether its patch may
-/// still be open. One on an archived patch is set aside too, since that patch can be opened
-/// again, while a merged patch stays merged and pushes no Merge. A repo that cannot be read
-/// refuses the `add`, because a Merge left out would be pushed.
+/// Every Merge `nid` stamped that storage holds now, of a commit your default branch lacks,
+/// for `add` to set aside when it lifts a pause or takes back a removed node, each with
+/// whether its patch may still be open. One on an archived or merged patch is set aside too,
+/// since that patch can be opened again, while one your branch holds has nothing to push. A
+/// repo that cannot be read refuses the `add`, because a Merge left out would be pushed.
 fn stamped_merges(
     profile: &Profile,
     nid: &NodeId,
@@ -658,7 +658,7 @@ fn stamped_merges(
             .into_iter()
             .filter(|merge| merge.node() == Some(*nid))
         {
-            if carried::is_merged(&repo, &merge.patch) {
+            if carried::is_on_default_branch(&repo, &user, merge.commit) {
                 continue;
             }
             let mut notes = Vec::new();
@@ -866,7 +866,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             println!(
                 "    {}",
                 style.dim(&format!(
-                    "{closed} on patches archived now, in case one opens again"
+                    "{closed} on patches closed now, in case one opens again"
                 ))
             );
         }
