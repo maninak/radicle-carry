@@ -455,7 +455,8 @@ fn repeats(
         let Ok(entry) = repo.load(oid) else {
             continue;
         };
-        if entry.author() == user {
+        // heartwood drops a change whose signature fails, so such a copy repeats nothing
+        if entry.author() == user && entry.valid_signatures() {
             by_tree.entry(entry.revision).or_default().push(oid);
         }
         queue.extend(entry.parents.iter().copied());
@@ -536,9 +537,15 @@ fn plan(
     // Only a tip signed with your Radicle CLI's private key and not yet in your history is a
     // candidate, which git's ancestry and one read of the change tell, so a repo of other
     // peers' changes costs no walk
-    let mut signed: BTreeMap<Oid, cob::Entry> = BTreeMap::new();
+    // Each with the namespaces that hold it, as a node publishes what it stamps only under its
+    // own, which only it can write, and a copy anyone made sits elsewhere
+    let mut signed: BTreeMap<Oid, (cob::Entry, BTreeSet<NodeId>)> = BTreeMap::new();
     for (namespace, tip) in tips {
-        if namespace == user || others.contains(tip) || signed.contains_key(tip) {
+        if namespace == user || others.contains(tip) {
+            continue;
+        }
+        if let Some((_, namespaces)) = signed.get_mut(tip) {
+            namespaces.insert(*namespace);
             continue;
         }
         if own.is_some_and(|own| {
@@ -554,7 +561,7 @@ fn plan(
             continue;
         };
         if entry.author() == user && entry.type_name() == kind.type_name() {
-            signed.insert(*tip, entry);
+            signed.insert(*tip, (entry, BTreeSet::from([*namespace])));
         } else {
             others.insert(*tip);
         }
@@ -568,14 +575,18 @@ fn plan(
     }
     let what = |tip: Oid| format!("{rid}: the change {tip} on {} {object}", kind.noun());
     let mut live: BTreeMap<Oid, NodeId> = BTreeMap::new();
-    for (tip, entry) in &signed {
+    for (tip, (entry, namespaces)) in &signed {
         if own.is_some_and(|own| histories.get(&own).is_some_and(|held| held.contains(tip))) {
             continue;
         }
         match live_node(repo, config, kind, object, *tip, entry) {
-            Ok(nid) => {
+            Ok(nid) if namespaces.contains(&nid) => {
                 live.insert(*tip, nid);
             }
+            Ok(nid) => skipped.push(format!(
+                "{} is not copied: node {nid} stamped it, and it is not in that node's own namespace, which only that node can write",
+                what(*tip)
+            )),
             Err(why) => skipped.push(format!("{} is not copied: {why}", what(*tip))),
         }
     }
@@ -594,7 +605,17 @@ fn plan(
         .and_then(|own| histories.get(&own))
         .cloned()
         .unwrap_or_default();
-    let twins = repeats(repo, user, tips.iter().map(|(_, tip)| *tip));
+    // Only your namespace and the live nodes' own are read, so a copy in anyone else's holds
+    // nothing back
+    let twins = repeats(
+        repo,
+        user,
+        tips.iter()
+            .filter(|(namespace, _)| {
+                namespace == user || config.standing(namespace) == Standing::Live
+            })
+            .map(|(_, tip)| *tip),
+    );
     let subject = format!(
         "{} {} \"{}\"",
         match kind {
@@ -623,7 +644,7 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} repeats your change {twin}, the same signed content under other parents, which anyone holding it can write. If you made the same change twice from a node you added, your next change to this {noun} from the Radicle CLI takes it in. If you did not, heartwood on this node applies it all the same, so undo what it did from the Radicle CLI"
+                "the change {change} has the same signed content as your change {twin} under other parents. If you did the same thing twice from a node you added, such as a reaction added, taken back and added again, your next change to this {noun} from the Radicle CLI takes it in, and copying on this {noun} goes on. If you did not, a node you added built on a copy someone else made of one of them, which heartwood on this node applies as yours all the same, so undo what it did from the Radicle CLI"
             );
             held.push(Held {
                 subject: subject.clone(),
@@ -1449,7 +1470,8 @@ mod tests {
 
     /// Neither a change's signature nor its stamp covers its parents, so anyone can commit the
     /// live phone's change again on top of the reported tablet's. That tip carries the phone's
-    /// stamp, and is still not copied.
+    /// stamp, and is still not copied, even in the phone's own namespace, as when the phone
+    /// built on it.
     #[test]
     fn a_live_change_committed_again_on_a_reported_one_is_not_copied() {
         let (_dir, repo, issue, _, phone, tablet) = diverged(7);
@@ -1475,7 +1497,7 @@ mod tests {
                 .expect("deleted");
         }
         repo.backend
-            .reference(&issue_ref(&public(5), issue), graft.into(), true, "test")
+            .reference(&issue_ref(&public(8), issue), graft.into(), true, "test")
             .expect("the ref");
         let config = reported_tablet(config(Standing::Live, 8));
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
@@ -1491,8 +1513,9 @@ mod tests {
 
     /// Anyone can commit a live phone's old change again with other parents, and it still
     /// verifies, as neither signature covers parents. Over your newer change it would apply as
-    /// your newest action, and over the root it would make a join on every pass. Neither is
-    /// copied, and status lists it.
+    /// your newest action, and over the root it would make a join on every pass. In a
+    /// stranger's namespace it is no candidate and holds nothing back, and in the phone's own,
+    /// as when the phone built on it, it is held and status lists it.
     #[test]
     fn a_change_committed_again_under_other_parents_is_not_copied() {
         let (_dir, repo) = storage();
@@ -1500,17 +1523,24 @@ mod tests {
         let phone = stamped(&repo, issue, comment, 8);
         let user = radicle::crypto::SigningKey::from(key(7));
         let mut issues = issue::Cache::no_cache(&repo, &user).expect("issues");
-        repo.backend
-            .reference(&issue_ref(&public(7), issue), phone.into(), true, "test")
-            .expect("the ref");
+        let set = |namespace: u8, tip: Oid| {
+            repo.backend
+                .reference(
+                    &issue_ref(&public(namespace), issue),
+                    tip.into(),
+                    true,
+                    "test",
+                )
+                .expect("the ref");
+        };
+        set(7, phone);
+        set(8, phone);
         let laptop = issues
             .get_mut(&ObjectId::from(issue))
             .expect("the issue")
             .comment("from the laptop", issue, [])
             .expect("a comment");
-        repo.backend
-            .reference(&issue_ref(&public(7), issue), laptop.into(), true, "test")
-            .expect("the ref");
+        set(7, laptop);
         let odb = repo.backend.odb().expect("odb");
         let bytes = String::from_utf8(odb.read(phone.into()).expect("the change").data().to_vec())
             .expect("utf-8");
@@ -1522,26 +1552,58 @@ mod tests {
         // The same parent with another time is another commit over the root
         let over_root = bytes.replacen("committer ", "committer x", 1);
         let config = config(Standing::Live, 8);
+        let mut grafts = Vec::new();
         for graft in [over_laptop, over_root] {
             let graft: Oid = odb
                 .write(raw::ObjectType::Commit, graft.as_bytes())
                 .expect("a commit")
                 .into();
             assert_ne!(graft, phone);
-            repo.backend
-                .reference(&issue_ref(&public(5), issue), graft.into(), true, "test")
-                .expect("the ref");
+            grafts.push(graft);
+            set(8, phone);
+            set(5, graft);
+            let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+            assert_eq!(read.copies, Vec::new(), "{:?}", read.skipped);
+            assert_eq!(read.held, Vec::new());
+            assert!(
+                read.skipped.iter().any(
+                    |line| line.contains(&format!("{graft}")) && line.contains("own namespace")
+                ),
+                "{:?}",
+                read.skipped
+            );
+            set(8, graft);
             let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
             assert_eq!(read.copies, Vec::new(), "{:?}", read.skipped);
             assert!(
                 read.skipped
                     .iter()
-                    .any(|line| line.contains(&format!("repeats your change {phone}"))),
+                    .any(|line| line.contains("same signed content")
+                        && line.contains(&phone.to_string())),
                 "{:?}",
                 read.skipped
             );
             assert_eq!(read.held.len(), 1, "{:?}", read.held);
         }
+        // The phone's next change copies while a stranger's copy sits beside it
+        repo.backend
+            .find_reference(&issue_ref(&public(5), issue))
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        set(8, phone);
+        let next = issues
+            .get_mut(&ObjectId::from(issue))
+            .expect("the issue")
+            .comment("again from the phone", issue, [])
+            .expect("a comment");
+        let next = stamped(&repo, issue, next, 8);
+        set(7, laptop);
+        set(8, next);
+        set(5, grafts[0]);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.held, Vec::new());
+        assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
+        assert_eq!(read.copies[0].step, Step::Forward(next));
     }
 
     /// A live node can redact or edit only what it made itself. Its redaction or edit of the
@@ -1689,7 +1751,7 @@ mod tests {
                 .expect("deleted");
         }
         repo.backend
-            .reference(&issue_ref(&public(5), issue), graft.into(), true, "test")
+            .reference(&issue_ref(&public(8), issue), graft.into(), true, "test")
             .expect("the ref");
         // The tablet is live too, so the change of another kind is all that refuses the tip
         let mut config = config(Standing::Live, 8);
