@@ -445,6 +445,15 @@ fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<sta
     .context("reading a revision's node stamp")
 }
 
+/// Whether `patch` reads as merged, which heartwood never undoes, as it applies no lifecycle
+/// change to a merged patch. A patch that cannot be read is not.
+pub fn is_merged(repo: &Repository, patch: &PatchId) -> bool {
+    patch::Patches::open(repo, ReadOnly)
+        .ok()
+        .and_then(|patches| patches.get(patch).ok().flatten())
+        .is_some_and(|patch| patch.is_merged())
+}
+
 /// Whether a Merge of `patch` could still be pushed: `false` only when the patch reads as
 /// merged or archived. A patch that cannot be read says yes, with why in `notes`, because a
 /// ref under it that is no commit, which any peer can publish, fails heartwood's read of the

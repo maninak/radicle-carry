@@ -628,10 +628,11 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every Merge `nid` stamped that storage holds now, for `add` to set aside when it lifts a
-/// pause or takes back a removed node, each with whether its patch may still be open. One on a
-/// merged or archived patch is set aside too, since an archived patch can be opened again. A
-/// repo that cannot be read refuses the `add`, because a Merge left out would be pushed.
+/// Every Merge `nid` stamped that storage holds now, of a patch not merged, for `add` to set
+/// aside when it lifts a pause or takes back a removed node, each with whether its patch may
+/// still be open. One on an archived patch is set aside too, since that patch can be opened
+/// again, while a merged patch stays merged and pushes no Merge. A repo that cannot be read
+/// refuses the `add`, because a Merge left out would be pushed.
 fn stamped_merges(
     profile: &Profile,
     nid: &NodeId,
@@ -657,6 +658,9 @@ fn stamped_merges(
             .into_iter()
             .filter(|merge| merge.node() == Some(*nid))
         {
+            if carried::is_merged(&repo, &merge.patch) {
+                continue;
+            }
             let mut notes = Vec::new();
             let may_be_open = carried::may_be_open(&repo, &merge.patch, &mut notes);
             found.push((rid, merge, may_be_open));
@@ -845,7 +849,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             ))
         );
         // Only the ones that can be pushed now are listed, as a node paused for long may have
-        // merged many patches since closed
+        // merged on many patches since archived
         let mut closed = 0;
         for (rid, merge, may_be_open) in &set_aside {
             if !may_be_open {
@@ -862,7 +866,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             println!(
                 "    {}",
                 style.dim(&format!(
-                    "{closed} on patches merged or archived now, in case one opens again"
+                    "{closed} on patches archived now, in case one opens again"
                 ))
             );
         }
