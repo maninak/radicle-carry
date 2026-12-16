@@ -162,9 +162,9 @@ struct Service {
     copy_failed: BTreeSet<RepoId>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
-    /// Tips the copy step held back as they redact or edit what their node did not make, or
-    /// repeat a change of yours, by repo, as its last read of that repo found them. `status`
-    /// shows each as a problem.
+    /// Tips the copy step held back as they redact or edit your work their node did not make,
+    /// or repeat a change of yours, by repo, as its last read of that repo found them.
+    /// `status` shows each as a problem.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
 }
 

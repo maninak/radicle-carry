@@ -459,12 +459,12 @@ pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) ->
     else {
         return false;
     };
-    holds(repo, main.into(), commit)
+    branch_holds(repo, main.into(), commit)
 }
 
 /// Whether the branch at `main` holds `commit`, as its tip or an ancestor. A graph that
 /// cannot be walked holds nothing.
-pub fn holds(repo: &Repository, main: Oid, commit: Oid) -> bool {
+pub fn branch_holds(repo: &Repository, main: Oid, commit: Oid) -> bool {
     main == commit
         || repo
             .backend

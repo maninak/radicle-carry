@@ -85,14 +85,14 @@ pub struct Read {
     pub copies: Vec<Copy>,
     /// Tips not copied, each with why.
     pub skipped: Vec<String>,
-    /// Tips held back as they redact or edit what their node did not make or repeat a change
-    /// of yours, which `rad carry status` shows, as one may be a lost node erasing your work
-    /// or anyone replaying it.
+    /// Tips held back as they redact or edit your work their node did not make or repeat a
+    /// change of yours, which `rad carry status` shows, as one may be a lost node erasing your
+    /// work or anyone replaying it.
     pub held: Vec<Held>,
 }
 
-/// A tip held back as it redacts or edits what its node did not make, or repeats a change of
-/// yours.
+/// A tip held back as it redacts or edits your work its node did not make, or repeats a
+/// change of yours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
@@ -237,7 +237,7 @@ fn holds_unpushed_merge(
         };
         op.actions.iter().any(|action| match action {
             patch::Action::Merge { commit, .. } => {
-                !main.is_some_and(|main| carried::holds(repo, main, *commit))
+                !main.is_some_and(|main| carried::branch_holds(repo, main, *commit))
             }
             _ => false,
         })
@@ -266,6 +266,8 @@ fn stamp_of(
 enum Rewrite {
     Redact,
     Edit,
+    /// The title of an issue, or the title or target branch of a patch
+    Title,
 }
 
 /// The title, comments, revisions and reviews `entry` redacts or edits, each by the change
@@ -280,7 +282,7 @@ fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Re
                 issue::Action::CommentRedact { id } => Some((id, Rewrite::Redact)),
                 issue::Action::CommentEdit { id, .. } => Some((id, Rewrite::Edit)),
                 // A title belongs to whoever opened the object
-                issue::Action::Edit { .. } => Some((object, Rewrite::Edit)),
+                issue::Action::Edit { .. } => Some((object, Rewrite::Title)),
                 _ => None,
             })
             .collect(),
@@ -299,7 +301,7 @@ fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Re
                 | patch::Action::ReviewCommentRedact { comment, .. } => {
                     Some((comment, Rewrite::Redact))
                 }
-                patch::Action::Edit { .. } => Some((object, Rewrite::Edit)),
+                patch::Action::Edit { .. } => Some((object, Rewrite::Title)),
                 patch::Action::RevisionEdit { revision, .. } => {
                     Some((revision.into_inner(), Rewrite::Edit))
                 }
@@ -316,11 +318,11 @@ fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Re
     })
 }
 
-/// Why a change of yours in `added` that a node stamped redacts or edits a change that node
-/// did not stamp itself, if one does. A copied redaction or edit of your own work is published
-/// as yours and nothing copied later can bring that text back, so a node redacts or edits only
-/// what it made.
-fn rewrites_what_its_node_did_not_make(
+/// Why a change of yours in `added` that a node stamped redacts or edits a change of yours
+/// that node did not stamp itself, if one does. A copied redaction or edit of your own work is
+/// published as yours and nothing copied later can bring that text back, so a node redacts or
+/// edits only your work that it made. What others wrote it may change as any delegate may.
+fn rewrites_your_work_its_node_did_not_make(
     repo: &Repository,
     user: &PublicKey,
     kind: Kind,
@@ -368,8 +370,18 @@ fn rewrites_what_its_node_did_not_make(
                         Rewrite::Redact => format!(
                             "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
                         ),
+                        Rewrite::Title => {
+                            let title = match kind {
+                                Kind::Issue => "title",
+                                Kind::Patch => "title or target branch",
+                            };
+                            format!(
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the {title} back, then report {name}"
+                            )
+                        }
+                        // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the title of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the title back, then report {name}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the description back, then report {name}"
                         ),
                         Rewrite::Edit => format!(
                             "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
@@ -658,7 +670,7 @@ fn plan(
             });
             Some(why)
         } else if let Some((why, is_redaction)) =
-            rewrites_what_its_node_did_not_make(repo, user, kind, object, config, &added)
+            rewrites_your_work_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
             if is_redaction {
                 held.push(Held {
@@ -1612,11 +1624,11 @@ mod tests {
         assert_eq!(read.copies[0].step, Step::Forward(next));
     }
 
-    /// A live node can redact or edit only what it made itself. Its redaction or edit of the
-    /// laptop's comment is held, since nothing copied can bring that text back, and its
-    /// redaction of its own comment is copied.
+    /// A live node can redact or edit only your work that it made itself. Its redaction or
+    /// edit of the laptop's comment is held, since nothing copied can bring that text back,
+    /// and its redaction of its own comment is copied.
     #[test]
-    fn a_redaction_or_edit_of_a_change_another_node_made_is_not_copied() {
+    fn a_redaction_or_edit_of_your_work_another_node_made_is_not_copied() {
         let (_dir, repo) = storage();
         let (issue, laptop) = issue_with_comment(&repo);
         let id = ObjectId::from(issue);
@@ -1661,13 +1673,17 @@ mod tests {
             .find_reference(&phones)
             .and_then(|mut reference| reference.delete())
             .expect("deleted");
-        // The laptop opened the issue and wrote the comment, so the phone may retitle neither
-        for target in [laptop, issue] {
+        // The laptop opened the issue and wrote the comment, so the phone may edit neither
+        for (case, expected) in [
+            (0, format!("edits the comment, revision or review {laptop}")),
+            (1, "edits the title of this issue".to_owned()),
+            (2, "edits the description of this issue".to_owned()),
+        ] {
             let mut opened = issues.get_mut(&id).expect("the issue");
-            let edit = if target == issue {
-                opened.edit(cob::Title::new("retitled").expect("a title"))
-            } else {
-                opened.edit_comment(laptop, "rewritten", [])
+            let edit = match case {
+                0 => opened.edit_comment(laptop, "rewritten", []),
+                1 => opened.edit(cob::Title::new("retitled").expect("a title")),
+                _ => opened.edit_description("rewritten", []),
             }
             .expect("edited");
             let edit = stamped(&repo, issue, edit, 8);
@@ -1676,13 +1692,7 @@ mod tests {
             let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
             assert_eq!(read.copies, Vec::new());
             assert!(
-                read.skipped
-                    .iter()
-                    .any(|line| line.contains(&if target == issue {
-                        "edits the title of this issue".to_owned()
-                    } else {
-                        format!("edits the comment, revision or review {target}")
-                    })),
+                read.skipped.iter().any(|line| line.contains(&expected)),
                 "{:?}",
                 read.skipped
             );
