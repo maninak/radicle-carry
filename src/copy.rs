@@ -84,6 +84,17 @@ pub struct Read {
     pub copies: Vec<Copy>,
     /// Tips not copied, each with why.
     pub skipped: Vec<String>,
+    /// Tips held back as they redact what their node did not make, which `rad carry status`
+    /// shows, as one may be a lost node erasing your work.
+    pub held: Vec<Held>,
+}
+
+/// A tip held back as it redacts what its node did not make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// Which object, such as `Issue "Crash on start"`.
+    pub subject: String,
+    pub why: String,
 }
 
 /// What your ref of one object needs, from the tips of live nodes it lacks. `holds(a, b)` says
@@ -146,10 +157,12 @@ fn refs(repo: &Repository, kind: Kind) -> Result<BTreeMap<Oid, Vec<(NodeId, Oid)
     Ok(refs)
 }
 
-/// The changes of `kind` reachable from `tip`, `tip` among them, following change parents and
-/// never the commits a change only refers to. A change that does not load ends its branch and is
-/// kept, so `ancestor_not_live` refuses a tip over it, since what is under it cannot be judged.
-fn history(repo: &Repository, kind: Kind, tip: Oid) -> HashSet<Oid> {
+/// The changes reachable from `tip`, `tip` among them, following change parents and never the
+/// commits a change only refers to. Every change that loads is walked whatever object it
+/// names, as heartwood walks it, and `ancestor_not_live` refuses one of another kind. A change
+/// that does not load ends its branch and is kept, so `ancestor_not_live` refuses a tip over
+/// it, since what is under it cannot be judged.
+fn history(repo: &Repository, tip: Oid) -> HashSet<Oid> {
     let mut seen = HashSet::new();
     let mut queue = vec![tip];
     while let Some(oid) = queue.pop() {
@@ -160,9 +173,6 @@ fn history(repo: &Repository, kind: Kind, tip: Oid) -> HashSet<Oid> {
             seen.insert(oid);
             continue;
         };
-        if entry.type_name() != kind.type_name() {
-            continue;
-        }
         seen.insert(oid);
         queue.extend(entry.parents.iter().copied());
     }
@@ -287,8 +297,9 @@ fn redacts_what_its_node_did_not_make(
     user: &PublicKey,
     kind: Kind,
     object: Oid,
+    config: &Config,
     added: &[Oid],
-) -> Option<String> {
+) -> Option<(String, bool)> {
     added.iter().find_map(|change| {
         // A change that cannot be read, or that no live node stamped, is refused before this
         let entry = repo.load(*change).ok()?;
@@ -299,9 +310,13 @@ fn redacts_what_its_node_did_not_make(
             return None;
         };
         let Some(targets) = redacted(kind, &entry) else {
-            return Some(format!(
-                "the change {change} of yours under it cannot be read as a {} change",
-                kind.noun()
+            // Not known to be a redaction, so only logged, as any change that cannot be read
+            return Some((
+                format!(
+                    "the change {change} cannot be read as a {} change",
+                    kind.noun()
+                ),
+                false,
             ));
         };
         targets.into_iter().find_map(|target| {
@@ -312,9 +327,15 @@ fn redacts_what_its_node_did_not_make(
                 )
             });
             (!made_by_node).then(|| {
-                format!(
-                    "the change {change} redacts the change {target}, which node {nid} did not make itself. Report that node if you did not mean this, as your next change to this {} from the Radicle CLI takes the redaction in",
-                    kind.noun()
+                let name = config
+                    .name_of(&nid)
+                    .map_or_else(|| format!("node {nid}"), str::to_owned);
+                let noun = kind.noun();
+                (
+                    format!(
+                        "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
+                    ),
+                    true,
                 )
             })
         })
@@ -366,6 +387,11 @@ fn ancestor_not_live(
             let Ok(entry) = repo.load(*change) else {
                 return Some(format!("the change {change} under it cannot be read"));
             };
+            if entry.type_name() != kind.type_name() {
+                return Some(format!(
+                    "the change {change} under it belongs to another kind of object"
+                ));
+            }
             if entry.author() != user {
                 return None;
             }
@@ -408,6 +434,7 @@ pub fn read(
                 is_delegate,
                 others,
                 &mut read.skipped,
+                &mut read.held,
             ) {
                 read.copies.push(copy);
             }
@@ -428,6 +455,7 @@ fn plan(
     is_delegate: bool,
     others: &mut HashSet<Oid>,
     skipped: &mut Vec<String>,
+    held: &mut Vec<Held>,
 ) -> Option<Copy> {
     let rid = repo.id;
     let own = tips
@@ -465,7 +493,7 @@ fn plan(
     }
     let mut histories: BTreeMap<Oid, HashSet<Oid>> = BTreeMap::new();
     if let Some(own) = own {
-        histories.insert(own, history(repo, kind, own));
+        histories.insert(own, history(repo, own));
     }
     let what = |tip: Oid| format!("{rid}: the change {tip} on {} {object}", kind.noun());
     let mut live: BTreeMap<Oid, NodeId> = BTreeMap::new();
@@ -497,7 +525,7 @@ fn plan(
         .unwrap_or_default();
     let mut copied = Vec::new();
     for (tip, nid) in &live {
-        let tip_history = history(repo, kind, *tip);
+        let tip_history = history(repo, *tip);
         let mut added: Vec<Oid> = tip_history.difference(&own_history).copied().collect();
         // Sorted, so the change a skipped line names is the same on every pass
         added.sort();
@@ -508,9 +536,23 @@ fn plan(
         } else if let Some(why) = ancestor_not_live(repo, user, config, kind, object, *tip, &added)
         {
             Some(why)
-        } else if let Some(why) =
-            redacts_what_its_node_did_not_make(repo, user, kind, object, &added)
+        } else if let Some((why, is_redaction)) =
+            redacts_what_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
+            if is_redaction {
+                held.push(Held {
+                    subject: format!(
+                        "{} {} \"{}\"",
+                        match kind {
+                            Kind::Issue => "Issue",
+                            Kind::Patch => "Patch",
+                        },
+                        &object.to_string()[..7],
+                        evaluated.title
+                    ),
+                    why: why.clone(),
+                });
+            }
             Some(why)
         } else if kind == Kind::Patch
             && holds_unpushed_merge(repo, user, added.iter().copied(), main)
@@ -1393,9 +1435,17 @@ mod tests {
         assert!(
             read.skipped
                 .iter()
-                .any(|line| line.contains(&format!("redacts the change {laptop}"))),
+                .any(|line| line
+                    .contains(&format!("deletes the comment, revision or review {laptop}"))),
             "{:?}",
             read.skipped
+        );
+        assert_eq!(
+            read.held
+                .iter()
+                .map(|held| held.subject.clone())
+                .collect::<Vec<_>>(),
+            vec![format!("Issue {} \"an issue\"", &issue.to_string()[..7])]
         );
 
         repo.backend
@@ -1419,8 +1469,78 @@ mod tests {
         set(&phones, redaction);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.skipped, Vec::<String>::new());
+        assert_eq!(read.held, Vec::new());
         assert_eq!(read.copies.len(), 1);
         assert_eq!(read.copies[0].step, Step::Forward(redaction));
+    }
+
+    /// heartwood walks every parent of a change whatever object it names, so a change of
+    /// another kind under a live node's tip hides nothing: the reported tablet's change under
+    /// it still holds the tip back.
+    #[test]
+    fn a_change_of_another_kind_under_a_tip_hides_nothing_under_it() {
+        let (_dir, repo, issue, _, phone, tablet) = diverged(7);
+        repo.backend
+            .reference(&issue_ref(&public(7), issue), issue.into(), true, "test")
+            .expect("the ref");
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let identity = repo.identity_head().expect("the identity");
+        let other = repo
+            .backend
+            .store(
+                Some(identity),
+                Vec::new(),
+                &user,
+                cob::change::Template {
+                    type_name: patch::TYPENAME.clone(),
+                    tips: vec![tablet],
+                    message: "another kind".to_owned(),
+                    embeds: Vec::new(),
+                    contents: cob::Contents::new(
+                        cob::store::encoding::encode(issue::Action::Label {
+                            labels: Default::default(),
+                        })
+                        .expect("json"),
+                    ),
+                },
+            )
+            .expect("a change")
+            .id;
+        let odb = repo.backend.odb().expect("odb");
+        let bytes = odb.read(phone.into()).expect("the change").data().to_vec();
+        let bytes = String::from_utf8(bytes).expect("utf-8").replacen(
+            &format!("parent {issue}\n"),
+            &format!("parent {issue}\nparent {other}\n"),
+            1,
+        );
+        let graft: Oid = odb
+            .write(raw::ObjectType::Commit, bytes.as_bytes())
+            .expect("a commit")
+            .into();
+        for namespace in [public(8), public(6)] {
+            repo.backend
+                .find_reference(&issue_ref(&namespace, issue))
+                .and_then(|mut reference| reference.delete())
+                .expect("deleted");
+        }
+        repo.backend
+            .reference(&issue_ref(&public(5), issue), graft.into(), true, "test")
+            .expect("the ref");
+        // The tablet is live too, so the change of another kind is all that refuses the tip
+        let mut config = config(Standing::Live, 8);
+        let mut tablet = config.carriers[0].clone();
+        tablet.nid = public(6);
+        tablet.name = "tablet".to_owned();
+        config.carriers.push(tablet);
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert!(
+            read.skipped.iter().any(|line| line.contains(&format!(
+                "the change {other} under it belongs to another kind of object"
+            ))),
+            "{:?}",
+            read.skipped
+        );
     }
 
     /// A change this node cannot read under a live node's tip cannot be judged, so the tip is not

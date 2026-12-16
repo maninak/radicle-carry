@@ -590,8 +590,22 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
         let unit = service::unit_from_env();
         let fetch = || Some(view::rad_command(unit, &format!("sync --fetch {rid}")));
         let (reason, fix) = match node::fetch(&mut node, profile, rid) {
-            Ok(node::Fetched::Reached { .. }) => continue,
-            Ok(node::Fetched::Unpublished) if run::is_only_users(profile, rid, &user) => continue,
+            Ok(node::Fetched::Reached) => continue,
+            // That Merge may sit only at a preferred seed, which no plain fetch reaches
+            Ok(node::Fetched::Missed { seeds }) => {
+                return Err(Failure::Refused(Refusal::new(format!(
+                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't take it back yet. Run this again once {} answers. If one no longer keeps this repository, take it out of preferredSeeds in {} first",
+                    if seeds.len() == 1 {
+                        "seed was"
+                    } else {
+                        "seeds were"
+                    },
+                    run::seed_whys(&seeds),
+                    if seeds.len() == 1 { "it" } else { "each" },
+                    run::preferred_config(unit),
+                ))));
+            }
+            // The node it takes back could have put one on a seed this node never heard of.
             // Its reason names both ways out, since a plain fetch asks no seed
             Ok(node::Fetched::Unpublished) => (run::no_seed_known(unit, rid), None),
             Ok(node::Fetched::NoNode { asked: 0, .. }) => {
@@ -1327,6 +1341,7 @@ fn print_allowing(
     shown: &str,
 ) -> bool {
     let dir = rad_home_from_env().ok().map(|home| config::dir(&home));
+    let unit = service::unit_from_env();
     let found = profile
         .as_ref()
         .map_err(Clone::clone)
@@ -1347,22 +1362,45 @@ fn print_allowing(
             println!(
                 "{} {}",
                 style.warn_mark(),
-                style.bold(&format!("Couldn't list the private repositories whose identity lets {shown} read them ({err}). Run rad carry report again to list them once that is fixed."))
+                style.bold(&format!(
+                    "Couldn't list the private repositories whose identity lets {shown} read them ({err}). Run {} again to list them once that is fixed.",
+                    view::carry_command(unit, &format!("report {nid}"))
+                ))
             );
             return true;
         }
     };
-    println!(
-        "{} {}",
-        style.warn_mark(),
-        style.bold(&format!(
-            "These private repositories still let {shown} read them, because their identity allows it:"
-        ))
-    );
-    for entry in &found {
-        match entry {
-            Allowing::Yes(rid) => println!("    {}", style.bold(&disallow_command(*rid, nid))),
-            Allowing::Unread(rid, err) => {
+    let (yes, unread): (Vec<_>, Vec<_>) = found
+        .iter()
+        .partition(|entry| matches!(entry, Allowing::Yes(_)));
+    if !yes.is_empty() {
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!(
+                "These private repositories still let {shown} read them, because their identity allows it:"
+            ))
+        );
+        for entry in &yes {
+            if let Allowing::Yes(rid) = entry {
+                println!("    {}", style.bold(&disallow_command(unit, *rid, nid)));
+            }
+        }
+        println!(
+            "  {}",
+            style.dim("Run each command to stop it reading that repository. Only a delegate can, and where a repository needs more than one delegate, the others must accept the change too.")
+        );
+    }
+    if !unread.is_empty() {
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!(
+                "Couldn't read who may read these repositories, so they may still let {shown} read them:"
+            ))
+        );
+        for entry in &unread {
+            if let Allowing::Unread(rid, err) = entry {
                 if let Some(dir) = &dir {
                     state::record(
                         dir,
@@ -1372,28 +1410,39 @@ fn print_allowing(
                 }
                 println!(
                     "    {}  {}",
-                    style.bold(&rid.to_string()),
-                    format_args!(
-                        "Couldn't read its identity ({err}), so check by hand whether it lets {shown} read it"
-                    )
+                    style.bold(&view::rad_command(
+                        unit,
+                        &format!("inspect {rid} --identity")
+                    )),
+                    style.dim(&format!("({err})"))
                 );
             }
         }
+        println!(
+            "  {}",
+            style.dim(&format!(
+                "Run each command and look for {} in what it lists as allowed.",
+                radicle::identity::Did::from(*nid)
+            ))
+        );
     }
-    println!(
-        "  {}",
-        style.dim("Run each command to stop it reading that repository. Only a delegate can, and where a repository needs more than one delegate, the others must accept the change too.")
-    );
     true
 }
 
 /// The command that takes `nid` off the allow list of `rid` and announces it. Printed for the
 /// user to run, never run here, since it changes who may read the repository.
-fn disallow_command(rid: RepoId, nid: &NodeId) -> String {
+fn disallow_command(unit: service::Unit, rid: RepoId, nid: &NodeId) -> String {
     format!(
-        "rad id update --repo {rid} --disallow {} --title \"Stop node {} reading this repo\" && rad sync --announce {rid}",
-        radicle::identity::Did::from(*nid),
-        short(nid)
+        "{} && {}",
+        view::rad_command(
+            unit,
+            &format!(
+                "id update --repo {rid} --disallow {} --title \"Stop node {} reading this repo\"",
+                radicle::identity::Did::from(*nid),
+                short(nid)
+            )
+        ),
+        view::rad_command(unit, &format!("sync --announce {rid}"))
     )
 }
 
@@ -1794,14 +1843,11 @@ mod tests {
             allowing(&storage, &stolen).expect("read"),
             vec![Allowing::Yes(made[0])]
         );
-        assert_eq!(
-            disallow_command(made[0], &stolen),
-            format!(
-                "rad id update --repo {} --disallow did:key:{stolen} --title \"Stop node {} reading this repo\" && rad sync --announce {}",
-                made[0],
-                &stolen.to_string()[stolen.to_string().len() - 8..],
-                made[0]
-            )
+        let command = disallow_command(service::Unit::AtLogin, made[0], &stolen);
+        assert!(
+            command.contains(&format!("--repo {} --disallow did:key:{stolen} ", made[0]))
+                && command.ends_with(&format!(" && rad sync --announce {}", made[0])),
+            "{command}"
         );
     }
 }

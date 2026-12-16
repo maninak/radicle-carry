@@ -435,16 +435,22 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
+        // A held redaction waits for the user like a held merge, and is no error
+        let is_held = problem.message == state::HELD_REDACTION;
         let row = Row {
             repo: repo_of(&problem.rid, &problem.said),
-            mark: Mark::Fail,
+            mark: if is_held { Mark::Warn } else { Mark::Fail },
             text: row_text(&problem.message, &problem.said, "", None, now),
             is_dim: false,
             notes: vec![problem.rid.clone()],
             fix: None,
         };
         let key = format!("{}\t{}\t{}", row.repo, problem.rid, problem.message);
-        sections.went_wrong.push((key, row));
+        if is_held {
+            sections.waiting.push((key, row));
+        } else {
+            sections.went_wrong.push((key, row));
+        }
     }
     for list in [
         &mut sections.waiting,
@@ -722,7 +728,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         &mut lines,
         style,
         "Errors",
-        Some("Each stays until the next clean push in that repository."),
+        Some("A push that went wrong stays until the next clean push in that repository."),
         &sections.went_wrong,
         width,
     );

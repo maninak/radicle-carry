@@ -162,6 +162,9 @@ struct Service {
     copy_failed: BTreeSet<RepoId>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
+    /// Tips the copy step held back as they redact what their node did not make, by repo, as
+    /// its last read of that repo found them. `status` shows each as a problem.
+    copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
 }
 
 /// Runs the service until the node's event thread stops.
@@ -181,7 +184,12 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         config_seen: None,
         tick: Instant::now() + state::HEARTBEAT,
         tracked: BTreeMap::new(),
-        problems: last.problems,
+        // A held redaction is read again by the copy step, never kept from a run before
+        problems: last
+            .problems
+            .into_iter()
+            .filter(|problem| problem.message != state::HELD_REDACTION)
+            .collect(),
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
         sweep_retry: None,
@@ -190,6 +198,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         logged: BTreeSet::new(),
         copy_failed: BTreeSet::new(),
         not_yours: std::collections::HashSet::new(),
+        copy_held: BTreeMap::new(),
     };
     state::log(&service.dir, Level::Info, "rad carry started");
     // Said once at start and as an error, so a key the service cannot use (a wrong passphrase
@@ -565,7 +574,14 @@ impl Service {
         let unit = self.unit;
         let carriers = match config::load(&self.dir) {
             Ok(config) if config.carriers.is_empty() => Carriers::None,
-            Ok(_) | Err(_) => Carriers::Some,
+            Ok(_) => Carriers::Some,
+            Err(err) => {
+                self.log_once(
+                    Level::Error,
+                    format!("Couldn't read your carriers ({err}), so a repository no seed of which is known counts as unread"),
+                );
+                Carriers::Some
+            }
         };
         let mut unpublished = Vec::new();
         let mut seeds: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1173,6 +1189,7 @@ impl Service {
             Ok(Seeding::Seeded(_)) => {}
             Ok(Seeding::NotSeeded) => {
                 self.copy_failed.remove(&rid);
+                self.copy_held.remove(&rid);
                 return;
             }
             Err(err) => {
@@ -1300,6 +1317,11 @@ impl Service {
             Ok(read) => {
                 for line in read.skipped {
                     self.log_once(Level::Info, line);
+                }
+                if read.held.is_empty() {
+                    self.copy_held.remove(&rid);
+                } else {
+                    self.copy_held.insert(rid, read.held);
                 }
                 Some(read.copies)
             }
@@ -1440,9 +1462,15 @@ impl Service {
         // A fetch that reached no node leaves the storage view as it was, so the rule's
         // `no-fetch` wait decides, and the reason it failed goes with it
         let (fetch, fetch_error) = match node::fetch(&mut node, &self.profile, rid) {
-            Ok(Fetched::Reached { .. }) => (Fetch::Reached(Vec::new()), None),
+            // A stop request may sit only at a preferred seed, so the push waits for each
+            Ok(Fetched::Missed { seeds }) => {
+                (Fetch::NoNode, Some(preferred_unread(self.unit, &seeds)))
+            }
+            Ok(Fetched::Reached) => (Fetch::Reached(Vec::new()), None),
             Ok(Fetched::Unpublished) => (Fetch::NoNode, Some("no seed has it".to_owned())),
-            Ok(Fetched::NoNode { asked, last_error }) => (
+            Ok(Fetched::NoNode {
+                asked, last_error, ..
+            }) => (
                 Fetch::NoNode,
                 Some(last_error.unwrap_or_else(|| format!("{asked} connected seeds"))),
             ),
@@ -1632,7 +1660,23 @@ impl Service {
             &state::Status {
                 updated: state::now(),
                 is_node_running: self.is_node_running,
-                problems: self.problems.clone(),
+                problems: self
+                    .problems
+                    .iter()
+                    .cloned()
+                    .chain(self.copy_held.iter().flat_map(|(rid, held)| {
+                        held.iter().map(|held| Problem {
+                            rid: rid.to_string(),
+                            message: state::HELD_REDACTION.to_owned(),
+                            said: state::Said {
+                                subject: Some(held.subject.clone()),
+                                detail: Some(held.why.clone()),
+                                is_user_needed: true,
+                                ..state::Said::default()
+                            },
+                        })
+                    }))
+                    .collect(),
                 merges,
                 first_seen: self.first_seen.clone(),
                 sweep: self.sweep.clone(),
@@ -1838,10 +1882,56 @@ fn stored_requests(
 /// both ways out, because a plain `rad sync --fetch` asks no seed.
 pub fn no_seed_known(unit: Unit, rid: RepoId) -> String {
     format!(
-        "no seed of it is known, so fetch it from one you know with `{}` or stop seeding it with `{}`",
+        "no seed of it is known, so a stop request on a seed this node never heard of cannot be read. If it is on a seed, fetch it with `{}`. If it is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
         view::rad_command(unit, &format!("sync --fetch --seed <NID> {rid}")),
         view::rad_command(unit, &format!("unseed {rid}")),
+        view::rad_command(unit, &format!("seed {rid}")),
     )
+}
+
+/// Why a repo counts as unread while preferred seeds that seed it did not answer, with the
+/// way out. The node keeps reconnecting to preferred seeds, but one that is gone or no longer
+/// keeps the repo stays listed for good, so only the user can end the wait. `missed` is not
+/// empty.
+pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
+    let restart = match unit {
+        Unit::Missing => "restart rad carry".to_owned(),
+        _ => format!(
+            "restart rad carry with `{}`",
+            view::service_fix(unit, false).command
+        ),
+    };
+    let way_out = format!(
+        "Your node connects to its preferred seeds again by itself, and this clears once each answers. If one stays unreachable or no longer keeps this repository, take it out of preferredSeeds in {} and {restart}",
+        preferred_config(unit)
+    );
+    format!(
+        "your preferred {} not read ({}), and a stop request may sit only there, so nothing is pushed until each answers. {way_out}",
+        if missed.len() == 1 {
+            "seed was"
+        } else {
+            "seeds were"
+        },
+        seed_whys(missed),
+    )
+}
+
+/// Each seed with why it did not answer, as one clause.
+pub fn seed_whys(missed: &[(NodeId, String)]) -> String {
+    missed
+        .iter()
+        .map(|(nid, why)| format!("{nid}: {why}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Where the user sets preferred seeds. Under the NixOS module the node's config is generated
+/// from the module's settings.
+pub fn preferred_config(unit: Unit) -> &'static str {
+    match unit {
+        Unit::System => "the services.radicle settings of your NixOS configuration",
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => "your Radicle config",
+    }
 }
 
 /// Whether storage holds no namespace of `rid` but the user's own, or cannot tell, which
@@ -1885,27 +1975,11 @@ fn swept(
     rid: RepoId,
 ) -> Result<Swept, (String, Vec<NodeId>)> {
     match fetched {
-        Ok(Fetched::Reached { missed }) if missed.is_empty() => Ok(Swept::Fetched),
-        Ok(Fetched::Reached { missed }) => {
-            let seeds: Vec<NodeId> = missed.iter().map(|(nid, _)| *nid).collect();
-            let whys: Vec<String> = missed
-                .iter()
-                .map(|(nid, why)| format!("{nid}: {why}"))
-                .collect();
-            Err((
-                format!(
-                    "your preferred {} not read ({}), and a stop request may sit only there. Connect your node with `{}`, the address as preferredSeeds in your Radicle config gives it",
-                    if seeds.len() == 1 {
-                        "seed was"
-                    } else {
-                        "seeds were"
-                    },
-                    whys.join("; "),
-                    view::rad_command(unit, "node connect <NID>@<ADDRESS>"),
-                ),
-                seeds,
-            ))
-        }
+        Ok(Fetched::Missed { seeds }) => Err((
+            preferred_unread(unit, &seeds),
+            seeds.iter().map(|(nid, _)| *nid).collect(),
+        )),
+        Ok(Fetched::Reached) => Ok(Swept::Fetched),
         // No seed is known and no other node ever wrote here, as for a repo `rad init` made and
         // never published, so no request can have reached it unless a carrier could have
         // written there through a seed this node never heard of, or whose routing entry it
@@ -1917,7 +1991,9 @@ fn swept(
         Ok(Fetched::NoNode { asked: 0, .. }) => {
             Err(("no connected seed has it".to_owned(), Vec::new()))
         }
-        Ok(Fetched::NoNode { asked, last_error }) => Err((
+        Ok(Fetched::NoNode {
+            asked, last_error, ..
+        }) => Err((
             last_error.unwrap_or_else(|| format!("{asked} connected seeds did not answer")),
             Vec::new(),
         )),
@@ -3044,10 +3120,9 @@ mod tests {
             .parse()
             .expect("a repo id");
         let seed = NodeId::from(radicle::crypto::PublicKey::from([2; 32]));
-        let reached = |missed: Vec<(NodeId, String)>| Ok(Fetched::Reached { missed });
         assert_eq!(
             swept(
-                reached(Vec::new()),
+                Ok(Fetched::Reached),
                 || false,
                 Carriers::Some,
                 Unit::AtLogin,
@@ -3056,7 +3131,9 @@ mod tests {
             Ok(Swept::Fetched)
         );
         let (why, seeds) = swept(
-            reached(vec![(seed, "peer is not connected".to_owned())]),
+            Ok(Fetched::Missed {
+                seeds: vec![(seed, "peer is not connected".to_owned())],
+            }),
             || false,
             Carriers::Some,
             Unit::AtLogin,

@@ -6,11 +6,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except Merges. A node's redaction of a comment, revision or review it did not make itself is never copied.
+- `rad carry` copies into your namespace what a node you added signed on issues and patches, such as a comment or an issue opened in Grove on your phone, so a node that ran `rad clone` sees it without following the carrier, in repositories you are a delegate of ([details](./README.md#comments-reviews-and-issues)). Nothing a reported or never added node made is copied, nor what a paused or removed node made while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks. A node's redaction of a comment, revision or review it did not make itself is not copied, and `rad carry status` lists it.
 
 ### Changed
 
-- Before it pushes anything, `rad carry run` waits until each of your preferred seeds that seeds a repository answers its fetch, not only one connected seed, and `rad carry status` names a preferred seed that did not. A repository no seed of which is known is read without a fetch only while no carrier is added.
+- Before it pushes anything, and again before each merge it pushes, `rad carry run` waits until each of your preferred seeds that seeds a repository answers its fetch, not only one connected seed, and `rad carry status` names a preferred seed that did not. `rad carry add` refuses to take a node back while one has not answered. With a carrier added, a repository only on this computer now keeps every push waiting until you publish it or stop seeding it, and `rad carry log` says how.
 - `rad carry report` lists each private repository whose identity still lets the reported node read it, with the `rad id update` command that stops that, and exits 3 while one does. A report blocks the node but does not take it off an allow list.
 
 ### Fixed

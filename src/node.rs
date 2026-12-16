@@ -64,12 +64,15 @@ pub fn seeding(profile: &Profile, rid: &RepoId) -> Result<Seeding, Error> {
 /// What the fetch before the push reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetched {
-    /// At least one seed answered. `missed` holds each of your preferred seeds that seeds it and
-    /// did not answer, with why, so a caller that must not miss a stop request can wait.
-    Reached { missed: Vec<(NodeId, String)> },
+    /// At least one seed answered, and so did each of your preferred seeds that seeds it.
+    Reached,
+    /// One of your preferred seeds that seeds it did not answer, whatever else did, so a stop
+    /// request or a Merge sitting only there was not read. Each such seed, with why.
+    Missed { seeds: Vec<(NodeId, String)> },
     /// The node knows no seed of it other than itself, connected or not, as for a repo
     /// `rad init` made that was never published.
     Unpublished,
+    /// No seed answered, and none of them is a preferred seed of it.
     NoNode {
         asked: usize,
         last_error: Option<String>,
@@ -111,16 +114,28 @@ pub fn fetch(node: &mut Node, profile: &Profile, rid: RepoId) -> Result<Fetched,
         }
         answers.insert(*nid, answer);
     }
-    Ok(if answers.values().any(Result::is_ok) {
-        Fetched::Reached {
-            missed: missed(&preferred, &known, &answers),
-        }
+    Ok(fetched(&preferred, &known, &answers, last_error))
+}
+
+/// What a fetch reached, from each seed's answer. A preferred seed of the repo that did not
+/// answer makes it `Missed` whatever else answered, which every caller must then wait on.
+pub fn fetched(
+    preferred: &BTreeSet<NodeId>,
+    known: &[NodeId],
+    answers: &BTreeMap<NodeId, Result<(), String>>,
+    last_error: Option<String>,
+) -> Fetched {
+    let seeds = missed(preferred, known, answers);
+    if !seeds.is_empty() {
+        Fetched::Missed { seeds }
+    } else if answers.values().any(Result::is_ok) {
+        Fetched::Reached
     } else {
         Fetched::NoNode {
-            asked: asked.len(),
+            asked: answers.len(),
             last_error,
         }
-    })
+    }
 }
 
 /// The Node IDs of your preferred seeds, as `rad` reads them from the profile's config.
@@ -135,7 +150,7 @@ fn preferred(profile: &Profile) -> BTreeSet<NodeId> {
 
 /// Each seed in `preferred` that `known` lists as seeding the repo and that did not answer in
 /// `answers`, with why, sorted. One no fetch was asked of counts as not answering.
-pub fn missed(
+fn missed(
     preferred: &BTreeSet<NodeId>,
     known: &[NodeId],
     answers: &BTreeMap<NodeId, Result<(), String>>,
@@ -176,11 +191,27 @@ mod tests {
         ]
         .into();
         assert_eq!(
-            missed(&preferred, &known, &answers),
-            vec![
-                (nid(2), "peer is not connected".to_owned()),
-                (nid(3), "it was not asked".to_owned()),
-            ]
+            fetched(&preferred, &known, &answers, None),
+            Fetched::Missed {
+                seeds: vec![
+                    (nid(2), "peer is not connected".to_owned()),
+                    (nid(3), "it was not asked".to_owned()),
+                ]
+            }
+        );
+        // No seed answered at all, and the preferred one is still named
+        let none: BTreeMap<NodeId, Result<(), String>> =
+            [(nid(1), Err("timed out".to_owned()))].into();
+        assert_eq!(
+            fetched(&preferred, &[nid(1)], &none, None),
+            Fetched::Missed {
+                seeds: vec![(nid(1), "timed out".to_owned())]
+            }
+        );
+        let answered: BTreeMap<NodeId, Result<(), String>> = [(nid(1), Ok(()))].into();
+        assert_eq!(
+            fetched(&preferred, &[nid(1), nid(5)], &answered, None),
+            Fetched::Reached
         );
     }
 }
