@@ -1,7 +1,7 @@
 {
   # The reference reproducible build, producing the same bytes on any machine. CI builds it
   # twice and runs the NixOS module's VM test on every push to master.
-  description = "Push a Radicle merge you signed on another device, from the computer with the Radicle CLI's node";
+  description = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.";
 
   # Pinned by revision, so two builds agree without a flake.lock
   inputs.nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?ref=master&rev=0e251e24a4f24e036a084b6b4b2d2491af4167f4&shallow=1";

@@ -5,7 +5,7 @@ edition = "2024"
 # The oldest Rust `radicle` 0.25.1 compiles on. It declares 1.88, which heartwood does not
 # maintain, and 1.90 fails on its `cob/identity.rs` (found by bisecting 1.89 to 1.97).
 rust-version = "1.91"
-description = "Handy helper automatically pushing, from the Radicle CLI's node, changes you've signed on your carrier nodes, so they reach the network. Helpful when a carrier node, such as Grove on your phone/laptop, signs changes with your Radicle CLI's private key."
+description = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/maninak/radicle-carry"
