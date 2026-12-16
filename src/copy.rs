@@ -271,9 +271,9 @@ enum Rewrite {
     Edit,
 }
 
-/// The comments, revisions and reviews `entry` redacts or edits, each by the change that made
-/// it, `None` when its actions do not parse.
-fn rewritten(kind: Kind, entry: &cob::Entry) -> Option<Vec<(Oid, Rewrite)>> {
+/// The title, comments, revisions and reviews `entry` redacts or edits, each by the change
+/// that made it, `None` when its actions do not parse.
+fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Rewrite)>> {
     Some(match kind {
         Kind::Issue => Op::<issue::Action>::try_from(entry)
             .ok()?
@@ -282,6 +282,8 @@ fn rewritten(kind: Kind, entry: &cob::Entry) -> Option<Vec<(Oid, Rewrite)>> {
             .filter_map(|action| match action {
                 issue::Action::CommentRedact { id } => Some((id, Rewrite::Redact)),
                 issue::Action::CommentEdit { id, .. } => Some((id, Rewrite::Edit)),
+                // A title belongs to whoever opened the object
+                issue::Action::Edit { .. } => Some((object, Rewrite::Edit)),
                 _ => None,
             })
             .collect(),
@@ -300,6 +302,7 @@ fn rewritten(kind: Kind, entry: &cob::Entry) -> Option<Vec<(Oid, Rewrite)>> {
                 | patch::Action::ReviewCommentRedact { comment, .. } => {
                     Some((comment, Rewrite::Redact))
                 }
+                patch::Action::Edit { .. } => Some((object, Rewrite::Edit)),
                 patch::Action::RevisionEdit { revision, .. } => {
                     Some((revision.into_inner(), Rewrite::Edit))
                 }
@@ -337,7 +340,7 @@ fn rewrites_what_its_node_did_not_make(
         let Ok(stamp::Read::Node(nid)) = stamp_of(repo, kind, object, *change, &entry) else {
             return None;
         };
-        let Some(targets) = rewritten(kind, &entry) else {
+        let Some(targets) = rewritten(kind, object, &entry) else {
             // Not known to be a redaction or an edit, so only logged, as any change that
             // cannot be read
             return Some((
@@ -366,7 +369,7 @@ fn rewrites_what_its_node_did_not_make(
                             "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
+                            "the change {change} from {name} edits the title, comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
                         ),
                     },
                     true,
@@ -1655,30 +1658,34 @@ mod tests {
             .find_reference(&phones)
             .and_then(|mut reference| reference.delete())
             .expect("deleted");
-        let edit = issues
-            .get_mut(&id)
-            .expect("the issue")
-            .edit_comment(laptop, "rewritten", [])
+        // The laptop opened the issue and wrote the comment, so the phone may retitle neither
+        for target in [laptop, issue] {
+            let mut opened = issues.get_mut(&id).expect("the issue");
+            let edit = if target == issue {
+                opened.edit(cob::Title::new("retitled").expect("a title"))
+            } else {
+                opened.edit_comment(laptop, "rewritten", [])
+            }
             .expect("edited");
-        let edit = stamped(&repo, issue, edit, 8);
-        set(&mine, laptop);
-        set(&phones, edit);
-        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(read.copies, Vec::new());
-        assert!(
-            read.skipped
-                .iter()
-                .any(|line| line
-                    .contains(&format!("edits the comment, revision or review {laptop}"))),
-            "{:?}",
-            read.skipped
-        );
-        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+            let edit = stamped(&repo, issue, edit, 8);
+            set(&mine, laptop);
+            set(&phones, edit);
+            let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+            assert_eq!(read.copies, Vec::new());
+            assert!(
+                read.skipped.iter().any(|line| line.contains(&format!(
+                    "edits the title, comment, revision or review {target}"
+                ))),
+                "{:?}",
+                read.skipped
+            );
+            assert_eq!(read.held.len(), 1, "{:?}", read.held);
+            repo.backend
+                .find_reference(&phones)
+                .and_then(|mut reference| reference.delete())
+                .expect("deleted");
+        }
 
-        repo.backend
-            .find_reference(&phones)
-            .and_then(|mut reference| reference.delete())
-            .expect("deleted");
         let comment = issues
             .get_mut(&id)
             .expect("the issue")
