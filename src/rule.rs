@@ -251,7 +251,7 @@ pub fn revision_standing<P: PartialEq, O, N: Ord>(
 /// The only revision whose carried merge may be pushed: the newest live one by the patch's
 /// author or by the merging user, as heartwood's `Patch::latest_by` for either key, whichever
 /// comes later, skipping a revision of the user's whose node does not count (rule 3), so a
-/// stolen node cannot cancel the user's merge by pushing a newer revision.
+/// revision a stopped node stamped cannot cancel the user's merge. An unstamped one counts.
 pub fn latest_revision<'a, P: PartialEq, O, N: Ord>(
     revisions: &'a [Revision<P, O, N>],
     patch_author: &P,

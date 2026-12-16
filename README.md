@@ -176,7 +176,7 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 
 1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
 2. The patch is open or a draft, and targets the default branch.
-3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added, so a lost node cannot cancel your merge by pushing a newer one. An unstamped one counts, since the Radicle CLI does not stamp.
+3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One with no stamp, or with a stamp this build cannot read, counts, since the Radicle CLI does not stamp, so anyone holding your Radicle CLI's private key, a lost node included, can make your merge wait by pushing a newer revision. Merge from the Radicle CLI then.
 4. The merge names that revision's head, and your identity is allowed to move the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
 6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
