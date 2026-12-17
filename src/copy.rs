@@ -369,7 +369,7 @@ fn rewrites_your_work_its_node_did_not_make(
                 (
                     match rewrite {
                         Rewrite::Redact => format!(
-                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI will take the deletion in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the deletion in, so make it the one that posts again what {target} held, then report {name}"
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. It stays held, since a change to this {noun} from the Radicle CLI would take the deletion in as yours. The README says what to check first"
                         ),
                         Rewrite::Title => {
                             let title = match kind {
@@ -377,15 +377,15 @@ fn rewrites_your_work_its_node_did_not_make(
                                 Kind::Patch => "title or target branch",
                             };
                             format!(
-                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that sets the {title} back, then report {name}"
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. The README says what to check first"
                             )
                         }
                         // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that sets the description back, then report {name}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. The README says what to check first"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that edits {target} back, then report {name}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. The README says what to check first"
                         ),
                     },
                     true,
@@ -661,7 +661,7 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} has the same signed content as your change {twin} under other parents. If you did the same thing twice from a node you added, such as a reaction added, taken back and added again, your next change to this {noun} from the Radicle CLI will take it in, and copying on this {noun} will go on. If you did not, a node you added built on a copy someone else made of one of them, which heartwood on this node applies as yours all the same, so undo what it did from the Radicle CLI"
+                "the change {change} has the same signed content as your change {twin} under other parents. It stays held, since a change to this {noun} from the Radicle CLI would take it in as yours. The README says what to check first"
             );
             held.push(Held {
                 subject: subject.clone(),
@@ -681,7 +681,7 @@ fn plan(
         } else if kind == Kind::Patch
             && holds_unpushed_merge(repo, user, added.iter().copied(), main)
         {
-            Some("it holds a Merge of yours your default branch does not hold, so it waits until rad carry pushes that merge or you next change this patch from the Radicle CLI".to_owned())
+            Some("it holds a Merge of yours your default branch does not hold, so it waits until rad carry pushes that merge".to_owned())
         } else {
             None
         };
@@ -699,15 +699,7 @@ fn plan(
         Step::Forward(to) => to,
         // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
         Step::Diverged => {
-            let why = diverged_why(
-                repo,
-                user,
-                config,
-                kind,
-                object,
-                tips.iter().map(|(_, tip)| *tip),
-                &histories,
-            );
+            let why = diverged_why(kind);
             skipped.push(format!(
                 "{rid}: {} {object} is not copied: {why}",
                 kind.noun()
@@ -730,108 +722,15 @@ fn plan(
     })
 }
 
-/// Each change signed with your Radicle CLI's private key that a change from the Radicle CLI
-/// would publish as yours and no history in `covered` holds, by change, and each change in the
-/// way that cannot be read as `Err`. heartwood parents a change on every namespace's tip, so
-/// this is the one place that decides whether advising one is safe. A change whose signature
-/// fails is left out, as heartwood drops it.
-fn unsafe_to_take_in(
-    repo: &Repository,
-    user: &PublicKey,
-    tips: impl IntoIterator<Item = Oid>,
-    covered: &BTreeMap<Oid, HashSet<Oid>>,
-) -> Vec<Result<(Oid, cob::Entry), Oid>> {
-    let mut found: Vec<Result<(Oid, cob::Entry), Oid>> = Vec::new();
-    let mut seen = HashSet::new();
-    let mut queue: Vec<Oid> = tips.into_iter().collect();
-    while let Some(oid) = queue.pop() {
-        if !seen.insert(oid) || covered.values().any(|held| held.contains(&oid)) {
-            continue;
-        }
-        let Ok(entry) = repo.load(oid) else {
-            found.push(Err(oid));
-            continue;
-        };
-        queue.extend(entry.parents.iter().copied());
-        if entry.author() == user && entry.valid_signatures() {
-            found.push(Ok((oid, entry)));
-        }
-    }
-    found.sort_by_key(|found| match found {
-        Ok((oid, _)) | Err(oid) => *oid,
-    });
-    found
-}
-
-/// Why an object whose copied tips have diverged waits, and what to do about it. A change from
-/// the Radicle CLI takes in every tip, so when a change of yours that rad carry does not copy is
-/// among them it would publish that change as yours, and no advice is given.
-fn diverged_why(
-    repo: &Repository,
-    user: &PublicKey,
-    config: &Config,
-    kind: Kind,
-    object: Oid,
-    tips: impl IntoIterator<Item = Oid>,
-    covered: &BTreeMap<Oid, HashSet<Oid>>,
-) -> String {
-    let head = "its histories from your nodes have diverged";
-    let publishes = "as a change from the Radicle CLI would publish it as yours";
-    let found = unsafe_to_take_in(repo, user, tips, covered);
-    // The root cause first, a change a node that is not live stamped, over a live node's change
-    // that was refused for being built on it
-    let is_root_cause = |found: &&Result<(Oid, cob::Entry), Oid>| match found {
-        Ok((change, entry)) => match stamp_of(repo, kind, object, *change, entry) {
-            Ok(stamp::Read::Node(nid)) => config.standing(&nid) != Standing::Live,
-            _ => true,
-        },
-        Err(_) => true,
-    };
-    match found.iter().find(is_root_cause).or_else(|| found.first()) {
-        None => match kind {
-            Kind::Issue => format!(
-                "{head}. Run `rad issue label {object}` with no options to take in every side with no visible change"
-            ),
-            Kind::Patch => format!(
-                "{head}. Run `rad patch label {object} --delete <a label it lacks>` to take in every side with no visible change"
-            ),
-        },
-        Some(Err(change)) => format!(
-            "{head}, and the change {change} in them cannot be read. It stays held while that change is stored here, {publishes}"
-        ),
-        Some(Ok((change, entry))) => {
-            let (what, exit) = match stamp_of(repo, kind, object, *change, entry) {
-                Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
-                    Standing::Live => (
-                        "is not copied, and `rad carry log` says why".to_owned(),
-                        " while that change is stored here".to_owned(),
-                    ),
-                    Standing::Reported => (
-                        format!(
-                            "is from node {nid}, which {}",
-                            standing_text(Standing::Reported)
-                        ),
-                        " while that change is stored here".to_owned(),
-                    ),
-                    standing => (
-                        format!("is from node {nid}, which {}", standing_text(standing)),
-                        " while that change is stored here".to_owned(),
-                    ),
-                },
-                Ok(stamp::Read::Newer) => (
-                    "has a node stamp of a newer version".to_owned(),
-                    " until this rad carry is updated to read it".to_owned(),
-                ),
-                _ => (
-                    "has no valid node stamp".to_owned(),
-                    " while that change is stored here".to_owned(),
-                ),
-            };
-            format!(
-                "{head}, and the change {change} of yours in them {what}. It stays held{exit}, {publishes}"
-            )
-        }
-    }
+/// Why an object whose copied tips have diverged waits. A change from the Radicle CLI takes in
+/// every side, and publishes as yours every change of yours among them, so nothing here tells
+/// the user to make one, as no check could name each change it would take in. The README says
+/// how and what to check first.
+fn diverged_why(kind: Kind) -> String {
+    format!(
+        "its histories from your nodes have diverged. It stays held, since a change to this {} from the Radicle CLI would take in every side as yours. The README says what to check first",
+        kind.noun()
+    )
 }
 
 /// The ref a copy moves, as the push names it.
@@ -1346,7 +1245,7 @@ mod tests {
         );
         assert_eq!(read.held.len(), 1, "status lists it: {:?}", read.held);
         assert!(
-            read.held[0].why.contains("rad issue label"),
+            read.held[0].why.contains("diverged") && !read.held[0].why.contains("rad issue label"),
             "{:?}",
             read.held
         );
@@ -1387,8 +1286,51 @@ mod tests {
         assert_eq!(read.copies, Vec::new());
         assert_eq!(read.held.len(), 1, "status lists it: {:?}", read.held);
         let why = &read.held[0].why;
-        assert!(why.contains("was reported"), "{why}");
         assert!(!why.contains("label"), "{why}");
+    }
+
+    /// A change from the Radicle CLI takes in every tip, so where the reported tablet's change
+    /// of yours is among them, a hold that advised one would publish it as yours. No held line
+    /// tells the user to make one.
+    #[test]
+    fn a_redaction_hold_over_a_reported_nodes_change_gives_no_advice() {
+        let (_dir, repo) = storage();
+        let (issue, laptop) = issue_with_comment(&repo);
+        let id = ObjectId::from(issue);
+        let mine = issue_ref(&public(7), issue);
+        let set = |name: &str, tip: Oid| {
+            repo.backend
+                .reference(name, tip.into(), true, "test")
+                .expect("the ref");
+        };
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut issues = issue::Cache::no_cache(&repo, &user).expect("issues");
+        set(&mine, laptop);
+        let redaction = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .redact_comment(laptop)
+            .expect("redacted");
+        let redaction = stamped(&repo, issue, redaction, 8);
+        // The tablet's change on the laptop's, written with no ref of the phone's in view
+        set(&mine, laptop);
+        let labelled = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .label(["leaked".parse().expect("a label")])
+            .expect("a change");
+        let tablet = stamped(&repo, issue, labelled, 6);
+        set(&mine, laptop);
+        set(&issue_ref(&public(6), issue), tablet);
+        set(&issue_ref(&public(8), issue), redaction);
+        let config = reported_tablet(config(Standing::Live, 8));
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert_eq!(read.held.len(), 1, "{:?}", read.held);
+        let why = &read.held[0].why;
+        assert!(why.contains("deletes the comment"), "{why}");
+        assert!(!why.contains("next change"), "{why}");
+        assert!(!why.contains("make it the one"), "{why}");
     }
 
     /// Neither a change's signature nor its stamp covers its parents, so anyone can commit the

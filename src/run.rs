@@ -2615,9 +2615,7 @@ impl Outcome {
     /// merging again pushes.
     fn set_aside(name: &Name, about: &WaitAbout) -> Self {
         let node = about.node_text();
-        let detail = format!(
-            "Merged on {node} before you added it again. To push it, merge it again from another node of yours"
-        );
+        let detail = format!("Merged on {node} before you added it again, so it is not pushed");
         Self {
             state: State::Refused,
             level: Level::Info,

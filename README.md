@@ -173,16 +173,16 @@ A carrier publishes what it signs under its own Node ID, and a node that ran `ra
 
 So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you.
 
-A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge or you next change that patch from the Radicle CLI.
+A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge.
 
-An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` lists it. If a change of yours that `rad carry` does not copy is among its histories, such as one from a node you reported, paused, removed or never added, then any change from the Radicle CLI would publish it as yours, so it stays held while that change is stored here. Otherwise it waits until you change it from the Radicle CLI, which takes in every change. To change nothing anyone sees, run `rad issue label <ID>` with no options, or for a patch `rad patch label <ID> --delete <a label it lacks>`. A carrier's next change clears it only if that carrier had first fetched every other side.
+An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` lists it. `rad carry` never tells you to change it. A change from the Radicle CLI takes in every side, and publishes as yours every change of yours among them, irreversibly, including one from a node you reported, paused, removed or never added. So first check every side for a change of yours you do not want published, and do not change it while one is stored here. If there is none, a change from the Radicle CLI clears it. To change nothing anyone sees, run `rad issue label <ID>` with no options, or for a patch `rad patch label <ID> --delete <a label it lacks>`. A carrier's next change clears it only if that carrier had first fetched every other side.
 
 These are not copied, and `rad carry status` lists each:
 
 - A node's redaction or edit of a title, comment, revision or review of yours it did not make itself.
 - A change of yours committed again under other parents, once the change it repeats is in your namespace or the own namespace of a node you added. Doing the same thing twice from one node, such as adding a reaction, taking it back and adding it again, looks the same.
 
-Your next change to that issue or patch from the Radicle CLI will take each in, even after you report the node that signed it. Until then, nothing that node writes on that issue or patch afterwards will be copied either.
+A change to that issue or patch from the Radicle CLI will take each in as yours, even after you report the node that signed it, along with every other change of yours among its histories, so check them first. Until then, nothing that node writes on that issue or patch afterwards will be copied either.
 
 Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a Merge your default branch lacks, which `add` sets aside.
 

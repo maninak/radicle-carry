@@ -869,8 +869,12 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "Set aside {} it merged before now, so rad carry will never push {}. To push one, merge it again from another node of yours:",
-                plural(set_aside.len(), "a merge", &format!("{} merges", set_aside.len())),
+                "Set aside {} it merged before now, so rad carry will never push {}:",
+                plural(
+                    set_aside.len(),
+                    "a merge",
+                    &format!("{} merges", set_aside.len())
+                ),
                 plural(set_aside.len(), "it", "them"),
             ))
         );
