@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- A merge `rad carry` pushes no longer publishes as yours a change that a reported, paused, removed or never added node signed with your Radicle CLI's private key on that patch, or on another patch with a revision the push brings in. heartwood's push makes every node's newest change on such a patch part of your history, so the merge now waits, and `rad carry status` marks it `!` and says what pushing it would publish. 0.1.0 pushed it and published that change.
+- A merge `rad carry` pushes no longer publishes as yours a change that a reported, paused, removed or never added node signed with your Radicle CLI's private key on that patch, or on another patch with a revision the push brings in. heartwood's push makes every node's newest change on such a patch part of your history, so the merge now waits, and `rad carry status` marks it `!` and says what pushing it would publish. 0.1.0 pushed it and published that change. A change the node fetches during the push is still taken in, and `rad carry` now names it after the push, in `rad carry log` and with `✗` in `rad carry status`.
 - `rad carry add` sets aside a returning node's merges on patches closed at the time too, so opening such a patch again no longer pushes a merge the node made while it was paused or removed. It lists only the ones on patches that may be open, with a count of the rest.
 - A merge that `rad carry add` set aside while a push of it waited for another `rad carry` command to finish is no longer pushed.
 - `rad carry status` no longer unlocks your Radicle CLI's private key to tell whether this shell reaches it, so it no longer warns of a wrong `RAD_PASSPHRASE`. The service still says so.

@@ -1754,8 +1754,14 @@ impl Service {
         let pushing = pushing_message(name);
         lock.note(&pushing);
         state::log(&self.dir, Level::Info, &pushing);
-        let outcome = match push::push(&self.profile, &self.dir, rid, carried) {
-            Ok(pushed) => after_push(pushed, name),
+        let outcome = match push::push(&self.profile, &self.dir, rid, carried, &config) {
+            Ok(pushed) => {
+                let outcome = match pushed.after {
+                    Ok(after) => after_push(after, name),
+                    Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
+                };
+                with_published(outcome, pushed.published, name)
+            }
             Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
         };
         // A command that waited on the lock says how the push it waited for ended
@@ -1915,6 +1921,51 @@ enum Ran {
 }
 
 /// What `push::push` did, as the merge's outcome.
+/// `outcome`, raised to a problem when the push also published as yours a change no live node
+/// of yours chose, or when that cannot be told. Nothing takes such a change back, so the
+/// problem only tells the user, in the log and as a `✗` in the status until a later clean
+/// push in the repo.
+fn with_published(
+    outcome: Outcome,
+    published: Result<Vec<copy::Unchosen>, Error>,
+    name: &Name,
+) -> Outcome {
+    let detail = match published {
+        Ok(published) => {
+            let Some(first) = published.first() else {
+                return outcome;
+            };
+            let more = match published.len() {
+                1 => String::new(),
+                2 => ", and more on 1 other patch".to_owned(),
+                count => format!(", and more on {} other patches", count - 1),
+            };
+            let patch = &first.patch.to_string()[..7];
+            match first.publishes {
+                copy::Publishes::Yours => format!(
+                    "The push also published as yours, on patch {patch}, {}{more}. It cannot be taken back. See {}",
+                    first.what,
+                    copy::HOW
+                ),
+                copy::Publishes::Unknown => format!(
+                    "The push also took in, on patch {patch}, {}, so rad carry can't tell what it published as yours{more}. See {}",
+                    first.what,
+                    copy::HOW
+                ),
+            }
+        }
+        Err(err) => format!("rad carry can't tell what else the push published as yours ({err})"),
+    };
+    let message = format!("{}. {detail}", outcome.message);
+    Outcome {
+        level: Level::Error,
+        said: said(name, &detail, None),
+        message,
+        mark: Mark::Problem,
+        ..outcome
+    }
+}
+
 fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
     let branch = &name.branch;
     match pushed {

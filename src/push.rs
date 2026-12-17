@@ -15,6 +15,8 @@ use radicle::storage::git::Repository;
 use radicle::storage::{ReadRepository as _, ReadStorage as _, RemoteRepository as _};
 
 use crate::carried::{self, Carried};
+use crate::config::Config;
+use crate::copy::{self, Unchosen};
 use crate::error::{Context as _, Error};
 use crate::node;
 use crate::rule::Objects as _;
@@ -34,6 +36,13 @@ pub enum AfterPush {
     Restored { push_error: Option<String> },
     /// main moved unsigned and was left as is, for the reason given.
     LeftUnsigned { reason: &'static str },
+}
+
+/// What one push did, and what it published as yours that no live node of yours chose. Each
+/// is its own result, so an error judging one still reports the other.
+pub struct Pushed {
+    pub after: Result<AfterPush, Error>,
+    pub published: Result<Vec<Unchosen>, Error>,
 }
 
 /// The refs read before the push and compared after it.
@@ -133,13 +142,16 @@ pub fn is_branch_signed(repo: &Repository, user: &PublicKey) -> Result<bool, Err
     Ok(signed_tip(repo, user, &branch, sigrefs)? == tip)
 }
 
-/// Pushes `carried` to the user's default branch with `git push rad`, then checks what moved.
+/// Pushes `carried` to the user's default branch with `git push rad`, then checks what moved
+/// and what heartwood's Merges published as yours. An error before the push means nothing
+/// was pushed.
 pub fn push(
     profile: &Profile,
     carry_dir: &Path,
     rid: RepoId,
     carried: &Carried,
-) -> Result<AfterPush, Error> {
+    config: &Config,
+) -> Result<Pushed, Error> {
     let user = *profile.id();
     let repo = profile
         .storage
@@ -169,6 +181,7 @@ pub fn push(
         }
         _ => false,
     };
+    let patch_tips = copy::own_patch_tips(&repo, &user)?;
     let before = Before {
         branch: branch_before,
         signed: signed_tip(&repo, &user, &branch, sigrefs)?,
@@ -205,12 +218,38 @@ pub fn push(
     let repo = profile
         .storage
         .repository(rid)
-        .context("opening the repo after the push")?;
-    let after = carried::branch_tip(&repo, &user, &branch)?;
+        .context("opening the repo after the push");
+    let (after, published) = match repo {
+        Ok(repo) => (
+            after_push(profile, &repo, user, &branch, carried, &before, push_error),
+            copy::published(&repo, &user, config, &patch_tips),
+        ),
+        Err(err) => {
+            let text = err.to_string();
+            (
+                Err(err),
+                Err(Error::msg("reading what the push published", text)),
+            )
+        }
+    };
+    Ok(Pushed { after, published })
+}
+
+/// Judges what the push moved, from storage opened after it.
+fn after_push(
+    profile: &Profile,
+    repo: &Repository,
+    user: PublicKey,
+    branch: &Qualified,
+    carried: &Carried,
+    before: &Before,
+    push_error: Option<String>,
+) -> Result<AfterPush, Error> {
+    let after = carried::branch_tip(repo, &user, branch)?;
     if after == before.branch {
         return Ok(AfterPush::NotMoved { push_error });
     }
-    let signed = signed_tip(&repo, &user, &branch, before.sigrefs)?;
+    let signed = signed_tip(repo, &user, branch, before.sigrefs)?;
     let Some(moved) = after else {
         // The branch vanished, which a push never does, so it is left for the user
         return Err(Error::msg(
@@ -223,9 +262,9 @@ pub fn push(
             repo.path(),
             &Refs {
                 sigrefs: sigrefs_ref(&user),
-                branch: branch_ref(&user, &branch),
+                branch: branch_ref(&user, branch),
             },
-            &before,
+            before,
             Moved {
                 to: moved,
                 commit: carried.commit,
@@ -238,13 +277,13 @@ pub fn push(
         return Ok(AfterPush::MovedElsewhere { to: moved });
     }
     let wrote_merge = carried::wrote_merge(
-        &repo,
+        repo,
         &user,
         &carried.patch,
         &carried.revision,
         &before.patch_changes,
     )?;
-    Ok(signed_push(wrote_merge, &before))
+    Ok(signed_push(wrote_merge, before))
 }
 
 /// Names a push that moved main to the commit, signed.

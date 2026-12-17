@@ -613,6 +613,106 @@ fn unchosen(
         .collect())
 }
 
+/// Your namespace's tip of each patch, by patch, which `published` compares after a push.
+pub fn own_patch_tips(repo: &Repository, user: &PublicKey) -> Result<BTreeMap<Oid, Oid>, Error> {
+    let glob = format!(
+        "refs/namespaces/{user}/refs/cobs/{}/*",
+        patch::TYPENAME.as_str()
+    );
+    let mut tips = BTreeMap::new();
+    for reference in repo
+        .backend
+        .references_glob(&glob)
+        .context("listing your patch refs")?
+    {
+        let reference = reference.context("reading your patch ref")?;
+        let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
+        let Some(patch) = name
+            .rsplit_once('/')
+            .and_then(|(_, id)| id.parse::<Oid>().ok())
+        else {
+            continue;
+        };
+        let tip = reference
+            .resolve()
+            .ok()
+            .and_then(|reference| reference.target())
+            .ok_or_else(|| Error::msg("reading your patch ref", name))?;
+        tips.insert(patch, Oid::from(tip));
+    }
+    Ok(tips)
+}
+
+/// What a merge push published as yours that no live node of yours chose, on each patch whose
+/// ref of yours moved from `before`: the first change of yours your ref gained there that
+/// another namespace holds, as heartwood's Merge takes every namespace's tip in, or one this
+/// node cannot read or verify. The Merge heartwood wrote is in your namespace alone, so it is
+/// not judged. `merge_would_publish` holds the push back before it, and this names what a
+/// change the node fetched after that read took in, which nothing can take back.
+pub fn published(
+    repo: &Repository,
+    user: &PublicKey,
+    config: &Config,
+    before: &BTreeMap<Oid, Oid>,
+) -> Result<Vec<Unchosen>, Error> {
+    let mut found = Vec::new();
+    for (patch, tip) in own_patch_tips(repo, user)? {
+        let old = before.get(&patch).copied();
+        if old == Some(tip) {
+            continue;
+        }
+        let had = old.map(|old| history(repo, old)).unwrap_or_default();
+        let others = others_history(repo, user, patch)?;
+        let gained: BTreeSet<Oid> = history(repo, tip)
+            .into_iter()
+            .filter(|change| !had.contains(change) && others.contains(change))
+            .collect();
+        if let Some((what, publishes, next)) = gained
+            .iter()
+            .find_map(|change| unchosen_change(repo, user, config, patch, *change))
+        {
+            found.push(Unchosen {
+                patch,
+                what,
+                publishes,
+                next,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Every change the history of any other namespace's tip of `patch` holds.
+fn others_history(repo: &Repository, user: &PublicKey, patch: Oid) -> Result<HashSet<Oid>, Error> {
+    let own = format!(
+        "refs/namespaces/{user}/refs/cobs/{}/{patch}",
+        patch::TYPENAME.as_str()
+    );
+    let glob = format!(
+        "refs/namespaces/*/refs/cobs/{}/{patch}",
+        patch::TYPENAME.as_str()
+    );
+    let mut seen = HashSet::new();
+    for reference in repo
+        .backend
+        .references_glob(&glob)
+        .context("listing the patch refs")?
+    {
+        let reference = reference.context("reading a patch ref")?;
+        let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
+        if name == own {
+            continue;
+        }
+        let tip = reference
+            .resolve()
+            .ok()
+            .and_then(|reference| reference.target())
+            .ok_or_else(|| Error::msg("reading a patch ref", name))?;
+        seen.extend(history(repo, Oid::from(tip)));
+    }
+    Ok(seen)
+}
+
 /// Every patch id any namespace holds a ref of.
 fn patch_ids(repo: &Repository) -> Result<BTreeSet<Oid>, Error> {
     let prefix = format!("refs/cobs/{}/", patch::TYPENAME.as_str());
@@ -2548,5 +2648,104 @@ mod tests {
             .expect("read"),
             Vec::new()
         );
+    }
+
+    /// The check before a merge push cannot see a change the node fetches after it, and
+    /// heartwood's Merge takes that change in with every namespace's tip. So after the push, a
+    /// change of yours your namespace gained from another namespace that no live node of yours
+    /// stamped is named. The Merge heartwood wrote, in your namespace alone, is not.
+    #[test]
+    fn a_change_a_merge_push_took_in_from_a_reported_node_is_named_after_it() {
+        let (_dir, repo) = storage();
+        let tree = repo.backend.treebuilder(None).expect("a tree");
+        let tree = repo
+            .backend
+            .find_tree(tree.write().expect("the tree"))
+            .expect("the tree");
+        let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
+        let base = repo
+            .backend
+            .commit(None, &who, &who, "base", &tree, &[])
+            .expect("a commit");
+        let alice = radicle::crypto::SigningKey::from(key(9));
+        let id = *patch::Cache::no_cache(&repo, &alice)
+            .expect("patches")
+            .create(
+                cob::Title::new("a patch").expect("a title"),
+                "",
+                patch::MergeTarget::Delegates,
+                base,
+                base,
+                &[],
+            )
+            .expect("a patch")
+            .id();
+        let name = |node: u8| {
+            format!(
+                "refs/namespaces/{}/refs/cobs/{}/{}",
+                public(node),
+                patch::TYPENAME.as_str(),
+                *id
+            )
+        };
+        let set = |node: u8, tip: Oid| {
+            repo.backend
+                .reference(&name(node), tip.into(), true, "test")
+                .expect("the ref");
+        };
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+        let opened = patches.get_mut(&id).expect("the patch");
+        let (revision, _) = opened.latest();
+        let start = repo
+            .backend
+            .refname_to_id(&name(9))
+            .map(Oid::from)
+            .expect("the author's ref");
+        let redaction = patches
+            .get_mut(&id)
+            .expect("the patch")
+            .comment(revision, "from the lost phone", None, None, [])
+            .expect("a comment");
+        let redaction = stamped_as(&repo, Kind::Patch, *id, redaction, 8);
+        set(8, redaction);
+        set(7, start);
+        let before = own_patch_tips(&repo, &public(7)).expect("read");
+        // heartwood's Merge, written in your namespace alone over every namespace's tip
+        let merge = patches
+            .get_mut(&id)
+            .expect("the patch")
+            .merge(revision, base.into())
+            .expect("heartwood's merge")
+            .entry;
+        set(7, merge);
+        let found =
+            published(&repo, &public(7), &config(Standing::Reported, 8), &before).expect("read");
+        assert_eq!(
+            found
+                .iter()
+                .map(|found| (found.patch, found.what.clone(), found.publishes))
+                .collect::<Vec<_>>(),
+            [(
+                *id,
+                format!(
+                    "a change of yours from phone, which you reported ({})",
+                    short(redaction)
+                ),
+                Publishes::Yours
+            )]
+        );
+        let found =
+            published(&repo, &public(7), &config(Standing::Live, 8), &before).expect("read");
+        assert_eq!(found, Vec::new());
+        // Nothing moved, so nothing was published
+        let found = published(
+            &repo,
+            &public(7),
+            &config(Standing::Reported, 8),
+            &own_patch_tips(&repo, &public(7)).expect("read"),
+        )
+        .expect("read");
+        assert_eq!(found, Vec::new());
     }
 }
