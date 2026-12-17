@@ -698,6 +698,17 @@ pub fn published(
         if old == Some(tip) {
             continue;
         }
+        // A tip that does not load has no history to read, so what it took in is unknown, and
+        // never clean
+        if let Err(unreadable) = repo.load(tip) {
+            found.push(Unchosen {
+                patch,
+                what: format!("your ref of it, whose tip this node cannot read ({unreadable})"),
+                publishes: Publishes::Unknown,
+                next: None,
+            });
+            continue;
+        }
         let had = old.map(|old| history(repo, old)).unwrap_or_default();
         // One patch whose refs cannot be read is named as such, and the rest are still read
         let others = match others_history(repo, user, patch) {
@@ -2787,6 +2798,18 @@ mod tests {
         let found =
             published(&repo, &public(7), &config(Standing::Live, 8), &before).expect("read");
         assert_eq!(found, Vec::new());
+        // A tip of yours that cannot load hides what the push took in, so it is not clean
+        set(7, Oid::from(tree.id()));
+        let found =
+            published(&repo, &public(7), &config(Standing::Live, 8), &before).expect("read");
+        assert_eq!(
+            found
+                .iter()
+                .map(|found| (found.patch, found.publishes))
+                .collect::<Vec<_>>(),
+            [(*id, Publishes::Unknown)]
+        );
+        set(7, merge);
         // Nothing moved, so nothing was published
         let found = published(
             &repo,
