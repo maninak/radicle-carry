@@ -1679,7 +1679,8 @@ fn list() -> Result<(), Failure> {
 }
 
 /// Clears every row the status shows of a change a push published, printing each, so none
-/// goes without the user reading it. Under the lock, so a push under way names its own first.
+/// goes without the user reading it. Under the lock, so a push under way finishes first, though
+/// its own row reaches the status file only after the lock is let go.
 fn clear() -> Result<(), Failure> {
     let dir = config::dir(&rad_home_from_env()?);
     let (_lock, after_push) = take_lock(&dir)?;
@@ -1701,11 +1702,17 @@ fn clear() -> Result<(), Failure> {
         .map_err(|err| Error::msg("writing the cleared list", err.to_string()))?;
     if new.is_empty() {
         println!("{} Nothing to clear.", style.ok_mark());
+        if after_push.is_some() {
+            println!("  Run it again to clear what that push named.");
+        }
     }
     for problem in new {
+        let repo = problem.said.repo_name.as_deref().unwrap_or(&problem.rid);
         println!(
-            "{} Cleared: {}",
+            "{} Cleared in {} ({}): {}",
             style.ok_mark(),
+            state::printable(repo),
+            problem.rid,
             view::problem_text(problem, state::now())
         );
     }

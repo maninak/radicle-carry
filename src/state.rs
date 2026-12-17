@@ -153,8 +153,8 @@ pub const COPY_FAILED: &str = "A copy into your namespace failed";
 /// clears it: it stays, marked `✗`, until `rad carry status --clear` lists it in `cleared`.
 pub const PUBLISHED: &str = "A push published a change no live node of yours chose";
 
-/// The command that clears every `PUBLISHED` problem the status shows.
-pub const CLEAR: &str = "rad carry status --clear";
+/// The arguments that clear every `PUBLISHED` problem the status shows, after `rad carry`.
+pub const CLEAR_ARGS: &str = "status --clear";
 
 /// A push that went wrong, kept until a later push in the same repo is clean, or a
 /// `PUBLISHED` one, kept until the user clears it.

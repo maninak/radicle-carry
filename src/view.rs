@@ -744,7 +744,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         style,
         "Errors",
         Some(
-            "A push that went wrong stays until the next clean push in that repository, and one that published a change stays until you clear it.",
+            "A push that went wrong stays until the next clean push in that repository, and one that published a change no live node of yours chose stays until you clear it.",
         ),
         &sections.went_wrong,
         width,

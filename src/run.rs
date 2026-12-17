@@ -1496,9 +1496,9 @@ impl Service {
         }
         let rid = key.rid.to_string();
         let problems = self.problems.len();
-        match outcome.mark {
+        match &outcome.mark {
             Mark::Clean => after_clean_push(&mut self.problems, &rid),
-            Mark::Problem | Mark::Published => {
+            Mark::Problem | Mark::Published(_) => {
                 if let Some(problem) = problem_of(rid, &outcome)
                     && !self.problems.contains(&problem)
                 {
@@ -1930,16 +1930,12 @@ enum Ran {
 /// The problem `outcome` in `rid` leaves in the status, if any. What a push published is named
 /// by a fixed message, so a clean push can tell it from a push that went wrong.
 fn problem_of(rid: String, outcome: &Outcome) -> Option<Problem> {
-    let message = match outcome.mark {
-        Mark::Published => state::PUBLISHED.to_owned(),
-        Mark::Problem => outcome.message.clone(),
+    let (message, said) = match &outcome.mark {
+        Mark::Published(said) => (state::PUBLISHED.to_owned(), said.clone()),
+        Mark::Problem => (outcome.message.clone(), outcome.said.clone()),
         Mark::None | Mark::Clean => return None,
     };
-    Some(Problem {
-        rid,
-        message,
-        said: outcome.said.clone(),
-    })
+    Some(Problem { rid, message, said })
 }
 
 /// The short id of the patch `unchosen` is on.
@@ -1991,7 +1987,7 @@ fn with_published(
                     copy::HOW
                 ),
                 copy::Publishes::Unknown => format!(
-                    "The push also took in, on patch {patch}, {}, so rad carry can't tell what it published as yours{more}. See {}",
+                    "On patch {patch}, rad carry finds {}, so it can't tell what the push published as yours{more}. See {}",
                     first.what,
                     copy::HOW
                 ),
@@ -2000,23 +1996,16 @@ fn with_published(
         Err(err) => format!("rad carry can't tell what else the push published as yours ({err})"),
     };
     let message = format!("{}. {detail}{rest}", outcome.message);
-    // A problem the push itself ran into stays in the row beside what it published
-    let shown = match outcome.mark {
-        Mark::Problem => match &outcome.said.detail {
-            Some(before) => format!("{before}. {detail}"),
-            None => detail,
-        },
-        Mark::None | Mark::Clean | Mark::Published => detail,
-    };
+    // The merge's row keeps what the push itself said, a problem it ran into included
+    let alarm = said(
+        name,
+        &detail,
+        Some(&view::carry_command(name.unit, state::CLEAR_ARGS)),
+    );
     Outcome {
         level: Level::Error,
-        said: said(
-            name,
-            &format!("{shown}. This stays until you clear it"),
-            Some(state::CLEAR),
-        ),
         message,
-        mark: Mark::Published,
+        mark: Mark::Published(alarm),
         ..outcome
     }
 }
@@ -2809,7 +2798,7 @@ enum Retry {
 }
 
 /// What a push leaves in the status beyond its own merge's line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Mark {
     None,
     /// A clean push, which clears the repo's problems but a `Published` one.
@@ -2817,8 +2806,9 @@ enum Mark {
     /// A push that went wrong, which stays until a clean one in the same repo.
     Problem,
     /// A push that published as yours a change no live node chose, which stays until the user
-    /// clears it, because it is the only notice of what nothing takes back.
-    Published,
+    /// clears it, because it is the only notice of what nothing takes back. It carries its own
+    /// words, so the merge's row keeps its own and never shows the alarm once it is cleared.
+    Published(Said),
 }
 
 struct Outcome {
@@ -3351,7 +3341,12 @@ mod tests {
         after_clean_push(&mut problems, rid);
         assert_eq!(problems.len(), 1, "the alarm is gone after a clean push");
         assert_eq!(problems[0].message, state::PUBLISHED);
-        assert_eq!(problems[0].said.fix.as_deref(), Some(state::CLEAR));
+        assert_eq!(
+            problems[0].said.fix.as_deref(),
+            Some("rad carry status --clear")
+        );
+        // The merge's own row never carries the alarm, which would show again once cleared
+        assert_eq!(alarm.said, subject_only(&name));
     }
 
     fn nid(byte: u8) -> NodeId {
