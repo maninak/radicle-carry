@@ -22,9 +22,10 @@ rad carry                                                # what was pushed, what
 
 The x86_64 Linux release binary is reproducible. CI rebuilds it twice on every change, and `just repro` does the same locally with cross and docker. The aarch64 and macOS binaries are not yet proven reproducible ([packaging/README.md](packaging/README.md)).
 
-`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at Radicle 1.10.3, the release the `radicle` crate is pinned to (`Cargo.toml`).
+`rad` runs `rad-carry` from `PATH` as `rad carry`, so it, `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at Radicle 1.10.3, the release the `radicle` crate is pinned to ([Cargo.toml](Cargo.toml)).
 
-### Debian, Ubuntu and derivatives
+<details>
+<summary><b>Debian, Ubuntu and derivatives</b></summary>
 
 ```sh
 curl -fsSL https://apt.radicle.tools/pubkey.asc | sudo tee /etc/apt/keyrings/radicle-tools.asc > /dev/null &&
@@ -35,7 +36,10 @@ sudo apt install radicle-carry
 
 Updates arrive through `apt upgrade`. The package also installs the man page and the bash, zsh and fish completions for `rad-carry`.
 
-### NixOS
+</details>
+
+<details>
+<summary><b>NixOS</b></summary>
 
 ```nix
 inputs.rad-carry.url = "github:maninak/radicle-carry";
@@ -43,7 +47,10 @@ inputs.rad-carry.url = "github:maninak/radicle-carry";
 
 `rad-carry.packages.<system>.default` is the tool, with its man page and completions. With nixpkgs 26.05 or later and a node that `services.radicle` runs, add `rad-carry.nixosModules.default`, set `services.radicle.carry.enable = true;`, and add a carrier with `sudo rad-carry-system add z6Mk<your carrier's NID> --name chrome-phone`. [docs/nixos.md](docs/nixos.md) covers the flake input, credentials, turning it off and reporting a lost carrier.
 
-### Prebuilt binary
+</details>
+
+<details>
+<summary><b>Prebuilt binary</b></summary>
 
 ```sh
 mkdir rad-carry-download && cd rad-carry-download &&
@@ -68,7 +75,10 @@ sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin
 
 For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. Each tarball also holds the man page and the shell completions in `generated/`.
 
-### From source
+</details>
+
+<details>
+<summary><b>From source</b></summary>
 
 ```sh
 cargo install --locked radicle-carry
@@ -82,9 +92,12 @@ cd radicle-carry
 cargo install --locked --path .
 ```
 
-The Rust floor is `rust-version` in `Cargo.toml`, and `cargo` says so if yours is older.
+The Rust floor is `rust-version` in [Cargo.toml](Cargo.toml), and `cargo` says so if yours is older.
 
-### Tab completion
+</details>
+
+<details>
+<summary><b>Tab completion</b></summary>
 
 The Debian package and the Nix flake install completions for bash, fish and zsh already. Everywhere else, run the one line for your shell.
 
@@ -107,6 +120,8 @@ rad-carry completions fish > ~/.config/fish/completions/rad-carry.fish
 ```
 
 Completion fires on `rad-carry <TAB>`, not on `rad carry <TAB>`.
+
+</details>
 
 ## Usage
 
@@ -136,6 +151,42 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when y
 `rad carry log` keeps a line each time a merge changes state:
 
 ![rad carry log, in colour](docs/example-log.svg)
+
+## How it works
+
+![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
+
+`rad carry` pushes a merge only when all of these pass, in this order:
+
+1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
+2. The patch is open or a draft, and targets the default branch.
+3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One with no stamp, or with a stamp this build cannot read, counts, since the Radicle CLI does not stamp, so anyone holding your Radicle CLI's private key, a lost node included, can make your merge wait by pushing a newer revision. Merge from the Radicle CLI then.
+4. The merge names that revision's head, and your identity is allowed to move the default branch.
+5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
+6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It will be pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+
+A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
+
+### Comments, reviews and issues
+
+A carrier publishes what it signs under its own Node ID, and a node that ran `rad clone` fetches only the repository's delegates and the nodes it follows. Such a node would not see an issue you opened on your phone, or a comment you wrote there, until you next changed that issue or patch from the Radicle CLI.
+
+So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you.
+
+When your history of an issue or patch and the carrier's have diverged, because you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two and keeps the labels they have, in repositories you are a delegate of. In a repository you are not a delegate of, the copy waits for your next change from the Radicle CLI.
+
+A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge or you next change that patch from the Radicle CLI.
+
+These are not copied, and `rad carry status` lists each:
+
+- A node's redaction or edit of a title, comment, revision or review of yours it did not make itself.
+- A change of yours committed again under other parents, once the change it repeats is in your namespace or the own namespace of a node you added. Doing the same thing twice from one node, such as adding a reaction, taking it back and adding it again, looks the same.
+
+Your next change to that issue or patch from the Radicle CLI will take each in, even after you report the node that signed it. Until then, nothing that node writes on that issue or patch afterwards will be copied either.
+
+Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a Merge your default branch lacks, which `add` sets aside.
+
+`rad carry log` says why for each change it leaves out, once per start.
 
 ## Running in the background
 
@@ -170,36 +221,23 @@ To undo it, run `systemctl --user revert rad-carry`, then `rad carry service ins
 
 </details>
 
-## How it works
-
-![How rad carry works: you merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against the rules below, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.](docs/how-it-works.svg)
-
-`rad carry` pushes a merge only when all of these pass, in this order:
-
-1. The merge was signed with your Radicle CLI's private key, and the change that holds it names a node you added, signed with that node's private key. One from a node you never added waits until you add it, and `rad carry status` shows it as from a node you have not added. One from a node you removed or reported is refused.
-2. The patch is open or a draft, and targets the default branch.
-3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One with no stamp, or with a stamp this build cannot read, counts, since the Radicle CLI does not stamp, so anyone holding your Radicle CLI's private key, a lost node included, can make your merge wait by pushing a newer revision. Merge from the Radicle CLI then.
-4. The merge names that revision's head, and your identity is allowed to move the default branch.
-5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
-6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It will be pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
-
-A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
-
-### Comments, reviews and issues
-
-A carrier publishes what it signs under its own Node ID, and a node that ran `rad clone` fetches only the repository's delegates and the nodes it follows. Such a node would not see an issue you opened on your phone, or a comment you wrote there, until you next changed that issue or patch from the Radicle CLI. So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you. When your history of it and that node's have diverged, because you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two and keeps the labels they have, in repositories you are a delegate of. In any other repository the copy waits for your next change from the Radicle CLI, as does a patch change that holds a merge `rad carry` has not pushed. Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a Merge your default branch lacks, which `add` sets aside. A node's redaction or edit of a title, comment, revision or review of yours it did not make itself is not copied, nor a change of yours committed again under other parents once the change it repeats is in your namespace or the own namespace of a node you added, and `rad carry status` lists each, though your next change to that issue or patch from the Radicle CLI will take it in, reported or not. Doing the same thing twice from one node, such as adding a reaction, taking it back and adding it again, looks the same and waits too. Nothing that node writes on that issue or patch afterwards will be copied either, until your next change there from the Radicle CLI. `rad carry log` says why for each change it leaves out, once per start.
-
 ## If you lose a phone
 
 Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who got past that would still need your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.
 
-Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. What was already copied into your namespace stays. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes will stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints, for each one whose identity lets that node read it, the `rad id update` command that does. `rad carry rm <NID>` is for a node you wiped yourself.
+Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. What was already copied into your namespace stays.
 
-Another node of yours can pause a lost one from afar, by publishing a stop request. `rad carry` will then push nothing that node signed until you report it or `rad carry add` it again. SECURITY.md has the rest.
+`rad carry report` blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes will stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints, for each one whose identity lets that node read it, the `rad id update` command that does.
+
+`rad carry rm <NID>` is for a node you wiped yourself.
+
+Another node of yours can pause a lost one from afar, by publishing a stop request. `rad carry` will then push nothing that node signed until you report it or `rad carry add` it again. [SECURITY.md](SECURITY.md) has the rest.
 
 ## Formats
 
-`rad carry` reads and writes three small formats, which any client may write: a node stamp in each change, which names the node that made it and is signed with that node's private key, a pause or a final report under `refs/carry/hold/<NID>`, and a takeover notice under `refs/carry/takeover`. Each has a version. A reader that meets a version it does not know never loosens anything. A stamp it cannot read makes the merge wait, and a pause or report it cannot read still pauses the node its ref name gives. [docs/formats.md](docs/formats.md) gives every field, and the files `rad carry` keeps in `<RAD_HOME>/carry/`.
+`rad carry` reads and writes three small formats, which any client may write: a node stamp in each change, which names the node that made it and is signed with that node's private key, a pause or a final report under `refs/carry/hold/<NID>`, and a takeover notice under `refs/carry/takeover`.
+
+Each has a version. A reader that meets a version it does not know never loosens anything. A stamp it cannot read makes the merge wait, and a pause or report it cannot read still pauses the node its ref name gives. [docs/formats.md](docs/formats.md) gives every field, and the files `rad carry` keeps in `<RAD_HOME>/carry/`.
 
 ## Development
 
@@ -208,7 +246,7 @@ just check    # cargo fmt --check, the SECURITY.md audit map, the naming, messag
 just integration [scratch dir]   # tests/two_nodes.sh: six local nodes on 127.0.0.1, merges carried, pushed, refused and waiting, about ten minutes
 ```
 
-CONTRIBUTING.md covers the rest of the workflow, including refreshing Grove's case list in `tests/fixtures/`.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the rest of the workflow, including refreshing Grove's case list in [tests/fixtures/](tests/fixtures/).
 
 ## Support
 
@@ -220,7 +258,7 @@ If this tool is useful to you:
 
 ## License
 
-MIT OR Apache-2.0, at your option. Bundle it, fork it, repackage it, vendor it into a distribution. The Recursive font in `docs/fonts/` and embedded in `docs/how-it-works.svg` is under the SIL OFL 1.1, see `docs/recursive-OFL.txt`.
+MIT OR Apache-2.0, at your option. Bundle it, fork it, repackage it, vendor it into a distribution. The Recursive font in [docs/fonts/](docs/fonts/) and embedded in [docs/how-it-works.svg](docs/how-it-works.svg) is under the SIL OFL 1.1, see [docs/recursive-OFL.txt](docs/recursive-OFL.txt).
 
 ---
 
