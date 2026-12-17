@@ -476,6 +476,21 @@ fn parse_name(name: &str) -> Result<String, String> {
     }
 }
 
+/// The `--name` argument of an `add` command printed for `name` to paste, empty unless every
+/// character of `name` reads as plain text inside single quotes in any shell, since a user may
+/// paste it into fish, which quotes differently, and a name may hold bidi controls.
+fn name_arg(name: &str) -> String {
+    let is_plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '@' | '-'));
+    if is_plain {
+        format!(" --name='{name}'")
+    } else {
+        String::new()
+    }
+}
+
 /// The name a carrier gets when `--name` is left out: the node's alias when it has one that
 /// passes the name check, else `node` and the last 8 characters of its Node ID, which tell two
 /// alias-less carriers apart in `status`. The alias comes from a peer's announcement.
@@ -944,7 +959,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
             "To add it back later, run `{}`.",
             view::carry_command(
                 service::unit_from_env(),
-                &format!("add {nid} --name '{}'", carrier.name.replace('\'', "'\\''"))
+                &format!("add {nid}{}", name_arg(&carrier.name))
             )
         ))
     );
@@ -1408,7 +1423,8 @@ fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
                 "{} {}",
                 style.warn_mark(),
                 style.bold(&format!(
-                    "Couldn't list the private repositories whose identity lets {shown} read them ({err}). Run {} again to list them once that is fixed.",
+                    "Couldn't list the private repositories whose identity lets {shown} read them ({}). Run {} again to list them once that is fixed.",
+                    state::printable(&err),
                     view::carry_command(unit, &format!("report {nid}"))
                 ))
             );
@@ -1470,7 +1486,7 @@ fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
                         unit,
                         &format!("inspect {rid} --identity")
                     )),
-                    style.dim(&format!("({err})"))
+                    style.dim(&format!("({})", state::printable(&err.to_string())))
                 );
             }
         }
@@ -1817,6 +1833,27 @@ mod tests {
         let mut page = Vec::new();
         render_man(Cli::command(), &mut page).expect("the page renders");
         assert!(String::from_utf8_lossy(&page).contains(&footer));
+    }
+
+    /// A printed command is pasted into whatever shell the user runs, fish among them, which
+    /// quotes differently, and a name may hold bidi controls that reorder what is shown. Only a
+    /// name of plain characters is printed, and otherwise the user types it again.
+    #[test]
+    fn a_name_is_put_in_a_command_to_paste_only_when_every_shell_reads_it_as_text() {
+        assert_eq!(name_arg("Pixel 8 phone"), " --name='Pixel 8 phone'");
+        assert_eq!(name_arg("me@work_1.b-c"), " --name='me@work_1.b-c'");
+        for name in [
+            "it's",
+            "a\\b",
+            "$(id)",
+            "`id`",
+            "a\u{202e}b",
+            "Pïxel",
+            "a;b",
+            "",
+        ] {
+            assert_eq!(name_arg(name), "", "{name}");
+        }
     }
 
     #[test]
