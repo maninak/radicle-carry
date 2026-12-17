@@ -104,16 +104,6 @@ pub struct Read {
     pub unpushed: Vec<(Oid, String)>,
 }
 
-/// Whether a hold needs the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hold {
-    /// Shown as `!`, as no node of yours will clear it by itself.
-    NeedsYou,
-    /// Only your side holds unstamped merges of yours your default branch holds, as rad
-    /// carry's push writes, which the node's next change after it syncs takes in.
-    UntilSynced,
-}
-
 /// A tip held back as it redacts or edits your work its node did not make, or repeats a
 /// change of yours, or an object held back as your changes to it have diverged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +111,6 @@ pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
     pub subject: String,
     pub why: String,
-    pub hold: Hold,
 }
 
 /// What your ref of one object needs, from the tips of live nodes it lacks. `holds(a, b)` says
@@ -715,7 +704,7 @@ fn unchosen_change(
 ) -> Option<Found> {
     let id = short(change);
     let unknown = |what: String| {
-        Some((what, Publishes::Unknown, Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned())))
+        Some((what, Publishes::Unknown, Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned())))
     };
     let Ok(entry) = repo.load(change) else {
         return unknown(format!("a change this node cannot read ({id})"));
@@ -735,13 +724,13 @@ fn unchosen_change(
                 .name_of(&nid)
                 .map_or_else(|| format!("node {nid}"), str::to_owned);
             let add_back = Some(format!(
-                "If that node is yours and you trust what it signed, `rad carry add {nid}` lets this change through"
+                "If that node is yours and you have seen everything it signed, `rad carry add {nid}` would let this change through and copy everything else it signed into your namespace"
             ));
             match config.standing(&nid) {
                 Standing::Live => return None,
                 Standing::Reported => (
                     format!("{name}, which you reported"),
-                    Some("It waits for as long as this node stores that change. A merge from the Radicle CLI publishes it too if that patch is open".to_owned()),
+                    Some("The wait lasts as long as this node stores that change".to_owned()),
                 ),
                 Standing::Held => (format!("{name}, which is paused"), add_back),
                 Standing::Forgotten => (format!("{name}, which you removed"), add_back),
@@ -750,11 +739,11 @@ fn unchosen_change(
         }
         Ok(stamp::Read::Newer) => (
             "a node whose stamp has a newer format".to_owned(),
-            Some("Updating rad carry lets it read that stamp".to_owned()),
+            Some("Updating rad carry would let it read that stamp".to_owned()),
         ),
-        Ok(stamp::Read::Unstamped) => ("no named node".to_owned(), Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned())),
+        Ok(stamp::Read::Unstamped) => ("no named node".to_owned(), Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned())),
         Ok(stamp::Read::Bad { reason, .. }) => {
-            (format!("a node whose stamp is bad ({reason})"), Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned()))
+            (format!("a node whose stamp is bad ({reason})"), Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned()))
         }
         Err(err) => (
             format!("a node stamp this node cannot read yet ({err})"),
@@ -930,7 +919,6 @@ fn plan(
             held.push(Held {
                 subject: subject.clone(),
                 why: why.clone(),
-                hold: Hold::NeedsYou,
             });
             Some(why)
         } else if let Some((why, is_held)) =
@@ -940,7 +928,6 @@ fn plan(
                 held.push(Held {
                     subject: subject.clone(),
                     why: why.clone(),
-                    hold: Hold::NeedsYou,
                 });
             }
             Some(why)
@@ -968,7 +955,10 @@ fn plan(
         Step::Forward(to) => to,
         // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
         Step::Diverged => {
-            let (why, hold) = match only_pushed_merges_ahead(
+            // Ahead only by merges your default branch holds, the patch is merged, so it gets
+            // a log line and no status row, which would otherwise stay for good when that node
+            // never changes the patch again
+            let (why, is_held) = match only_pushed_merges_ahead(
                 repo,
                 user,
                 kind,
@@ -989,18 +979,20 @@ fn plan(
                     );
                     (
                         format!(
-                            "your side holds a merge of yours that {name} has not synced yet. It is copied with {name}'s next change to it after {name} syncs"
+                            "your namespace holds a merge of yours that {name} has not synced yet. It will be copied with {name}'s next change to it after {name} syncs"
                         ),
-                        Hold::UntilSynced,
+                        false,
                     )
                 }
-                None => (diverged_why(kind), Hold::NeedsYou),
+                None => (diverged_why(kind), true),
             };
             skipped.push(format!(
                 "{rid}: {} {object} is not copied: {why}",
                 kind.noun()
             ));
-            held.push(Held { subject, why, hold });
+            if is_held {
+                held.push(Held { subject, why });
+            }
             return None;
         }
     };
@@ -1141,7 +1133,6 @@ fn reported_holds(
             why: format!(
                 "{name}, which you reported, signed changes to it as you that your namespace lacks. A change to this {noun} from the Radicle CLI would publish them as yours. See {HOLDS}"
             ),
-            hold: Hold::NeedsYou,
         });
     }
 }
@@ -2361,8 +2352,9 @@ mod tests {
 
     /// After rad carry pushes the phone's merge, heartwood's own Merge sits on your side alone
     /// until the phone syncs it, so a comment the phone writes before then diverges from it.
-    /// That waits with no `!`, as the phone's next change after it syncs clears it, and a
-    /// change of yours from the phone ahead of your side is a real divergence.
+    /// That waits with no status row, as the patch is merged and the phone's next change after
+    /// it syncs clears it, and a change of yours from the phone ahead of your side is a real
+    /// divergence.
     #[test]
     fn a_side_ahead_only_by_the_pushed_merge_waits_quietly() {
         let (_dir, repo) = storage();
@@ -2436,13 +2428,13 @@ mod tests {
         let config = config(Standing::Live, 8);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
-        assert_eq!(
-            read.held,
-            [Held {
-                subject: format!("Patch {} \"a patch\"", short(*id)),
-                why: "your side holds a merge of yours that phone has not synced yet. It is copied with phone's next change to it after phone syncs".to_owned(),
-                hold: Hold::UntilSynced,
-            }]
+        assert_eq!(read.held, Vec::new());
+        assert!(
+            read.skipped
+                .iter()
+                .any(|line| line.contains("has not synced yet")),
+            "{:?}",
+            read.skipped
         );
         // Your side ahead by a change of yours the phone made is no merge rad carry pushed
         set(7, merge);
@@ -2456,10 +2448,7 @@ mod tests {
         set(7, other);
         set(8, comment);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(
-            read.held.iter().map(|held| held.hold).collect::<Vec<_>>(),
-            [Hold::NeedsYou]
-        );
+        assert_eq!(read.held.len(), 1);
     }
 
     /// heartwood's merge push writes a Merge whose parents are every namespace's tip of each
@@ -2533,7 +2522,7 @@ mod tests {
                     short(comment)
                 ),
                 publishes: Publishes::Yours,
-                next: Some("It waits for as long as this node stores that change. A merge from the Radicle CLI publishes it too if that patch is open".to_owned()),
+                next: Some("The wait lasts as long as this node stores that change".to_owned()),
             }]
         );
         assert_eq!(

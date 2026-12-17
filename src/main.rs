@@ -845,14 +845,16 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             }
         ),
     );
-    // Said once, and only while it is true: a stopped service pushes nothing yet
-    let outlook = if is_service_running(&dir) {
-        format!(
-            " From now on, rad carry will push the merges {shown} signs and copy its issue and patch changes into your namespace."
-        )
+    // A stopped service pushes and copies nothing yet, so it says when this starts. The copy
+    // takes what the node signed before today too, so it is said either way
+    let when = if is_service_running(&dir) {
+        "From now on, rad carry"
     } else {
-        String::new()
+        "Once the rad carry service runs, it"
     };
+    let outlook = format!(
+        " {when} will push the merges {shown} signs and copy into your namespace its issue and patch changes, those it signed before now included."
+    );
     let head = if is_added {
         format!("{shown} is no longer paused.")
     } else {
@@ -871,7 +873,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "The issue and patch changes it signed while {meanwhile} will be copied into your namespace now."
+                "The issue and patch changes it signed while {meanwhile} will be copied into your namespace."
             ))
         );
     }

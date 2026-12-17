@@ -435,11 +435,9 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
-        // A held change waits for the user like a held merge, and is no error. One that clears
-        // when a node of yours syncs waits with no mark
+        // A held change waits for the user like a held merge, and is no error
         let held = match problem.message.as_str() {
             state::HELD_CHANGE => Some(Mark::Warn),
-            state::WAITING_CHANGE => Some(Mark::Neutral),
             _ => None,
         };
         let is_held = held.is_some();

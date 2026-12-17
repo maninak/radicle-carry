@@ -196,12 +196,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .problems
             .into_iter()
             .filter(|problem| {
-                ![
-                    state::HELD_CHANGE,
-                    state::WAITING_CHANGE,
-                    state::COPY_FAILED,
-                ]
-                .contains(&problem.message.as_str())
+                ![state::HELD_CHANGE, state::COPY_FAILED].contains(&problem.message.as_str())
             })
             .collect(),
         first_seen: last.first_seen,
@@ -1366,6 +1361,11 @@ impl Service {
             self.copy_failed.remove(&rid);
             lock.note(&format!("Copied into your namespace in {rid}"));
         } else {
+            let failed = if failed == 1 {
+                "1 issue or patch".to_owned()
+            } else {
+                format!("{failed} issues or patches")
+            };
             self.copy_failed.insert(
                 rid,
                 format!("couldn't copy {failed} into your namespace, tried again every minute ({last_error})"),
@@ -1392,20 +1392,27 @@ impl Service {
                     self.log_once(Level::Info, line);
                 }
                 let mut held = read.held;
-                // A Merge the merge step is not waiting to push, as it refused it or `add` set
-                // it aside, would keep every later change to that patch out for good
+                // A Merge the merge step refused, or `add` set aside, would keep every later
+                // change to that patch out for good. A patch it has not judged yet, as when
+                // this pass deferred the merges, is no claim, and one with a Merge of yours
+                // done, merged or replaced by a later merge, needs nothing from the user
                 for (patch, subject) in read.unpushed {
-                    let is_waiting = self.tracked.iter().any(|(key, tracked)| {
-                        key.rid == rid && *key.patch == patch && tracked.state == State::Waiting
-                    });
-                    if !is_waiting {
+                    let states: Vec<&State> = self
+                        .tracked
+                        .iter()
+                        .filter(|(key, _)| key.rid == rid && *key.patch == patch)
+                        .map(|(_, tracked)| &tracked.state)
+                        .collect();
+                    let is_refused = states.contains(&&State::Refused)
+                        && !states.contains(&&State::Waiting)
+                        && !states.contains(&&State::Done);
+                    if is_refused {
                         held.push(copy::Held {
                             subject,
                             why: format!(
-                                "it holds a merge of yours that rad carry will not push, so nothing later on this patch is copied. See {}",
+                                "it holds a merge of yours that rad carry will not push, so nothing later on this patch will be copied. See {}",
                                 copy::HOLDS
                             ),
-                            hold: copy::Hold::NeedsYou,
                         });
                     }
                 }
@@ -1803,6 +1810,11 @@ impl Service {
         if let Some(next) = &first.next {
             detail.push_str(&format!(". {next}"));
         }
+        if first.publishes == copy::Publishes::Yours {
+            detail.push_str(
+                ". Any change to that patch from the Radicle CLI, a merge included, would publish it as yours too",
+            );
+        }
         detail.push_str(&format!(". See {}", copy::HOW));
         Some(Outcome::wait(
             format!("{name}: waits. {detail}"),
@@ -1848,23 +1860,15 @@ impl Service {
                     .iter()
                     .cloned()
                     .chain(self.copy_held.iter().flat_map(|(rid, held)| {
-                        held.iter().map(|held| {
-                            let is_user_needed = held.hold == copy::Hold::NeedsYou;
-                            Problem {
-                                rid: rid.to_string(),
-                                message: if is_user_needed {
-                                    state::HELD_CHANGE
-                                } else {
-                                    state::WAITING_CHANGE
-                                }
-                                .to_owned(),
-                                said: state::Said {
-                                    subject: Some(held.subject.clone()),
-                                    detail: Some(held.why.clone()),
-                                    is_user_needed,
-                                    ..state::Said::default()
-                                },
-                            }
+                        held.iter().map(|held| Problem {
+                            rid: rid.to_string(),
+                            message: state::HELD_CHANGE.to_owned(),
+                            said: state::Said {
+                                subject: Some(held.subject.clone()),
+                                detail: Some(held.why.clone()),
+                                is_user_needed: true,
+                                ..state::Said::default()
+                            },
                         })
                     }))
                     .chain(self.copy_failed.iter().map(|(rid, why)| Problem {

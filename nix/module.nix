@@ -125,7 +125,7 @@ in
       }
       {
         assertion = config.services.radicle.enable;
-        message = "services.radicle.carry pushes merges through the node services.radicle runs, so it needs services.radicle.enable.";
+        message = "services.radicle.carry pushes merges and copies issue and patch changes through the node services.radicle runs, so it needs services.radicle.enable.";
       }
     ];
 
