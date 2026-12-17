@@ -476,9 +476,9 @@ fn parse_name(name: &str) -> Result<String, String> {
     }
 }
 
-/// The `--name` argument of an `add` command printed for `name` to paste, empty unless every
-/// character of `name` reads as plain text inside single quotes in any shell, since a user may
-/// paste it into fish, which quotes differently, and a name may hold bidi controls.
+/// The `--name` argument of an `add` command printed for `name` to paste, a `<name>` placeholder
+/// unless every character of `name` reads as plain text inside single quotes in any shell, since
+/// a user may paste it into fish, which quotes differently, and a name may hold bidi controls.
 fn name_arg(name: &str) -> String {
     let is_plain = !name.is_empty()
         && name
@@ -487,7 +487,7 @@ fn name_arg(name: &str) -> String {
     if is_plain {
         format!(" --name='{name}'")
     } else {
-        String::new()
+        " --name <name>".to_owned()
     }
 }
 
@@ -1837,7 +1837,7 @@ mod tests {
 
     /// A printed command is pasted into whatever shell the user runs, fish among them, which
     /// quotes differently, and a name may hold bidi controls that reorder what is shown. Only a
-    /// name of plain characters is printed, and otherwise the user types it again.
+    /// name of plain characters is printed, and otherwise a placeholder the user fills in.
     #[test]
     fn a_name_is_put_in_a_command_to_paste_only_when_every_shell_reads_it_as_text() {
         assert_eq!(name_arg("Pixel 8 phone"), " --name='Pixel 8 phone'");
@@ -1852,7 +1852,7 @@ mod tests {
             "a;b",
             "",
         ] {
-            assert_eq!(name_arg(name), "", "{name}");
+            assert_eq!(name_arg(name), " --name <name>", "{name}");
         }
     }
 
