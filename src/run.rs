@@ -199,7 +199,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .filter(|problem| {
                 ![state::HELD_CHANGE, state::COPY_FAILED].contains(&problem.message.as_str())
             })
-            .filter(|problem| !cleared.contains(problem))
+            .filter(|problem| !state::is_cleared(problem, &cleared))
             .collect(),
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
@@ -498,7 +498,8 @@ impl Service {
     fn drop_cleared(&mut self) -> bool {
         let cleared = state::read_cleared(&self.dir);
         let before = self.problems.len();
-        self.problems.retain(|problem| !cleared.contains(problem));
+        self.problems
+            .retain(|problem| !state::is_cleared(problem, &cleared));
         self.problems.len() != before
     }
 

@@ -1696,21 +1696,19 @@ fn clear() -> Result<(), Failure> {
         .collect();
     let new: Vec<&state::Problem> = published
         .iter()
-        .filter(|problem| !before.contains(problem))
+        .filter(|problem| !state::is_cleared(problem, &before))
         .collect();
     state::write_cleared(&dir, &published)
         .map_err(|err| Error::msg("writing the cleared list", err.to_string()))?;
     if new.is_empty() {
         println!("{} Nothing to clear.", style.ok_mark());
-        if after_push.is_some() {
-            println!("  Run it again to clear what that push named.");
-        }
     }
+    // Marked as something to read, since what it names stays published
     for problem in new {
         let repo = problem.said.repo_name.as_deref().unwrap_or(&problem.rid);
         println!(
             "{} Cleared in {} ({}): {}",
-            style.ok_mark(),
+            style.warn_mark(),
             state::printable(repo),
             problem.rid,
             view::problem_text(problem, state::now())
@@ -1726,7 +1724,9 @@ fn status() -> Result<ExitCode, Failure> {
     // A clear the service has not read yet shows at once
     if let Some(status) = &mut status {
         let cleared = state::read_cleared(&dir);
-        status.problems.retain(|problem| !cleared.contains(problem));
+        status
+            .problems
+            .retain(|problem| !state::is_cleared(problem, &cleared));
     }
     let now = state::now();
     let unit = service::unit_from_env();

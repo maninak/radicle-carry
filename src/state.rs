@@ -298,6 +298,12 @@ pub fn read_cleared(dir: &Path) -> Vec<Problem> {
         .unwrap_or_default()
 }
 
+/// Whether the user cleared `problem`. Only the whole problem matches, so a later alarm that
+/// differs from a cleared one in any word still shows.
+pub fn is_cleared(problem: &Problem, cleared: &[Problem]) -> bool {
+    cleared.contains(problem)
+}
+
 /// Writes the cleared list through a temporary file and a rename, so a reader never sees half.
 pub fn write_cleared(dir: &Path, cleared: &[Problem]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
@@ -313,6 +319,28 @@ pub fn write_cleared(dir: &Path, cleared: &[Problem]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A looser match would hide a later alarm, the only notice of what a push published.
+    #[test]
+    fn a_cleared_alarm_is_dropped_and_one_that_differs_only_in_detail_stays() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let alarm = |detail: &str| Problem {
+            rid: "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P".to_owned(),
+            message: PUBLISHED.to_owned(),
+            said: Said {
+                repo_name: Some("carry".to_owned()),
+                subject: Some("R1 \"Fix\" from phone".to_owned()),
+                detail: Some(detail.to_owned()),
+                fix: Some(CLEAR_ARGS.to_owned()),
+                is_user_needed: true,
+            },
+        };
+        let (cleared, later) = (alarm("on patch aaaaaaa"), alarm("on patch bbbbbbb"));
+        write_cleared(dir.path(), std::slice::from_ref(&cleared)).expect("written");
+        let read = read_cleared(dir.path());
+        assert!(is_cleared(&cleared, &read));
+        assert!(!is_cleared(&later, &read));
+    }
 
     #[test]
     fn a_peer_written_title_prints_its_control_characters_escaped() {
