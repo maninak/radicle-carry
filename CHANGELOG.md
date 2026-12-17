@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-17
 
 ### Added
 
@@ -48,5 +48,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Reproducible builds from source with `just repro`.
 - An audit map in `SECURITY.md`.
 
-[Unreleased]: https://github.com/maninak/radicle-carry/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/maninak/radicle-carry/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/maninak/radicle-carry/releases/tag/v0.2.0
 [0.1.0]: https://github.com/maninak/radicle-carry/releases/tag/v0.1.0
