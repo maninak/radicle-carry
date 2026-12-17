@@ -8,9 +8,9 @@
 //! parent of a change.
 //!
 //! Each copy is a `git push rad` with no force, so git refuses any move that is not a
-//! fast-forward and a ref the Radicle CLI wrote in between is never rewound. When your ref and a
-//! tip each hold changes the other lacks, one new change signed with your Radicle CLI's private
-//! key joins exactly those, and nothing else storage holds.
+//! fast-forward and a ref the Radicle CLI wrote in between is never rewound. The copy signs
+//! nothing, so where your ref and a tip each hold changes the other lacks, it waits for your next
+//! change from the Radicle CLI, which builds on every tip.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -18,7 +18,7 @@ use std::process::Stdio;
 
 use radicle::Profile;
 use radicle::cob::change::Storage as _;
-use radicle::cob::{self, Evaluate, ObjectId, Op, TypeName, issue, patch};
+use radicle::cob::{self, ObjectId, Op, TypeName, issue, patch};
 use radicle::crypto::PublicKey;
 use radicle::git::Oid;
 use radicle::git::raw;
@@ -59,13 +59,13 @@ impl Kind {
     }
 }
 
-/// What a copy writes at your ref of one object.
+/// What your ref of one object needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// Your ref moves forward to this tip, which holds everything your ref held.
     Forward(Oid),
-    /// A new change of yours whose parents are these, your ref's tip among them when you have one.
-    Join(Vec<Oid>),
+    /// No one tip holds every other and your ref, so nothing is copied.
+    Diverged,
 }
 
 /// One object's copy.
@@ -73,7 +73,8 @@ pub enum Step {
 pub struct Copy {
     pub kind: Kind,
     pub object: Oid,
-    pub step: Step,
+    /// The tip your ref moves forward to.
+    pub to: Oid,
     /// The nodes whose stamps the copied tips carry.
     pub nodes: Vec<NodeId>,
     pub title: String,
@@ -87,12 +88,12 @@ pub struct Read {
     pub skipped: Vec<String>,
     /// Tips held back as they redact or edit your work their node did not make or repeat a
     /// change of yours, which `rad carry status` shows, as one may be a lost node erasing your
-    /// work or anyone replaying it, and joins held back as they could undo a label change.
+    /// work or anyone replaying it, and objects held back as they have diverged.
     pub held: Vec<Held>,
 }
 
 /// A tip held back as it redacts or edits your work its node did not make, or repeats a
-/// change of yours, or a join held back as it could undo a label change it does not hold.
+/// change of yours, or an object held back as your changes to it have diverged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
@@ -102,8 +103,7 @@ pub struct Held {
 
 /// What your ref of one object needs, from the tips of live nodes it lacks. `holds(a, b)` says
 /// whether `a`'s history holds `b`, `a` included. A tip your ref holds needs nothing, a tip that
-/// holds your ref and every other tip is a fast-forward, and anything else is a join of the
-/// tips no other one holds.
+/// holds your ref and every other tip is a fast-forward, and anything else has diverged.
 pub fn decide(own: Option<Oid>, tips: &[Oid], holds: impl Fn(Oid, Oid) -> bool) -> Option<Step> {
     let new: BTreeSet<Oid> = tips
         .iter()
@@ -125,7 +125,7 @@ pub fn decide(own: Option<Oid>, tips: &[Oid], holds: impl Fn(Oid, Oid) -> bool) 
         .collect();
     match newest.as_slice() {
         [tip] => Some(Step::Forward(*tip)),
-        _ => Some(Step::Join(newest)),
+        _ => Some(Step::Diverged),
     }
 }
 
@@ -394,23 +394,6 @@ fn rewrites_your_work_its_node_did_not_make(
     })
 }
 
-/// Why a change is not one a live node made.
-enum NotLive {
-    /// Its signature and stamp verify and name a node that is not added, or is paused, removed
-    /// or reported, so it is a change of yours that node made.
-    StampedByOther(String),
-    /// It cannot be told whose it is.
-    Unjudged(String),
-}
-
-impl NotLive {
-    fn why(&self) -> &str {
-        match self {
-            NotLive::StampedByOther(why) | NotLive::Unjudged(why) => why,
-        }
-    }
-}
-
 /// The node that stamped `change`, when its signature verifies and that node is added and not
 /// paused, else why not.
 fn live_node(
@@ -420,28 +403,21 @@ fn live_node(
     object: Oid,
     change: Oid,
     entry: &cob::Entry,
-) -> Result<NodeId, NotLive> {
+) -> Result<NodeId, String> {
     if !entry.valid_signatures() {
-        return Err(NotLive::Unjudged(
-            "its signature does not verify".to_owned(),
-        ));
+        return Err("its signature does not verify".to_owned());
     }
     let why = match stamp_of(repo, kind, object, change, entry) {
         Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
             Standing::Live => return Ok(nid),
-            standing => {
-                return Err(NotLive::StampedByOther(format!(
-                    "node {nid} {}",
-                    standing_text(standing)
-                )));
-            }
+            standing => format!("node {nid} {}", standing_text(standing)),
         },
         Ok(stamp::Read::Newer) => "its node stamp is of a newer version".to_owned(),
         Ok(stamp::Read::Unstamped) => "it has no node stamp".to_owned(),
         Ok(stamp::Read::Bad { reason, .. }) => reason.to_owned(),
         Err(err) => format!("its node stamp cannot be read yet ({err})"),
     };
-    Err(NotLive::Unjudged(why))
+    Err(why)
 }
 
 /// Why a change of yours that `tip` would bring into your namespace is not one a live node
@@ -474,12 +450,7 @@ fn ancestor_not_live(
             }
             live_node(repo, config, kind, object, *change, &entry)
                 .err()
-                .map(|not_live| {
-                    format!(
-                        "the change {change} of yours under it is not copied: {}",
-                        not_live.why()
-                    )
-                })
+                .map(|why| format!("the change {change} of yours under it is not copied: {why}"))
         })
 }
 
@@ -530,10 +501,6 @@ pub fn read(
     config: &Config,
     others: &mut HashSet<Oid>,
 ) -> Result<Read, Error> {
-    let doc = repo
-        .identity_doc()
-        .context("reading the repository's identity")?;
-    let is_delegate = doc.doc.is_delegate(&(*user).into());
     let main = repo.default_branch().ok().and_then(|branch| {
         repo.backend
             .refname_to_id(&format!("refs/namespaces/{user}/{branch}"))
@@ -551,7 +518,6 @@ pub fn read(
                 object,
                 &tips,
                 main,
-                is_delegate,
                 others,
                 &mut read.skipped,
                 &mut read.held,
@@ -572,7 +538,6 @@ fn plan(
     object: Oid,
     tips: &[(NodeId, Oid)],
     main: Option<Oid>,
-    is_delegate: bool,
     others: &mut HashSet<Oid>,
     skipped: &mut Vec<String>,
     held: &mut Vec<Held>,
@@ -626,8 +591,6 @@ fn plan(
     }
     let what = |tip: Oid| format!("{rid}: the change {tip} on {} {object}", kind.noun());
     let mut live: BTreeMap<Oid, NodeId> = BTreeMap::new();
-    // Tips of yours a node that is not live stamped, whose changes a join may leave out
-    let mut not_live: HashSet<Oid> = HashSet::new();
     for (tip, (entry, namespaces)) in &signed {
         if own.is_some_and(|own| histories.get(&own).is_some_and(|held| held.contains(tip))) {
             continue;
@@ -640,12 +603,7 @@ fn plan(
                 "{} is not copied yet: node {nid} stamped it, and that node's own namespace does not hold it here",
                 what(*tip)
             )),
-            Err(refused) => {
-                if matches!(refused, NotLive::StampedByOther(_)) {
-                    not_live.insert(*tip);
-                }
-                skipped.push(format!("{} is not copied: {}", what(*tip), refused.why()));
-            }
+            Err(why) => skipped.push(format!("{} is not copied: {why}", what(*tip))),
         }
     }
     if live.is_empty() {
@@ -734,55 +692,13 @@ fn plan(
         copied.push((*tip, *nid));
     }
     let copied_tips: Vec<Oid> = copied.iter().map(|(tip, _)| *tip).collect();
-    let step = decide(own, &copied_tips, |a, b| {
+    let to = match decide(own, &copied_tips, |a, b| {
         histories.get(&a).is_some_and(|held| held.contains(&b))
-    })?;
-    // A delegate may label anything, so a join of theirs applies on every node. Anyone else's
-    // label must match each node's own view, and a node whose view differs would drop the join
-    // with every later change of yours on top of it
-    if matches!(step, Step::Join(_)) && !is_delegate {
-        skipped.push(format!(
-            "{rid}: {} {object} is not copied: your changes to it and another node's have diverged, which only a delegate can join, so it waits for your next change to it",
-            kind.noun()
-        ));
-        return None;
-    }
-    // A join sets the labels its parents give the object, and heartwood applies it after any
-    // change beside them, so it would undo a label change it does not hold, signed as yours.
-    // So every change heartwood applies under any tip must be under a parent, except under a
-    // tip of yours a node that is not live stamped, which is left out on purpose
-    if let Step::Join(parents) = &step {
-        let joined: HashSet<Oid> = parents
-            .iter()
-            .filter_map(|parent| histories.get(parent))
-            .flatten()
-            .copied()
-            .collect();
-        // One walk from those tips, stopping at a joined change, as all under it is joined too
-        let mut beside: Vec<Oid> = Vec::new();
-        let mut seen: HashSet<Oid> = HashSet::new();
-        let mut queue: Vec<Oid> = tips
-            .iter()
-            .map(|(_, tip)| *tip)
-            .filter(|tip| !not_live.contains(tip))
-            .collect();
-        while let Some(change) = queue.pop() {
-            if joined.contains(&change) || !seen.insert(change) {
-                continue;
-            }
-            if evaluated.applied.contains(&change) {
-                beside.push(change);
-            }
-            if let Ok(entry) = repo.load(change) {
-                queue.extend(entry.parents.iter().copied());
-            }
-        }
-        // The least, so the skipped line is the same on every pass
-        beside.sort();
-        if let Some(change) = beside.first() {
-            let why = format!(
-                "your changes to it and another node's have diverged, and a join of them could undo a label change in {change}, which neither holds, so it waits for your next change to it from the Radicle CLI"
-            );
+    })? {
+        Step::Forward(to) => to,
+        // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
+        Step::Diverged => {
+            let why = "your changes to it from your nodes have diverged, so it waits until your next change to it from the Radicle CLI, or a node's next one after it fetched yours, takes them all in".to_owned();
             skipped.push(format!(
                 "{rid}: {} {object} is not copied: {why}",
                 kind.noun()
@@ -790,170 +706,19 @@ fn plan(
             held.push(Held { subject, why });
             return None;
         }
-    }
-    let held = |tip: &Oid| match &step {
-        Step::Forward(to) => histories.get(to).is_some_and(|held| held.contains(tip)),
-        Step::Join(parents) => parents
-            .iter()
-            .any(|parent| histories.get(parent).is_some_and(|held| held.contains(tip))),
     };
     let nodes: BTreeSet<NodeId> = copied
         .iter()
-        .filter(|(tip, _)| held(tip))
+        .filter(|(tip, _)| histories.get(&to).is_some_and(|held| held.contains(tip)))
         .map(|(_, nid)| *nid)
         .collect();
     Some(Copy {
         kind,
         object,
-        step,
+        to,
         nodes: nodes.into_iter().collect(),
         title: evaluated.title,
     })
-}
-
-/// Points one ref under a namespace of its own at each of `parents` in `scratch`, and nothing
-/// else under `refs/namespaces`, so heartwood evaluates the object over those changes alone.
-/// `scratch` reads storage's objects through its alternates.
-fn view(
-    scratch: &raw::Repository,
-    rid: RepoId,
-    kind: Kind,
-    object: Oid,
-    parents: &[Oid],
-) -> Result<Repository, Error> {
-    clear_view(scratch)?;
-    for (number, parent) in parents.iter().enumerate() {
-        // Any key will do, as heartwood judges a change by its author and not its namespace
-        let byte = u8::try_from(number + 1)
-            .map_err(|_| Error::msg("joining", "too many changes to join at once"))?;
-        let namespace = PublicKey::from(
-            ed25519_dalek::SigningKey::from_bytes(&[byte; 32])
-                .verifying_key()
-                .to_bytes(),
-        );
-        scratch
-            .reference(
-                &format!(
-                    "refs/namespaces/{namespace}/refs/cobs/{}/{object}",
-                    kind.type_name()
-                ),
-                (*parent).into(),
-                true,
-                "rad carry: the join's view",
-            )
-            .context("writing the join's view")?;
-    }
-    let backend = raw::Repository::open_bare(scratch.path()).context("opening the scratch repo")?;
-    Ok(Repository { id: rid, backend })
-}
-
-fn clear_view(scratch: &raw::Repository) -> Result<(), Error> {
-    let mut names = Vec::new();
-    for reference in scratch
-        .references_glob("refs/namespaces/*")
-        .context("listing the scratch repo's refs")?
-    {
-        let reference = reference.context("reading a scratch ref")?;
-        if let Ok(name) = reference.name() {
-            names.push(name.to_owned());
-        }
-    }
-    for name in names {
-        scratch
-            .find_reference(&name)
-            .and_then(|mut reference| reference.delete())
-            .context("clearing the join's view")?;
-    }
-    Ok(())
-}
-
-/// Writes the change that joins `parents` in `scratch`, signed with `signer`, and returns it.
-/// It labels the object with the labels it has over `parents` alone, so it changes nothing
-/// there and takes no label from a change it does not join, and it is applied over them first,
-/// as heartwood applies a change before it writes one. `identity` is the change's resource.
-pub fn join(
-    scratch: &raw::Repository,
-    rid: RepoId,
-    identity: Oid,
-    kind: Kind,
-    object: Oid,
-    parents: &[Oid],
-    signer: &impl radicle::crypto::Signer,
-) -> Result<Oid, Error> {
-    let view = view(scratch, rid, kind, object, parents)?;
-    let joined = match kind {
-        Kind::Issue => join_as::<issue::Issue>(
-            scratch,
-            &view,
-            identity,
-            kind,
-            object,
-            parents,
-            signer,
-            |issue| {
-                cob::store::encoding::encode(issue::Action::Label {
-                    labels: issue.labels().cloned().collect(),
-                })
-            },
-        ),
-        Kind::Patch => join_as::<patch::Patch>(
-            scratch,
-            &view,
-            identity,
-            kind,
-            object,
-            parents,
-            signer,
-            |patch| {
-                cob::store::encoding::encode(patch::Action::Label {
-                    labels: patch.labels().cloned().collect(),
-                })
-            },
-        ),
-    };
-    drop(view);
-    clear_view(scratch)?;
-    joined
-}
-
-#[allow(clippy::too_many_arguments)]
-fn join_as<T>(
-    scratch: &raw::Repository,
-    view: &Repository,
-    identity: Oid,
-    kind: Kind,
-    object: Oid,
-    parents: &[Oid],
-    signer: &impl radicle::crypto::Signer,
-    label: impl FnOnce(&T) -> Result<Vec<u8>, serde_json::Error>,
-) -> Result<Oid, Error>
-where
-    T: Evaluate<Repository>,
-    T::Error: std::error::Error + Send + Sync + 'static,
-{
-    let id = ObjectId::from(object);
-    let mut cob = cob::get::<T, _>(view, kind.type_name(), &id)
-        .context("reading the object to join")?
-        .ok_or_else(|| Error::msg("reading the object to join", "it is gone"))?;
-    let action = label(&cob.object).context("encoding the join")?;
-    let entry = scratch
-        .store(
-            Some(identity),
-            Vec::new(),
-            signer,
-            cob::change::Template {
-                type_name: kind.type_name().clone(),
-                tips: parents.to_vec(),
-                message: format!("Join your changes to this {}", kind.noun()),
-                embeds: Vec::new(),
-                contents: cob::Contents::new(action),
-            },
-        )
-        .context("writing the join")?;
-    cob.object
-        .apply(&entry, std::iter::empty(), view)
-        .context("checking the join applies")?;
-    Ok(entry.id)
 }
 
 /// The ref a copy moves, as the push names it.
@@ -1019,8 +784,8 @@ pub fn push_refs(
 }
 
 /// Writes `copies` into the user's namespace of `rid` with one `git push rad`, so heartwood
-/// signs the refs and announces them. Returns how each copy went, in order, as a join that
-/// cannot be written or a ref git refuses leaves the others to be written.
+/// signs the refs and announces them. Returns how each copy went, in order, as a ref git
+/// refuses leaves the others to be written.
 pub fn write(
     profile: &Profile,
     carry_dir: &Path,
@@ -1042,71 +807,25 @@ pub fn write(
         .unwrap_or(branch.as_str())
         .to_owned();
     let scratch = crate::push::scratch(carry_dir, &rid, repo.path(), &short)?;
-    let scratch_repo = raw::Repository::open_bare(&scratch).context("opening the scratch repo")?;
-    // The change names the identity the repo has now, as heartwood's own changes do, and
-    // heartwood checks who may label against it
-    let identity: Oid = repo
-        .identity_head()
-        .context("reading the repository's identity")?;
     drop(repo);
-    let mut outcomes: Vec<Result<(), String>> = Vec::new();
-    let mut refspecs = Vec::new();
-    for copy in copies {
-        let target = match &copy.step {
-            Step::Forward(tip) => Ok(*tip),
-            Step::Join(parents) => joined(profile, &scratch_repo, rid, identity, copy, parents),
-        };
-        match target {
-            Ok(target) => {
-                refspecs.push(refspec(copy.kind, copy.object, target));
-                outcomes.push(Ok(()));
-            }
-            Err(err) => outcomes.push(Err(err.to_string())),
-        }
-    }
+    let refspecs: Vec<String> = copies
+        .iter()
+        .map(|copy| refspec(copy.kind, copy.object, copy.to))
+        .collect();
     if refspecs.is_empty() {
-        return Ok(outcomes);
+        return Ok(Vec::new());
     }
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
     let pushed = push_refs(&scratch, &url, &refspecs)?;
-    for (copy, outcome) in copies.iter().zip(outcomes.iter_mut()) {
-        if outcome.is_ok() {
-            *outcome = pushed
+    Ok(copies
+        .iter()
+        .map(|copy| {
+            pushed
                 .get(&copy_ref(copy.kind, copy.object))
                 .cloned()
-                .unwrap_or_else(|| Err("git push did not report this ref".to_owned()));
-        }
-    }
-    Ok(outcomes)
-}
-
-fn joined(
-    profile: &Profile,
-    scratch: &raw::Repository,
-    rid: RepoId,
-    identity: Oid,
-    copy: &Copy,
-    parents: &[Oid],
-) -> Result<Oid, Error> {
-    let signer = profile
-        .signer()
-        .context("unlocking your Radicle CLI's private key to sign the join")?;
-    // heartwood commits a change as the repo's git user, which the scratch repo lacks
-    let info = profile.info();
-    let mut config = scratch.config().context("opening the scratch config")?;
-    config
-        .set_str("user.name", &info.name())
-        .and_then(|()| config.set_str("user.email", &info.email()))
-        .context("setting the scratch repo's git user")?;
-    join(
-        scratch,
-        rid,
-        identity,
-        copy.kind,
-        copy.object,
-        parents,
-        &signer,
-    )
+                .unwrap_or_else(|| Err("git push did not report this ref".to_owned()))
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -1155,16 +874,16 @@ mod tests {
     }
 
     #[test]
-    fn your_ref_and_a_tip_that_both_moved_on_are_joined_and_nothing_else_is() {
+    fn your_ref_and_a_tip_that_both_moved_on_have_diverged() {
         // 2 is yours and 3 a carrier's, both on the root 1, and 4 a second carrier's on 3
         let graph: &[(u8, &[u8])] = &[(2, &[1]), (3, &[1]), (4, &[3])];
         assert_eq!(
             decide(Some(oid(2)), &[oid(3), oid(4)], holds(graph)),
-            Some(Step::Join(vec![oid(2), oid(4)]))
+            Some(Step::Diverged)
         );
         assert_eq!(
             decide(None, &[oid(2), oid(4)], holds(graph)),
-            Some(Step::Join(vec![oid(2), oid(4)]))
+            Some(Step::Diverged)
         );
     }
 
@@ -1237,15 +956,8 @@ mod tests {
         PublicKey::from(key(byte).verifying_key().to_bytes())
     }
 
-    /// A repo whose one delegate is key `delegate`, as `carried.rs`'s tests make one. The user is
-    /// key 7.
-    fn storage_of(delegate: u8) -> (tempfile::TempDir, Repository) {
-        storage_of_all(&[delegate])
-    }
-
-    /// A repo whose delegates are these keys, any one of whom may act, the first writing its
-    /// identity.
-    fn storage_of_all(delegates: &[u8]) -> (tempfile::TempDir, Repository) {
+    /// A repo whose one delegate is the user, key 7, as `carried.rs`'s tests make one.
+    fn storage() -> (tempfile::TempDir, Repository) {
         use radicle::identity::{RawDoc, doc::Visibility, project::Project};
         let dir = tempfile::tempdir().expect("a temp dir");
         let backend = raw::Repository::init_bare(dir.path()).expect("a repo");
@@ -1258,14 +970,9 @@ mod tests {
             radicle::git::fmt::RefString::try_from("master").expect("a branch"),
         )
         .expect("a project");
-        let doc = RawDoc::new(
-            project,
-            delegates.iter().map(|byte| public(*byte).into()).collect(),
-            1,
-            Visibility::Public,
-        )
-        .verified()
-        .expect("a doc");
+        let doc = RawDoc::new(project, vec![public(7).into()], 1, Visibility::Public)
+            .verified()
+            .expect("a doc");
         let (blob, bytes) = doc.encode().expect("the doc");
         backend.blob(&bytes).expect("a blob");
         let repo = Repository {
@@ -1273,30 +980,11 @@ mod tests {
             backend,
         };
         let head = doc
-            .init(&repo, &radicle::crypto::SigningKey::from(key(delegates[0])))
+            .init(&repo, &radicle::crypto::SigningKey::from(key(7)))
             .expect("an identity");
         radicle::storage::WriteRepository::set_identity_head_to(&repo, head)
             .expect("the identity head");
         (dir, repo)
-    }
-
-    fn storage() -> (tempfile::TempDir, Repository) {
-        storage_of(7)
-    }
-
-    /// A bare repo that reads `repo`'s objects, as the scratch repo reads storage's.
-    fn scratch_of(repo: &Repository) -> (tempfile::TempDir, raw::Repository) {
-        let dir = tempfile::tempdir().expect("a temp dir");
-        let scratch = raw::Repository::init_bare(dir.path()).expect("a repo");
-        std::fs::write(
-            dir.path().join("objects").join("info").join("alternates"),
-            format!("{}\n", repo.backend.path().join("objects").display()),
-        )
-        .expect("alternates");
-        let mut config = scratch.config().expect("the config");
-        config.set_str("user.name", "x").expect("a name");
-        config.set_str("user.email", "x@x").expect("an email");
-        (dir, scratch)
     }
 
     fn issue_ref(namespace: &PublicKey, issue: Oid) -> String {
@@ -1440,7 +1128,7 @@ mod tests {
             vec![Copy {
                 kind: Kind::Issue,
                 object: issue,
-                step: Step::Forward(carried),
+                to: carried,
                 nodes: vec![public(8)],
                 title: "an issue".to_owned(),
             }]
@@ -1475,16 +1163,11 @@ mod tests {
     }
 
     /// Your ref and the phone's have diverged from the root, and the stolen tablet, key 6,
-    /// labelled the issue on top of the phone's change, or commented where you are not a
-    /// delegate. The laptop writes its comment before the other
-    /// refs reach it, as heartwood's own change takes every namespace's tip as a parent. Returns
-    /// the repo, the issue, the laptop's tip, the phone's and the tablet's.
-    fn diverged(delegate: u8) -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {
-        diverged_in(&[delegate])
-    }
-
-    fn diverged_in(delegates: &[u8]) -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {
-        let (dir, repo) = storage_of_all(delegates);
+    /// labelled the issue on top of the phone's change. The laptop writes its comment before the
+    /// other refs reach it, as heartwood's own change takes every namespace's tip as a parent.
+    /// Returns the repo, the issue, the laptop's tip, the phone's and the tablet's.
+    fn diverged() -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {
+        let (dir, repo) = storage();
         let (issue, comment) = issue_with_comment(&repo);
         let phone = stamped(&repo, issue, comment, 8);
         let user = radicle::crypto::SigningKey::from(key(7));
@@ -1498,14 +1181,11 @@ mod tests {
         repo.backend
             .reference(&issue_ref(&public(7), issue), phone.into(), true, "test")
             .expect("the ref");
-        let mut opened = issues.get_mut(&id).expect("the issue");
-        // Only a delegate may label
-        let tablet = if delegates.contains(&7) {
-            opened.label(["leaked".parse().expect("a label")])
-        } else {
-            opened.comment("from the tablet", issue, [])
-        }
-        .expect("a change");
+        let tablet = issues
+            .get_mut(&id)
+            .expect("the issue")
+            .label(["leaked".parse().expect("a label")])
+            .expect("a change");
         let tablet = stamped(&repo, issue, tablet, 6);
         for (namespace, tip) in [(public(7), own), (public(8), phone), (public(6), tablet)] {
             repo.backend
@@ -1523,95 +1203,19 @@ mod tests {
         config
     }
 
-    /// The join's parents are your tip and the live node's, never the tip a reported node built
-    /// on top, and it takes no label from that tip, though heartwood's view of the issue over
-    /// every namespace has it.
+    /// rad carry signs nothing of its own on an issue or patch, so where your ref and the
+    /// phone's have diverged, even as a delegate, nothing is copied. It waits for your next
+    /// change from the Radicle CLI, which builds on every tip, and status lists it.
     #[test]
-    fn a_join_takes_only_your_tip_and_the_live_nodes() {
-        let (_dir, repo, issue, own, phone, _) = diverged(7);
-        let config = reported_tablet(config(Standing::Live, 8));
-        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        let mut parents = vec![own, phone];
-        parents.sort();
-        assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
-        assert_eq!(read.copies[0].step, Step::Join(parents.clone()));
-        assert_eq!(read.copies[0].nodes, vec![public(8)]);
-        let (_scratch_dir, scratch) = scratch_of(&repo);
-        let user = radicle::crypto::SigningKey::from(key(7));
-        let identity = repo.identity_head().expect("the identity");
-        let joined = join(
-            &scratch,
-            repo.id,
-            identity,
-            Kind::Issue,
-            issue,
-            &parents,
-            &user,
-        )
-        .expect("joined");
-        let written = Repository {
-            id: repo.id,
-            backend: raw::Repository::open_bare(scratch.path()).expect("the scratch repo"),
-        };
-        let entry = written.load(joined).expect("the join");
-        let mut got = entry.parents.clone();
-        got.sort();
-        assert_eq!(got, parents);
-        assert_eq!(entry.author(), &public(7));
-        let action: serde_json::Value =
-            serde_json::from_slice(entry.contents().first()).expect("json");
-        assert_eq!(action["labels"], serde_json::json!([]), "{action}");
-        assert_eq!(
-            scratch
-                .references_glob("refs/namespaces/*")
-                .expect("refs")
-                .count(),
-            0,
-            "the join's view is left behind"
-        );
-    }
-
-    /// Anyone else's label must match each node's own view, so a join is written only where you
-    /// are a delegate, and otherwise waits for your next change from the Radicle CLI.
-    #[test]
-    fn a_join_waits_where_you_are_not_a_delegate() {
-        let (_dir, repo, ..) = diverged(9);
+    fn a_diverged_object_is_held_and_not_joined() {
+        let (_dir, repo, issue, ..) = diverged();
         let config = reported_tablet(config(Standing::Live, 8));
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
         assert!(
             read.skipped
                 .iter()
-                .any(|line| line.contains("only a delegate")),
-            "{:?}",
-            read.skipped
-        );
-    }
-
-    /// A join sets the labels its parents give the object, so a co-delegate's label change it
-    /// does not join would be undone, signed as yours. It waits for your next change from the
-    /// Radicle CLI, which builds on every tip.
-    #[test]
-    fn a_join_waits_while_a_change_it_would_not_join_is_beside_it() {
-        let (_dir, repo, issue, ..) = diverged_in(&[7, 9]);
-        let other = radicle::crypto::SigningKey::from(key(9));
-        let mut issues = issue::Cache::no_cache(&repo, &other).expect("issues");
-        issues
-            .get_mut(&ObjectId::from(issue))
-            .expect("the issue")
-            .label(["triaged".parse().expect("a label")])
-            .expect("a label change");
-        assert!(
-            repo.backend
-                .refname_to_id(&issue_ref(&public(9), issue))
-                .is_ok(),
-            "the co-delegate's change is under its own namespace"
-        );
-        let config = reported_tablet(config(Standing::Live, 8));
-        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(read.copies, Vec::new());
-        assert!(
-            read.skipped.iter().any(|line| line.contains("could undo")),
+                .any(|line| line.contains(&issue.to_string()) && line.contains("diverged")),
             "{:?}",
             read.skipped
         );
@@ -1624,7 +1228,7 @@ mod tests {
     /// built on it.
     #[test]
     fn a_live_change_committed_again_on_a_reported_one_is_not_copied() {
-        let (_dir, repo, issue, _, phone, tablet) = diverged(7);
+        let (_dir, repo, issue, _, phone, tablet) = diverged();
         // Your ref back at the root, so the phone's change is new to it
         repo.backend
             .reference(&issue_ref(&public(7), issue), issue.into(), true, "test")
@@ -1663,9 +1267,8 @@ mod tests {
 
     /// Anyone can commit a live phone's old change again with other parents, and it still
     /// verifies, as neither signature covers parents. Over your newer change it would apply as
-    /// your newest action, and over the root it would make a join on every pass. In a
-    /// stranger's namespace it is no candidate and holds nothing back, and in the phone's own,
-    /// as when the phone built on it, it is held and status lists it.
+    /// your newest action. In a stranger's namespace it is no candidate and holds nothing back,
+    /// and in the phone's own, as when the phone built on it, it is held and status lists it.
     #[test]
     fn a_change_committed_again_under_other_parents_is_not_copied() {
         let (_dir, repo) = storage();
@@ -1753,7 +1356,7 @@ mod tests {
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.held, Vec::new());
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
-        assert_eq!(read.copies[0].step, Step::Forward(next));
+        assert_eq!(read.copies[0].to, next);
     }
 
     /// A live node can redact or edit only your work that it made itself. Its redaction or
@@ -1854,7 +1457,7 @@ mod tests {
         assert_eq!(read.skipped, Vec::<String>::new());
         assert_eq!(read.held, Vec::new());
         assert_eq!(read.copies.len(), 1);
-        assert_eq!(read.copies[0].step, Step::Forward(redaction));
+        assert_eq!(read.copies[0].to, redaction);
 
         // A delegate's edit from the phone of what someone else wrote is no work of yours, so
         // it is copied
@@ -1881,7 +1484,7 @@ mod tests {
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.held, Vec::new(), "{:?}", read.skipped);
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
-        assert_eq!(read.copies[0].step, Step::Forward(edit));
+        assert_eq!(read.copies[0].to, edit);
     }
 
     /// heartwood walks every parent of a change whatever object it names, so a change of
@@ -1889,7 +1492,7 @@ mod tests {
     /// it still holds the tip back.
     #[test]
     fn a_change_of_another_kind_under_a_tip_hides_nothing_under_it() {
-        let (_dir, repo, issue, _, phone, tablet) = diverged(7);
+        let (_dir, repo, issue, _, phone, tablet) = diverged();
         repo.backend
             .reference(&issue_ref(&public(7), issue), issue.into(), true, "test")
             .expect("the ref");
@@ -2091,7 +1694,7 @@ mod tests {
             .expect("the branch");
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
-        assert_eq!(read.copies[0].step, Step::Forward(merge));
+        assert_eq!(read.copies[0].to, merge);
     }
 
     /// Anyone can point a ref of another kind of object at a carrier's patch change. Read as
@@ -2177,7 +1780,7 @@ mod tests {
         for pass in 0..2 {
             let read = super::read(&repo, &public(7), &config, &mut others).expect("read");
             assert_eq!(read.copies.len(), 1, "pass {pass}: {:?}", read.skipped);
-            assert_eq!(read.copies[0].step, Step::Forward(merge));
+            assert_eq!(read.copies[0].to, merge);
         }
     }
 }

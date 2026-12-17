@@ -1759,12 +1759,8 @@ fn copied_line(copy: &copy::Copy, rid: RepoId, config: &Config) -> String {
         .iter()
         .map(|nid| node_who(nid, config).log)
         .collect();
-    let joined = match copy.step {
-        copy::Step::Forward(_) => "",
-        copy::Step::Join(_) => ", with a new change that joins them to yours",
-    };
     format!(
-        "Copied what {} signed on {} \"{}\" in {rid} into your namespace{joined}",
+        "Copied what {} signed on {} \"{}\" in {rid} into your namespace",
         nodes.join(" and "),
         copy.kind.noun(),
         state::printable(&copy.title),

@@ -173,9 +173,9 @@ A carrier publishes what it signs under its own Node ID, and a node that ran `ra
 
 So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you.
 
-When your history of an issue or patch and the carrier's have diverged, because you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two, in repositories you are a delegate of. That change sets the labels the two give the issue or patch, so while your node holds another peer's change there that neither holds, the copy waits for your next change from the Radicle CLI, and `rad carry status` says so. In a repository you are not a delegate of, the copy always waits for your next change from the Radicle CLI.
-
 A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge or you next change that patch from the Radicle CLI.
+
+An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied. It waits until your next change there from the Radicle CLI, or the carrier's next one after it fetched yours, takes in both, and `rad carry status` lists it.
 
 These are not copied, and `rad carry status` lists each:
 
