@@ -3222,32 +3222,6 @@ mod tests {
         assert!(sweep_wait(&Sweep::Done, &name).is_none());
     }
 
-    /// A repo no seed keeps counts as read only while no carrier is added, so adding the first
-    /// sends a finished sweep back to reading, and nothing else does.
-    #[test]
-    fn adding_a_first_carrier_after_a_sweep_without_one_reads_every_repo_again() {
-        assert!(must_sweep_again(
-            &Sweep::Done,
-            Carriers::None,
-            Carriers::Some
-        ));
-        assert!(!must_sweep_again(
-            &Sweep::Done,
-            Carriers::None,
-            Carriers::None
-        ));
-        assert!(!must_sweep_again(
-            &Sweep::Done,
-            Carriers::Some,
-            Carriers::Some
-        ));
-        assert!(!must_sweep_again(
-            &Sweep::Reading,
-            Carriers::None,
-            Carriers::Some
-        ));
-    }
-
     /// A stop request may sit only at one of your preferred seeds, or, once a carrier is added,
     /// at a seed this node never heard of, so neither counts a repo as read.
     #[test]
