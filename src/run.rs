@@ -1498,11 +1498,11 @@ impl Service {
         let problems = self.problems.len();
         match &outcome.mark {
             Mark::Clean => after_clean_push(&mut self.problems, &rid),
-            Mark::Problem | Mark::Published(_) => {
-                if let Some(problem) = problem_of(rid, &outcome)
-                    && !self.problems.contains(&problem)
-                {
-                    self.problems.push(problem);
+            Mark::Problem | Mark::Published { .. } => {
+                for problem in problems_of(rid, &outcome) {
+                    if !self.problems.contains(&problem) {
+                        self.problems.push(problem);
+                    }
                 }
             }
             Mark::None => {}
@@ -1929,13 +1929,24 @@ enum Ran {
 
 /// The problem `outcome` in `rid` leaves in the status, if any. What a push published is named
 /// by a fixed message, so a clean push can tell it from a push that went wrong.
-fn problem_of(rid: String, outcome: &Outcome) -> Option<Problem> {
-    let (message, said) = match &outcome.mark {
-        Mark::Published(said) => (state::PUBLISHED.to_owned(), said.clone()),
-        Mark::Problem => (outcome.message.clone(), outcome.said.clone()),
-        Mark::None | Mark::Clean => return None,
+fn problems_of(rid: String, outcome: &Outcome) -> Vec<Problem> {
+    let problem = |message: &str, said: &Said| Problem {
+        rid: rid.clone(),
+        message: message.to_owned(),
+        said: said.clone(),
     };
-    Some(Problem { rid, message, said })
+    match &outcome.mark {
+        Mark::Published { alarm, went_wrong } => {
+            let mut problems = vec![problem(state::PUBLISHED, alarm)];
+            if let Some(went_wrong) = went_wrong {
+                let (message, said) = &**went_wrong;
+                problems.push(problem(message, said));
+            }
+            problems
+        }
+        Mark::Problem => vec![problem(&outcome.message, &outcome.said)],
+        Mark::None | Mark::Clean => Vec::new(),
+    }
 }
 
 /// The short id of the patch `unchosen` is on.
@@ -2002,10 +2013,14 @@ fn with_published(
         &detail,
         Some(&view::carry_command(name.unit, state::CLEAR_ARGS)),
     );
+    let went_wrong = match outcome.mark {
+        Mark::Problem => Some(Box::new((outcome.message, outcome.said.clone()))),
+        Mark::None | Mark::Clean | Mark::Published { .. } => None,
+    };
     Outcome {
         level: Level::Error,
         message,
-        mark: Mark::Published(alarm),
+        mark: Mark::Published { alarm, went_wrong },
         ..outcome
     }
 }
@@ -2808,7 +2823,12 @@ enum Mark {
     /// A push that published as yours a change no live node chose, which stays until the user
     /// clears it, because it is the only notice of what nothing takes back. It carries its own
     /// words, so the merge's row keeps its own and never shows the alarm once it is cleared.
-    Published(Said),
+    Published {
+        alarm: Said,
+        /// The push's own problem when it also went wrong, as its log line and its words, so
+        /// the alarm does not push it out of the status.
+        went_wrong: Option<Box<(String, Said)>>,
+    },
 }
 
 struct Outcome {
@@ -3309,26 +3329,33 @@ mod tests {
     use super::*;
     use crate::term::Style;
 
-    #[test]
-    fn what_a_push_published_stays_in_the_status_after_a_later_clean_push_in_that_repo() {
-        let name = Name {
+    fn pushed_name() -> Name {
+        Name {
             unit: Unit::AtLogin,
             log: "R1 \"Fix\" in rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P".to_owned(),
             row: "R1 \"Fix\" from phone".to_owned(),
             repo: Some("carry".to_owned()),
             branch: "master".to_owned(),
-        };
+        }
+    }
+
+    /// A reported node's change the push published on the patch `byte` repeated.
+    fn unchosen(byte: &str) -> copy::Unchosen {
+        copy::Unchosen {
+            patch: Oid::from_str(byte.repeat(40).as_str()).expect("an oid"),
+            what: "a change of yours from phone, which you reported (1a2b3c4)".to_owned(),
+            publishes: copy::Publishes::Yours,
+            next: None,
+        }
+    }
+
+    #[test]
+    fn what_a_push_published_stays_in_the_status_after_a_later_clean_push_in_that_repo() {
+        let name = pushed_name();
         let rid = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P";
         let alarm = with_published(
             Outcome::pushed(&name),
-            Ok(["a", "b"]
-                .map(|byte| copy::Unchosen {
-                    patch: Oid::from_str(byte.repeat(40).as_str()).expect("an oid"),
-                    what: "a change of yours from phone, which you reported (1a2b3c4)".to_owned(),
-                    publishes: copy::Publishes::Yours,
-                    next: None,
-                })
-                .to_vec()),
+            Ok(vec![unchosen("a"), unchosen("b")]),
             &name,
         );
         assert!(
@@ -3336,7 +3363,7 @@ mod tests {
             "the log line names every patch: {}",
             alarm.message
         );
-        let mut problems = Vec::from_iter(problem_of(rid.to_owned(), &alarm));
+        let mut problems = problems_of(rid.to_owned(), &alarm);
         // The next merge in the same pass pushes clean
         after_clean_push(&mut problems, rid);
         assert_eq!(problems.len(), 1, "the alarm is gone after a clean push");
@@ -3347,6 +3374,34 @@ mod tests {
         );
         // The merge's own row never carries the alarm, which would show again once cleared
         assert_eq!(alarm.said, subject_only(&name));
+    }
+
+    /// The alarm must not hide that the same push moved the branch wrong, which a later re-judge
+    /// of the merge's row would otherwise leave nowhere but the log.
+    #[test]
+    fn a_push_that_went_wrong_and_published_keeps_both_problems() {
+        let name = pushed_name();
+        let rid = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P";
+        let to = Oid::from_str("c".repeat(40).as_str()).expect("an oid");
+        let wrong = after_push(AfterPush::MovedElsewhere { to }, &name);
+        let alarm = with_published(wrong, Ok(vec![unchosen("a")]), &name);
+        let problems = problems_of(rid.to_owned(), &alarm);
+        assert_eq!(
+            problems.len(),
+            2,
+            "both problems reach the status: {problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.message == state::PUBLISHED)
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.message.ends_with("not to the merge's commit")),
+            "the push's own problem stays: {problems:?}"
+        );
     }
 
     fn nid(byte: u8) -> NodeId {
