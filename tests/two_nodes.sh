@@ -610,7 +610,12 @@ as laptop "$CARRY" report phone --confirm phonee >/dev/null 2>&1 \
     && fail "R: report ran with the wrong name typed"
 [ "$(sha256sum <"$ROOT/laptop/carry/config.json")" = "$config_before" ] \
     || fail "R: a refused report changed the config"
-out=$(as laptop "$CARRY" report phone --confirm phone) || fail "R: report failed with the node down: $out"
+# Exit 3, as the phone's namespace holds changes signed as the user that the laptop's lacks
+code=0
+out=$(as laptop "$CARRY" report phone --confirm phone) || code=$?
+[ "$code" = 3 ] || fail "R: report with the node down exited $code, not 3: $out"
+grep -qF "Patch ${Q_PATCH:0:7} \"patch q\"" <<<"$out" \
+    || fail "R: report does not list patch q, where the phone signed a change as the user: $out"
 grep -qF "Queued to run when your node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
 start_node laptop
 check_isolation

@@ -44,8 +44,8 @@ use crate::term::Style;
                   A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, \
                   but it does not move your default branch. Only a node that holds your full repository and is online can push it. \
                   rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
-                  the node fetches it, checks it, and pushes it with `git push rad`. Today the \
-                  changes it pushes are patch merges.",
+                  the node fetches it, checks it, and pushes it with `git push rad`. It pushes patch merges \
+                  to your default branch, and copies the issue and patch changes a carrier signed into your namespace.",
     after_long_help = credits::help_footer()
 )]
 struct Cli {
@@ -82,7 +82,7 @@ enum Command {
     Status,
     /// Show every push and error so far, newest last
     Log,
-    /// Push merges until stopped. The service runs this
+    /// Push merges and copy carriers' changes until stopped. The service runs this
     Run,
     /// Run rad carry as a systemd user service
     Service {
@@ -847,7 +847,9 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     );
     // Said once, and only while it is true: a stopped service pushes nothing yet
     let outlook = if is_service_running(&dir) {
-        format!(" From now on, rad carry will push the merges {shown} signs.")
+        format!(
+            " From now on, rad carry will push the merges {shown} signs and copy its issue and patch changes into your namespace."
+        )
     } else {
         String::new()
     };
@@ -857,6 +859,22 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         format!("Added {shown}.")
     };
     println!("{} {}{outlook}", style.ok_mark(), style.bold(&head));
+    // Copying is not set aside like merges, so what a finder signed in the meantime goes out
+    let meanwhile = if held.is_some() {
+        Some("paused")
+    } else if was_removed {
+        Some("removed")
+    } else {
+        None
+    };
+    if let Some(meanwhile) = meanwhile {
+        println!(
+            "  {}",
+            style.dim(&format!(
+                "The issue and patch changes it signed while {meanwhile} will be copied into your namespace now."
+            ))
+        );
+    }
     if !is_added && !was_followed_before {
         println!(
             "  {}",
@@ -960,7 +978,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     println!(
         "  {}",
         style.dim(&format!(
-            "To add it back later, run `{}`.",
+            "To add it back later, run `{}`. The issue and patch changes it signs meanwhile would then be copied into your namespace.",
             view::carry_command(
                 service::unit_from_env(),
                 &format!("add {nid}{}", name_arg(&carrier.name))
@@ -1349,6 +1367,26 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                 style.dim("Don't merge these at this computer unless you know them.")
             );
         }
+        let changed = signed_as_you(profile, &nid);
+        if !changed.is_empty() {
+            is_needing_user = true;
+            println!(
+                "{} {}",
+                style.warn_mark(),
+                style.bold(&format!(
+                    "{shown} signed changes as you to these, which your namespace lacks:"
+                ))
+            );
+            for (repo, objects) in &changed {
+                for object in objects {
+                    println!("    {}  {}", style.bold(repo), object);
+                }
+            }
+            println!(
+                "  {}",
+                style.dim(&format!("A change to one of these from the Radicle CLI would publish them as yours. rad carry holds them back and `rad carry status` lists them. See {}", copy::HOLDS))
+            );
+        }
     }
     if print_allowing(style, &nid, &shown) {
         is_needing_user = true;
@@ -1522,10 +1560,49 @@ fn disallow_command(unit: service::Unit, rid: RepoId, nid: &NodeId) -> String {
     )
 }
 
-/// The open revisions of the user's that `nid` stamped, by repo name. A repo that cannot be
-/// read is logged and listed with a line saying so, since the list then may miss what it holds.
+/// The open revisions of the user's that `nid` stamped, by repo name.
 fn signed_by(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
     let user = *profile.id();
+    per_repo(profile, nid, |repo| {
+        carried::open_revisions_on(repo, &user, nid).map_err(|err| err.to_string())
+    })
+}
+
+/// The issues and patches where `nid`'s namespace holds a change signed with your Radicle
+/// CLI's private key that the user's namespace lacks, by repo name.
+fn signed_as_you(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
+    let user = *profile.id();
+    per_repo(profile, nid, |repo| {
+        copy::signed_in(repo, &user, nid)
+            .map(|found| {
+                found
+                    .into_iter()
+                    .map(|(kind, object, title)| {
+                        let noun = match kind {
+                            copy::Kind::Issue => "Issue",
+                            copy::Kind::Patch => "Patch",
+                        };
+                        let short = &object.to_string()[..7];
+                        match title {
+                            Some(title) => {
+                                format!("{noun} {short} \"{}\"", state::printable(&title))
+                            }
+                            None => format!("{noun} {short}"),
+                        }
+                    })
+                    .collect()
+            })
+            .map_err(|err| err.to_string())
+    })
+}
+
+/// What `list` finds in each repo, by repo name. A repo that cannot be read is logged and
+/// listed with a line saying so, since the list then may miss what it holds.
+fn per_repo(
+    profile: &Profile,
+    nid: &NodeId,
+    list: impl Fn(&radicle::storage::git::Repository) -> Result<Vec<String>, String>,
+) -> Vec<(String, Vec<String>)> {
     let dir = config::dir(profile.home.path());
     let mut signed = Vec::new();
     let rids = match run::repos(profile.storage.path()) {
@@ -1546,9 +1623,7 @@ fn signed_by(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
             .storage
             .repository(rid)
             .map_err(|err| err.to_string())
-            .and_then(|repo| {
-                carried::open_revisions_on(&repo, &user, nid).map_err(|err| err.to_string())
-            });
+            .and_then(|repo| list(&repo));
         match lines {
             Ok(lines) if lines.is_empty() => {}
             Ok(lines) => signed.push((

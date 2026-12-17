@@ -435,11 +435,17 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
-        // A held change waits for the user like a held merge, and is no error
-        let is_held = problem.message == state::HELD_CHANGE;
+        // A held change waits for the user like a held merge, and is no error. One that clears
+        // when a node of yours syncs waits with no mark
+        let held = match problem.message.as_str() {
+            state::HELD_CHANGE => Some(Mark::Warn),
+            state::WAITING_CHANGE => Some(Mark::Neutral),
+            _ => None,
+        };
+        let is_held = held.is_some();
         let row = Row {
             repo: repo_of(&problem.rid, &problem.said),
-            mark: if is_held { Mark::Warn } else { Mark::Fail },
+            mark: held.unwrap_or(Mark::Fail),
             text: row_text(&problem.message, &problem.said, "", None, now),
             is_dim: false,
             notes: vec![problem.rid.clone()],

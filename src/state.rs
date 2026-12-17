@@ -144,6 +144,15 @@ pub struct MergeStatus {
 /// rebuilds these, so `run` drops the ones the status file kept when it starts.
 pub const HELD_CHANGE: &str = "A change held back from your namespace";
 
+/// The message of a problem that is an object the copy step waits on until a node of yours
+/// syncs the merge rad carry pushed and changes it again. `status` shows it as waiting, with
+/// no `!`, as it clears by itself. Dropped on start like a held change.
+pub const WAITING_CHANGE: &str = "A change waiting for its node to sync";
+
+/// The message of a problem that is a repo the copy step could not copy into, with the last
+/// error. Tried again every minute, and dropped on start, as the first copy says it again.
+pub const COPY_FAILED: &str = "A copy into your namespace failed";
+
 /// A push that went wrong, kept until a later push in the same repo is clean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {

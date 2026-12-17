@@ -160,8 +160,9 @@ struct Service {
     notices: Vec<state::Notice>,
     /// Lines logged once, for what each pass reads again.
     logged: BTreeSet<String>,
-    /// Repos whose last copy failed, tried again at each heartbeat, as nothing else may wake them.
-    copy_failed: BTreeSet<RepoId>,
+    /// Repos whose last copy failed, with its error, which `status` shows. Tried again at each
+    /// heartbeat, as nothing else may wake them.
+    copy_failed: BTreeMap<RepoId, String>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
     /// Tips the copy step held back as they redact or edit your work their node did not make,
@@ -190,11 +191,18 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         config_seen: None,
         tick: Instant::now() + state::HEARTBEAT,
         tracked: BTreeMap::new(),
-        // A held change is read again by the copy step, never kept from a run before
+        // What the copy step says is read again by it, never kept from a run before
         problems: last
             .problems
             .into_iter()
-            .filter(|problem| problem.message != state::HELD_CHANGE)
+            .filter(|problem| {
+                ![
+                    state::HELD_CHANGE,
+                    state::WAITING_CHANGE,
+                    state::COPY_FAILED,
+                ]
+                .contains(&problem.message.as_str())
+            })
             .collect(),
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
@@ -203,7 +211,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         alarms: Vec::new(),
         notices: Vec::new(),
         logged: BTreeSet::new(),
-        copy_failed: BTreeSet::new(),
+        copy_failed: BTreeMap::new(),
         not_yours: std::collections::HashSet::new(),
         refusals: node::Refusals::default(),
         copy_held: BTreeMap::new(),
@@ -442,7 +450,7 @@ impl Service {
             // announces your refs, which wakes nothing
             let rids: BTreeSet<RepoId> = self
                 .copy_failed
-                .iter()
+                .keys()
                 .chain(self.copy_held.keys())
                 .copied()
                 .collect();
@@ -1239,10 +1247,19 @@ impl Service {
             }
             Err(err) => {
                 self.log_once(Level::Error, format!("{rid}: {err}"));
+                self.copy_failed.insert(
+                    rid,
+                    format!("not copying, as the seeding policy cannot be read ({err})"),
+                );
                 return;
             }
         }
+        // `config` logs why it cannot be read
         let Some(config) = self.config() else {
+            self.copy_failed.insert(
+                rid,
+                "not copying, as your carriers cannot be read. `rad carry log` says why".to_owned(),
+            );
             return;
         };
         match self.read_copies(rid, &config) {
@@ -1258,11 +1275,11 @@ impl Service {
             return;
         }
         if let Err(error) = self.profile.signer() {
-            self.log_once(
-                Level::Error,
-                format!("{rid}: not copying into your namespace until your Radicle CLI's private key can sign ({error})"),
+            let why = format!(
+                "not copying into your namespace until your Radicle CLI's private key can sign ({error})"
             );
-            self.copy_failed.insert(rid);
+            self.log_once(Level::Error, format!("{rid}: {why}"));
+            self.copy_failed.insert(rid, why);
             return;
         }
         let dir = self.dir.clone();
@@ -1276,12 +1293,9 @@ impl Service {
         let mut lock = match took {
             Ok(took) => took.into_lock(),
             Err(err) => {
-                state::log(
-                    &self.dir,
-                    Level::Error,
-                    &format!("{rid}: couldn't take the lock to copy ({err})"),
-                );
-                self.copy_failed.insert(rid);
+                let why = format!("couldn't take the lock to copy ({err})");
+                state::log(&self.dir, Level::Error, &format!("{rid}: {why}"));
+                self.copy_failed.insert(rid, why);
                 return;
             }
         };
@@ -1292,11 +1306,9 @@ impl Service {
         let mut config = match config::load(&self.dir) {
             Ok(config) => config,
             Err(err) => {
-                self.log_once(
-                    Level::Error,
-                    format!("{rid}: not copying, as your carriers cannot be read ({err})"),
-                );
-                self.copy_failed.insert(rid);
+                let why = format!("not copying, as your carriers cannot be read ({err})");
+                self.log_once(Level::Error, format!("{rid}: {why}"));
+                self.copy_failed.insert(rid, why);
                 return;
             }
         };
@@ -1308,12 +1320,13 @@ impl Service {
         }
         // A stop request that reached storage while rad carry missed its event still stops this
         if let Err(failure) = self.apply_stored_stops(&mut config) {
-            self.log_once(Level::Error, format!("{rid}: not copying ({failure})"));
-            self.copy_failed.insert(rid);
+            let why = format!("not copying ({failure})");
+            self.log_once(Level::Error, format!("{rid}: {why}"));
+            self.copy_failed.insert(rid, why);
             return;
         }
+        // A read that fails records why itself
         let Some(copies) = self.read_copies(rid, &config) else {
-            self.copy_failed.insert(rid);
             return;
         };
         if copies.is_empty() {
@@ -1330,11 +1343,13 @@ impl Service {
             Err(err) => vec![Err(err.to_string()); copies.len()],
         };
         let mut failed = 0;
+        let mut last_error = String::new();
         for ((copy, line), outcome) in copies.iter().zip(&lines).zip(outcomes) {
             match outcome {
                 Ok(()) => state::log(&self.dir, Level::Info, line),
                 Err(err) => {
                     failed += 1;
+                    last_error.clone_from(&err);
                     // Once per run, as it is tried again every minute until it goes through
                     self.log_once(
                         Level::Error,
@@ -1351,7 +1366,10 @@ impl Service {
             self.copy_failed.remove(&rid);
             lock.note(&format!("Copied into your namespace in {rid}"));
         } else {
-            self.copy_failed.insert(rid);
+            self.copy_failed.insert(
+                rid,
+                format!("couldn't copy {failed} into your namespace, tried again every minute ({last_error})"),
+            );
             lock.note(&format!(
                 "Couldn't copy {failed} into your namespace in {rid}"
             ));
@@ -1373,19 +1391,38 @@ impl Service {
                 for line in read.skipped {
                     self.log_once(Level::Info, line);
                 }
-                if read.held.is_empty() {
+                let mut held = read.held;
+                // A Merge the merge step is not waiting to push, as it refused it or `add` set
+                // it aside, would keep every later change to that patch out for good
+                for (patch, subject) in read.unpushed {
+                    let is_waiting = self.tracked.iter().any(|(key, tracked)| {
+                        key.rid == rid && *key.patch == patch && tracked.state == State::Waiting
+                    });
+                    if !is_waiting {
+                        held.push(copy::Held {
+                            subject,
+                            why: format!(
+                                "it holds a merge of yours that rad carry will not push, so nothing later on this patch is copied. See {}",
+                                copy::HOLDS
+                            ),
+                            hold: copy::Hold::NeedsYou,
+                        });
+                    }
+                }
+                if held.is_empty() {
                     self.copy_held.remove(&rid);
                 } else {
-                    self.copy_held.insert(rid, read.held);
+                    self.copy_held.insert(rid, held);
                 }
                 Some(read.copies)
             }
             Err(err) => {
-                // What it held when it last read the repo may no longer hold,
-                // and tried again at the next heartbeat, which reads the hold back if it still holds
-                self.copy_held.remove(&rid);
-                self.copy_failed.insert(rid);
-                self.log_once(Level::Error, format!("{rid}: not copying ({err})"));
+                // What it held when it last read the repo stays shown beside the error, as a
+                // `!` that turns into nothing would say all is well. The next heartbeat reads
+                // it again
+                let why = format!("not copying ({err})");
+                self.log_once(Level::Error, format!("{rid}: {why}"));
+                self.copy_failed.insert(rid, why);
                 None
             }
         }
@@ -1811,16 +1848,32 @@ impl Service {
                     .iter()
                     .cloned()
                     .chain(self.copy_held.iter().flat_map(|(rid, held)| {
-                        held.iter().map(|held| Problem {
-                            rid: rid.to_string(),
-                            message: state::HELD_CHANGE.to_owned(),
-                            said: state::Said {
-                                subject: Some(held.subject.clone()),
-                                detail: Some(held.why.clone()),
-                                is_user_needed: true,
-                                ..state::Said::default()
-                            },
+                        held.iter().map(|held| {
+                            let is_user_needed = held.hold == copy::Hold::NeedsYou;
+                            Problem {
+                                rid: rid.to_string(),
+                                message: if is_user_needed {
+                                    state::HELD_CHANGE
+                                } else {
+                                    state::WAITING_CHANGE
+                                }
+                                .to_owned(),
+                                said: state::Said {
+                                    subject: Some(held.subject.clone()),
+                                    detail: Some(held.why.clone()),
+                                    is_user_needed,
+                                    ..state::Said::default()
+                                },
+                            }
                         })
+                    }))
+                    .chain(self.copy_failed.iter().map(|(rid, why)| Problem {
+                        rid: rid.to_string(),
+                        message: state::COPY_FAILED.to_owned(),
+                        said: state::Said {
+                            detail: Some(why.clone()),
+                            ..state::Said::default()
+                        },
                     }))
                     .collect(),
                 merges,
@@ -3114,7 +3167,7 @@ fn refusal_detail(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> St
             )
         }
         Refusal::NoStamp => {
-            "Merged by a node that doesn't name itself in each change. Update that node and merge again".to_owned()
+            "Merged by a node that doesn't name itself in each change, so rad carry can't tell which node it was".to_owned()
         }
         other => refusal_message(other, branch, about),
     }
@@ -3124,7 +3177,7 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
     match refusal {
         Refusal::NotUser => "it was signed with a key other than your Radicle CLI's private key".to_owned(),
         Refusal::NoStamp => {
-            "the node that merged it doesn't name itself in each change, so update that node and merge again".to_owned()
+            "the node that merged it doesn't name itself in each change, so rad carry can't tell which node it was".to_owned()
         }
         Refusal::ForgottenCarrier => format!("{} was removed", about.node_text()),
         Refusal::ReportedCarrier => format!("{} was reported stolen", about.node_text()),
