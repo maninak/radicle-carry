@@ -1,6 +1,6 @@
 # Formats
 
-`rad carry` reads and writes three small formats that live in a repository, and any client may write them. Each of those has a version, and a reader that meets a version it does not know never loosens anything. It also keeps these files of its own in `<RAD_HOME>/carry/`. `config.json` has a version too, and an unreadable `cleared` clears nothing.
+`rad carry` reads and writes three small formats that live in a repository, and any client may write them. Each of those has a version, and a reader that meets a version it does not know never loosens anything. It also keeps these files of its own in `<RAD_HOME>/carry/`. `config.json` has a version too.
 
 Writers write the JSON in a repository canonically: keys sorted, no whitespace, UTF-8. Readers accept any valid JSON. Node IDs are written the one way they print, `z6Mk…`. Times are seconds since the epoch.
 
