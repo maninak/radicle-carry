@@ -165,8 +165,9 @@ struct Service {
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
     /// Tips the copy step held back as they redact or edit your work their node did not make,
-    /// or repeat a change of yours, by repo, as its last read of that repo found them.
-    /// `status` shows each as a problem.
+    /// or repeat a change of yours, and objects it held back as they have diverged, by repo, as
+    /// its last read of that repo found them. `status` shows each as a problem. Tried again at
+    /// each heartbeat, as a change of yours from the Radicle CLI that clears one wakes nothing.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
     /// Seeds turning away every fetch of a repo, so one counts once it has for long enough.
     refusals: node::Refusals,
@@ -437,7 +438,15 @@ impl Service {
         }
         if is_tick {
             self.run_pending();
-            for rid in self.copy_failed.clone() {
+            // A held repo too, as your own change from the Radicle CLI that clears a hold only
+            // announces your refs, which wakes nothing
+            let rids: BTreeSet<RepoId> = self
+                .copy_failed
+                .iter()
+                .chain(self.copy_held.keys())
+                .copied()
+                .collect();
+            for rid in rids {
                 self.copy_repo(rid);
             }
         }
@@ -1372,6 +1381,10 @@ impl Service {
                 Some(read.copies)
             }
             Err(err) => {
+                // What it held when it last read the repo may no longer hold,
+                // and tried again at the next heartbeat, which reads the hold back if it still holds
+                self.copy_held.remove(&rid);
+                self.copy_failed.insert(rid);
                 self.log_once(Level::Error, format!("{rid}: not copying ({err})"));
                 None
             }

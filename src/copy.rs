@@ -321,7 +321,8 @@ fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Re
 /// Why a change of yours in `added` that a node stamped redacts or edits a change of yours
 /// that node did not stamp itself, if one does. A copied redaction or edit of your own work is
 /// published as yours and nothing copied later can bring that text back, so a node redacts or
-/// edits only your work that it made. What others wrote it may change as any delegate may.
+/// edits only your work that it made. What others wrote it may change as any delegate may. The
+/// bool says the change is also held back and listed by `status`, not only skipped.
 fn rewrites_your_work_its_node_did_not_make(
     repo: &Repository,
     user: &PublicKey,
@@ -667,10 +668,10 @@ fn plan(
                 why: why.clone(),
             });
             Some(why)
-        } else if let Some((why, is_redaction)) =
+        } else if let Some((why, is_held)) =
             rewrites_your_work_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
-            if is_redaction {
+            if is_held {
                 held.push(Held {
                     subject: subject.clone(),
                     why: why.clone(),
@@ -698,7 +699,15 @@ fn plan(
         Step::Forward(to) => to,
         // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
         Step::Diverged => {
-            let why = "your changes to it from your nodes have diverged, so it waits until your next change to it from the Radicle CLI, or a node's next one after it fetched yours, takes them all in".to_owned();
+            let why = diverged_why(
+                repo,
+                user,
+                config,
+                kind,
+                object,
+                tips.iter().map(|(_, tip)| *tip),
+                &histories,
+            );
             skipped.push(format!(
                 "{rid}: {} {object} is not copied: {why}",
                 kind.noun()
@@ -719,6 +728,110 @@ fn plan(
         nodes: nodes.into_iter().collect(),
         title: evaluated.title,
     })
+}
+
+/// Each change signed with your Radicle CLI's private key that a change from the Radicle CLI
+/// would publish as yours and no history in `covered` holds, by change, and each change in the
+/// way that cannot be read as `Err`. heartwood parents a change on every namespace's tip, so
+/// this is the one place that decides whether advising one is safe. A change whose signature
+/// fails is left out, as heartwood drops it.
+fn unsafe_to_take_in(
+    repo: &Repository,
+    user: &PublicKey,
+    tips: impl IntoIterator<Item = Oid>,
+    covered: &BTreeMap<Oid, HashSet<Oid>>,
+) -> Vec<Result<(Oid, cob::Entry), Oid>> {
+    let mut found: Vec<Result<(Oid, cob::Entry), Oid>> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue: Vec<Oid> = tips.into_iter().collect();
+    while let Some(oid) = queue.pop() {
+        if !seen.insert(oid) || covered.values().any(|held| held.contains(&oid)) {
+            continue;
+        }
+        let Ok(entry) = repo.load(oid) else {
+            found.push(Err(oid));
+            continue;
+        };
+        queue.extend(entry.parents.iter().copied());
+        if entry.author() == user && entry.valid_signatures() {
+            found.push(Ok((oid, entry)));
+        }
+    }
+    found.sort_by_key(|found| match found {
+        Ok((oid, _)) | Err(oid) => *oid,
+    });
+    found
+}
+
+/// Why an object whose copied tips have diverged waits, and what to do about it. A change from
+/// the Radicle CLI takes in every tip, so when a change of yours that rad carry does not copy is
+/// among them it would publish that change as yours, and no advice is given.
+fn diverged_why(
+    repo: &Repository,
+    user: &PublicKey,
+    config: &Config,
+    kind: Kind,
+    object: Oid,
+    tips: impl IntoIterator<Item = Oid>,
+    covered: &BTreeMap<Oid, HashSet<Oid>>,
+) -> String {
+    let head = "its histories from your nodes have diverged";
+    let publishes = "as a change from the Radicle CLI would publish it as yours";
+    let found = unsafe_to_take_in(repo, user, tips, covered);
+    // The root cause first, a change a node that is not live stamped, over a live node's change
+    // that was refused for being built on it
+    let is_root_cause = |found: &&Result<(Oid, cob::Entry), Oid>| match found {
+        Ok((change, entry)) => match stamp_of(repo, kind, object, *change, entry) {
+            Ok(stamp::Read::Node(nid)) => config.standing(&nid) != Standing::Live,
+            _ => true,
+        },
+        Err(_) => true,
+    };
+    match found.iter().find(is_root_cause).or_else(|| found.first()) {
+        None => match kind {
+            Kind::Issue => format!(
+                "{head}. Run `rad issue label {object}` with no options to take in every side with no visible change"
+            ),
+            Kind::Patch => format!(
+                "{head}. Run `rad patch label {object} --delete <a label it lacks>` to take in every side with no visible change"
+            ),
+        },
+        Some(Err(change)) => format!(
+            "{head}, and the change {change} in them cannot be read. It stays held while that change is stored here, {publishes}"
+        ),
+        Some(Ok((change, entry))) => {
+            let (what, exit) = match stamp_of(repo, kind, object, *change, entry) {
+                Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
+                    Standing::Live => (
+                        "is not copied, and `rad carry log` says why".to_owned(),
+                        " while that change is stored here".to_owned(),
+                    ),
+                    Standing::Reported => (
+                        format!(
+                            "is from node {nid}, which {}",
+                            standing_text(Standing::Reported)
+                        ),
+                        " while that change is stored here".to_owned(),
+                    ),
+                    standing => (
+                        format!("is from node {nid}, which {}", standing_text(standing)),
+                        " while that change is stored here".to_owned(),
+                    ),
+                },
+                Ok(stamp::Read::Newer) => (
+                    "has a node stamp of a newer version".to_owned(),
+                    " until this rad carry is updated to read it".to_owned(),
+                ),
+                _ => (
+                    "has no valid node stamp".to_owned(),
+                    " while that change is stored here".to_owned(),
+                ),
+            };
+            format!(
+                "{head}, and the change {change} of yours in them {what}. It stays held{exit}, {publishes}"
+            )
+        }
+    }
 }
 
 /// The ref a copy moves, as the push names it.
@@ -1195,6 +1308,13 @@ mod tests {
         (dir, repo, issue, own, phone, tablet)
     }
 
+    fn config_carrier(node: u8) -> crate::config::Carrier {
+        serde_json::from_value(serde_json::json!(
+            { "nid": public(node).to_human(), "name": "other", "added": 1, "followedBefore": false }
+        ))
+        .expect("a carrier")
+    }
+
     fn reported_tablet(mut config: Config) -> Config {
         config.reported = serde_json::from_value(serde_json::json!([
             { "nid": public(6).to_human(), "name": "tablet", "at": 1, "id": "x" },
@@ -1204,12 +1324,17 @@ mod tests {
     }
 
     /// rad carry signs nothing of its own on an issue or patch, so where your ref and the
-    /// phone's have diverged, even as a delegate, nothing is copied. It waits for your next
-    /// change from the Radicle CLI, which builds on every tip, and status lists it.
+    /// phone's have diverged, nothing is copied. It waits for your next change from the Radicle
+    /// CLI, which builds on every tip, and status lists it.
     #[test]
-    fn a_diverged_object_is_held_and_not_joined() {
+    fn a_diverged_object_is_held() {
         let (_dir, repo, issue, ..) = diverged();
-        let config = reported_tablet(config(Standing::Live, 8));
+        // Without the tablet's change, as that node is not live
+        repo.backend
+            .find_reference(&issue_ref(&public(6), issue))
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let config = config(Standing::Live, 8);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
         assert!(
@@ -1220,6 +1345,50 @@ mod tests {
             read.skipped
         );
         assert_eq!(read.held.len(), 1, "status lists it: {:?}", read.held);
+        assert!(
+            read.held[0].why.contains("rad issue label"),
+            "{:?}",
+            read.held
+        );
+    }
+
+    /// A change from the Radicle CLI takes in every tip's whole history, so where a live node's
+    /// change is built on the reported tablet's, whose own ref this repo does not hold, it would
+    /// publish the tablet's change as yours, and no advice is given.
+    #[test]
+    fn a_diverged_object_over_a_reported_nodes_change_is_held_without_advice() {
+        let (_dir, repo, issue, own, ..) = diverged();
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let ref_of = |node: u8| issue_ref(&public(node), issue);
+        // The laptop's ref aside, so the new change builds on the tablet's and the phone's only
+        repo.backend
+            .find_reference(&ref_of(7))
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let built = issue::Cache::no_cache(&repo, &user)
+            .expect("issues")
+            .get_mut(&ObjectId::from(issue))
+            .expect("the issue")
+            .comment("on the tablet's change", issue, [])
+            .expect("a comment");
+        let built = stamped(&repo, issue, built, 9);
+        for (node, tip) in [(9, built), (7, own)] {
+            repo.backend
+                .reference(&ref_of(node), tip.into(), true, "test")
+                .expect("the ref");
+        }
+        repo.backend
+            .find_reference(&ref_of(6))
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        let mut config = reported_tablet(config(Standing::Live, 8));
+        config.carriers.push(config_carrier(9));
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert_eq!(read.held.len(), 1, "status lists it: {:?}", read.held);
+        let why = &read.held[0].why;
+        assert!(why.contains("was reported"), "{why}");
+        assert!(!why.contains("label"), "{why}");
     }
 
     /// Neither a change's signature nor its stamp covers its parents, so anyone can commit the

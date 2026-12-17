@@ -175,7 +175,7 @@ So `rad carry` copies into your namespace each issue and patch change a node you
 
 A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge or you next change that patch from the Radicle CLI.
 
-An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied. It waits until your next change there from the Radicle CLI, or the carrier's next one after it fetched yours, takes in both, and `rad carry status` lists it.
+An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` lists it. If a change of yours that `rad carry` does not copy is among its histories, such as one from a node you reported, paused, removed or never added, then any change from the Radicle CLI would publish it as yours, so it stays held while that change is stored here. Otherwise it waits until you change it from the Radicle CLI, which takes in every change. To change nothing anyone sees, run `rad issue label <ID>` with no options, or for a patch `rad patch label <ID> --delete <a label it lacks>`. A carrier's next change clears it only if that carrier had first fetched every other side.
 
 These are not copied, and `rad carry status` lists each:
 
