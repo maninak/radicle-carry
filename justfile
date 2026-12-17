@@ -323,9 +323,13 @@ release version:
     # --offline, so a release bump pulls in no dependency update
     cargo update --workspace --offline
     # [Unreleased] becomes the released heading, and the next change adds it back.
-    # release.yml greps for the `## [<version>]` shape.
-    awk -v v="$v" -v day="$(date -u +%F)" \
-        '!done && /^## \[Unreleased\]/ { print "## [" v "] - " day; done = 1; next } { print }' \
+    # release.yml greps for the `## [<version>]` shape. The link definitions at the end move
+    # with it: [Unreleased] compares from the new tag, and the new version links its tag.
+    awk -v v="$v" -v day="$(date -u +%F)" -v url=https://github.com/maninak/radicle-carry \
+        '!done && /^## \[Unreleased\]/ { print "## [" v "] - " day; done = 1; next }
+         /^\[Unreleased\]: / { print "[Unreleased]: " url "/compare/v" v "...HEAD"
+                               print "[" v "]: " url "/releases/tag/v" v; next }
+         { print }' \
         CHANGELOG.md > CHANGELOG.md.next && mv CHANGELOG.md.next CHANGELOG.md
     just check
     just audit
