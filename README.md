@@ -228,6 +228,7 @@ If this tool is useful to you:
 
 - 💛 Chip in with a [donation](https://maninak.com/donate).
 - 🌱 `rad seed rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P` to keep a copy on the network, and ⭐ star it on [GitHub](https://github.com/maninak/radicle-carry).
+- 🗣️ Tell someone who still uses an identity per device and signs as myself and myself-laptop.
 
 ## License
 
