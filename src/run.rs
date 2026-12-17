@@ -405,7 +405,7 @@ fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
 pub fn repos(storage: &Path) -> Result<Vec<RepoId>, Error> {
     let context = || {
         format!(
-            "listing the repositories in {}. Check that rad carry's user can read that directory",
+            "listing the repositories in {}. Make sure rad carry's user can read that directory",
             storage.display()
         )
     };
@@ -548,7 +548,8 @@ impl Service {
             // again, and the timer does
             self.log_once(
                 Level::Error,
-                "Your node did not answer, so the stop requests are read again shortly".to_owned(),
+                "Your node did not answer, so the stop requests will be read again shortly"
+                    .to_owned(),
             );
             self.stalled = Some("your node did not answer".to_owned());
             self.sweep = Sweep::Reading;
@@ -1299,7 +1300,7 @@ impl Service {
                     self.log_once(
                         Level::Error,
                         format!(
-                            "{rid}: couldn't copy {} {} into your namespace, so it is tried again every minute: {err}",
+                            "{rid}: couldn't copy {} {} into your namespace, so it will be tried again every minute: {err}",
                             copy.kind.noun(),
                             copy.object,
                         ),
@@ -1532,7 +1533,7 @@ impl Service {
                         ),
                         said(
                             name,
-                            "Waiting for your Radicle CLI's private key",
+                            "Your Radicle CLI's private key cannot sign yet",
                             Some(command),
                         ),
                     ),
@@ -1542,7 +1543,7 @@ impl Service {
                             is_user_needed: true,
                             ..said(
                                 name,
-                                &format!("Waiting for your Radicle CLI's private key. {step}"),
+                                &format!("Your Radicle CLI's private key cannot sign yet. {step}"),
                                 None,
                             )
                         },
@@ -1854,7 +1855,7 @@ fn sweep_wait(sweep: &Sweep, name: &Name) -> Option<Outcome> {
             format!("{name}: waiting until the stop requests in every repository are read"),
             said(
                 name,
-                "Waiting until rad carry has read the stop requests in every repository",
+                "Not pushed until rad carry has read the stop requests in every repository",
                 None,
             ),
             None,
@@ -1943,7 +1944,7 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         ),
     };
     let way_out = format!(
-        "Your node connects to its preferred seeds again by itself, and this clears once each answers. A seed that turns every fetch away, as one that no longer keeps this repository does, stops counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
+        "Your node will connect to its preferred seeds again by itself, and this will clear once each answers. A seed that turns every fetch away, as one that no longer keeps this repository does, will stop counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
         preferred_config(unit)
     );
     format!(
@@ -2486,12 +2487,12 @@ fn up_to_date(
             state: State::Waiting,
             level: Level::Error,
             message: format!(
-                "{name}: the {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs the branch as it is."
+                "{name}: the {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node will sign the branch as it is."
             ),
             said: said(
                 name,
                 &format!(
-                    "The {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node signs the branch as it is"
+                    "The {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node will sign the branch as it is"
                 ),
                 None,
             ),
@@ -2583,7 +2584,7 @@ impl Outcome {
             state: State::Waiting,
             level: Level::Error,
             message: format!("{name}: {}", node::not_running(name.unit)),
-            said: said(name, "Waiting for your node, which is stopped", None),
+            said: said(name, "Your node is stopped", None),
             error: None,
             retry: Retry::No,
             mark: Mark::None,
@@ -2868,11 +2869,11 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
             "Your node seeds this repository with scope followed, so it may not see the patch author's newest revision",
             Some(&view::rad_command(unit, &format!("seed {rid} --scope all"))),
         ),
-        Wait::NoFetch => said(name, "Waiting for a fetch", None),
-        Wait::MissingCommit => said(name, "Waiting for the commit to arrive", None),
+        Wait::NoFetch => said(name, "The repository has not been fetched yet", None),
+        Wait::MissingCommit => said(name, "The commit has not arrived yet", None),
         Wait::NoBase => said(
             name,
-            "Waiting, as you have no default branch in this repository and its canonical head cannot be computed, so there is nothing to fast-forward",
+            "You have no default branch in this repository and its canonical head cannot be computed, so there is nothing to fast-forward",
             None,
         ),
         // The user cannot know from here whether the node is theirs, so no action is due
@@ -2881,7 +2882,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
             ..said(
                 name,
                 &format!(
-                    "It pushes only merges from a node you added. If {} is yours, add it",
+                    "Only merges from a node you added are pushed. If {} is yours, add it",
                     about.node_text()
                 ),
                 Some(&view::carry_command(unit, "add <NID> --name <name>")),
@@ -2892,7 +2893,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
             ..said(
                 name,
                 &format!(
-                    "Waiting, as {} is not added. If it is yours, add it",
+                    "{} is not added. If it is yours, add it",
                     about.revision_node_text()
                 ),
                 Some(&view::carry_command(unit, "add <NID> --name <name>")),
@@ -2901,7 +2902,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
         Wait::HeldNode => said(
             name,
             &format!(
-                "Waiting, as {} is paused. If it was taken, report it. If it is safe, add it again",
+                "{} is paused. If it was taken, report it. If it is safe, add it again",
                 about.node_text()
             ),
             Some(&report(about.node)),
@@ -2909,20 +2910,20 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
         Wait::HeldRevision => said(
             name,
             &format!(
-                "Waiting, as {} is paused. If it was taken, report it. If it is safe, add it again",
+                "{} is paused. If it was taken, report it. If it is safe, add it again",
                 about.revision_node_text()
             ),
             Some(&report(about.revision_node)),
         ),
         Wait::NewerStamp => said(
             name,
-            "Waiting, as a node names itself in a newer way than this rad carry reads. Update rad carry",
+            "A node names itself in a newer way than this rad carry reads. Update rad carry",
             None,
         ),
         Wait::SecondNode => said(
             name,
             &format!(
-                "Waiting for a merge of it from a second node of yours, or until {}, as the code came from the node that merged it or from a new author",
+                "It will be pushed once a second node of yours merges it too, or after {}, as the code came from the node that merged it or from a new author",
                 state::utc(about.due)
             ),
             None,
@@ -2951,7 +2952,7 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Stri
             "waiting, as you have no default branch in {rid} and its canonical head cannot be computed, so there is nothing to fast-forward"
         ),
         Wait::NotAdded => format!(
-            "it pushes only merges from a node added with `{}`, and {} is not",
+            "only merges from a node added with `{}` are pushed, and {} is not",
             view::carry_command(name.unit, "add <NID>"),
             about.node_text()
         ),

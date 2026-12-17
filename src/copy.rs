@@ -368,7 +368,7 @@ fn rewrites_your_work_its_node_did_not_make(
                 (
                     match rewrite {
                         Rewrite::Redact => format!(
-                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI takes the deletion in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the deletion in, so make it the one that posts again what {target} held, then report {name}"
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. If you deleted it there, your next change to this {noun} from the Radicle CLI will take the deletion in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the deletion in, so make it the one that posts again what {target} held, then report {name}"
                         ),
                         Rewrite::Title => {
                             let title = match kind {
@@ -376,15 +376,15 @@ fn rewrites_your_work_its_node_did_not_make(
                                 Kind::Patch => "title or target branch",
                             };
                             format!(
-                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the {title} back, then report {name}"
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that sets the {title} back, then report {name}"
                             )
                         }
                         // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that sets the description back, then report {name}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that sets the description back, then report {name}"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI takes the edit in, and copying from {name} on this {noun} goes on. If you did not, your next change to this {noun} from the Radicle CLI still takes the edit in, so make it the one that edits {target} back, then report {name}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. If you edited it there, your next change to this {noun} from the Radicle CLI will take the edit in, and copying from {name} on this {noun} will go on. If you did not, your next change to this {noun} from the Radicle CLI will still take the edit in, so make it the one that edits {target} back, then report {name}"
                         ),
                     },
                     true,
@@ -662,7 +662,7 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} has the same signed content as your change {twin} under other parents. If you did the same thing twice from a node you added, such as a reaction added, taken back and added again, your next change to this {noun} from the Radicle CLI takes it in, and copying on this {noun} goes on. If you did not, a node you added built on a copy someone else made of one of them, which heartwood on this node applies as yours all the same, so undo what it did from the Radicle CLI"
+                "the change {change} has the same signed content as your change {twin} under other parents. If you did the same thing twice from a node you added, such as a reaction added, taken back and added again, your next change to this {noun} from the Radicle CLI will take it in, and copying on this {noun} will go on. If you did not, a node you added built on a copy someone else made of one of them, which heartwood on this node applies as yours all the same, so undo what it did from the Radicle CLI"
             );
             held.push(Held {
                 subject: subject.clone(),
@@ -702,7 +702,7 @@ fn plan(
     // with every later change of yours on top of it
     if matches!(step, Step::Join(_)) && !is_delegate {
         skipped.push(format!(
-            "{rid}: {} {object} is not copied: your changes to it and another node's both moved on, which only a delegate can join, so it waits for your next change to it",
+            "{rid}: {} {object} is not copied: your changes to it and another node's have diverged, which only a delegate can join, so it waits for your next change to it",
             kind.noun()
         ));
         return None;
@@ -1377,8 +1377,9 @@ mod tests {
         );
     }
 
-    /// Your ref and the phone's both moved on from the root, and the stolen tablet, key 6, labelled
-    /// the issue on top of the phone's change, or commented where you are not a delegate. The laptop writes its comment before the other
+    /// Your ref and the phone's have diverged from the root, and the stolen tablet, key 6,
+    /// labelled the issue on top of the phone's change, or commented where you are not a
+    /// delegate. The laptop writes its comment before the other
     /// refs reach it, as heartwood's own change takes every namespace's tip as a parent. Returns
     /// the repo, the issue, the laptop's tip, the phone's and the tablet's.
     fn diverged(delegate: u8) -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {

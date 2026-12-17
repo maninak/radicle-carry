@@ -357,11 +357,11 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
     let (how, later) = match installed.node_unit {
         service::NodeUnit::Running => (
             "It starts and stops with your node.",
-            "Once it can, it starts and stops with your node.",
+            "Once it can, it will start and stop with your node.",
         ),
         service::NodeUnit::EnabledStopped | service::NodeUnit::Absent => (
             "It starts at login and waits while your node is stopped.",
-            "Once it can, it starts at login and waits while your node is stopped.",
+            "Once it can, it will start at login and wait while your node is stopped.",
         ),
     };
     let is_agent_missing = installed.has_key_source == Some(false) && !is_key_plain;
@@ -418,6 +418,10 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
             )
         ),
     }
+    println!(
+        "  {}",
+        style.dim("To stop and remove it later, run `rad carry service uninstall`.")
+    );
     is_agent_missing
 }
 
@@ -828,9 +832,9 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     );
     // Said once, and only while it is true: a stopped service pushes nothing yet
     let outlook = if is_service_running(&dir) {
-        " rad carry pushes the merges it signs from now on."
+        format!(" From now on, rad carry will push the merges {shown} signs.")
     } else {
-        ""
+        String::new()
     };
     let head = if is_added {
         format!("{shown} is no longer paused.")
@@ -842,7 +846,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "Followed {nid} so your node fetches what it signs."
+                "Followed {nid} so your node will fetch what it signs."
             ))
         );
     }
@@ -850,7 +854,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "Set aside {} it merged before now, so rad carry never pushes {}. To push one, merge it again from another node of yours:",
+                "Set aside {} it merged before now, so rad carry will never push {}. To push one, merge it again from another node of yours:",
                 plural(set_aside.len(), "a merge", &format!("{} merges", set_aside.len())),
                 plural(set_aside.len(), "it", "them"),
             ))
@@ -877,6 +881,15 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
                 ))
             );
         }
+    }
+    if !is_added {
+        println!(
+            "  {}",
+            style.dim(&format!(
+                "To undo, run `{}`.",
+                view::carry_command(service::unit_from_env(), &format!("rm {nid}"))
+            ))
+        );
     }
     print_after_push(style, after_push.as_deref());
     print_service_hint(style, &dir);
@@ -925,6 +938,16 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
         style.ok_mark(),
         style.bold(&format!("Removed {shown}."))
     );
+    println!(
+        "  {}",
+        style.dim(&format!(
+            "To add it back later, run `{}`.",
+            view::carry_command(
+                service::unit_from_env(),
+                &format!("add {nid} --name '{}'", carrier.name.replace('\'', "'\\''"))
+            )
+        ))
+    );
     if !carrier.was_followed_before {
         match unfollow_now(&nid) {
             Ok(line) => {
@@ -942,7 +965,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
                     "{} {}",
                     style.dot_mark(),
                     style.bold(
-                        "Queued: runs when your node starts, before rad carry pushes anything."
+                        "Queued to run when your node starts, before rad carry pushes anything."
                     )
                 );
                 println!("  {}", style.dim(&format!("Unfollow {nid} ({why}).")));
@@ -1223,7 +1246,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     let reached = delegate.len() - failed.len();
                     if reached > 0 {
                         lines.push(format!(
-                            "Published the report in {reached} {}, so your other nodes stop using {shown}.",
+                            "Published the report in {reached} {}, so your other nodes will stop using {shown}.",
                             plural(reached, "repository", "repositories")
                         ));
                     }
@@ -1267,7 +1290,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             "{} {}",
             style.ok_mark(),
             style.bold(&format!(
-                "Reported {shown} stolen. rad carry pushes nothing it signed, before or after today."
+                "Reported {shown} stolen. rad carry will push nothing it signed, before or after today."
             ))
         );
     }
@@ -1281,7 +1304,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             style.bold(if is_unlisted {
                 "Queued:"
             } else {
-                "Queued: runs when your node starts, before rad carry pushes anything."
+                "Queued to run when your node starts, before rad carry pushes anything."
             })
         );
         for line in &queued {
@@ -1319,10 +1342,11 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     })
 }
 
-/// A private repository whose identity lets a node read it, or one whose identity cannot be read.
+/// A private repository whose identity lets a node read it, with how many delegates must
+/// accept a change to that identity, or one whose identity cannot be read.
 #[derive(Debug, PartialEq, Eq)]
 enum Allowing {
-    Yes(RepoId),
+    Yes(RepoId, usize),
     Unread(RepoId, String),
 }
 
@@ -1343,7 +1367,7 @@ fn allowing(storage: &Path, nid: &NodeId) -> Result<Vec<Allowing>, Error> {
                     radicle::identity::doc::Visibility::Private { allow }
                         if allow.contains(&did) =>
                     {
-                        Some(Allowing::Yes(rid))
+                        Some(Allowing::Yes(rid, doc.doc.threshold()))
                     }
                     _ => None,
                 },
@@ -1393,7 +1417,7 @@ fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
     };
     let (yes, unread): (Vec<_>, Vec<_>) = found
         .iter()
-        .partition(|entry| matches!(entry, Allowing::Yes(_)));
+        .partition(|entry| matches!(entry, Allowing::Yes(..)));
     if !yes.is_empty() {
         println!(
             "{} {}",
@@ -1403,13 +1427,24 @@ fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
             ))
         );
         for entry in &yes {
-            if let Allowing::Yes(rid) = entry {
+            if let Allowing::Yes(rid, _) = entry {
                 println!("    {}", style.bold(&disallow_command(unit, *rid, nid)));
             }
         }
+        // Said only where it applies, as a sole delegate's change takes effect alone
+        let others = if yes
+            .iter()
+            .any(|entry| matches!(entry, Allowing::Yes(_, threshold) if *threshold > 1))
+        {
+            ", and where a repository needs more than one delegate, the others must accept the change too"
+        } else {
+            ""
+        };
         println!(
             "  {}",
-            style.dim("Run each command to stop it reading that repository. Only a delegate can, and where a repository needs more than one delegate, the others must accept the change too.")
+            style.dim(&format!(
+                "Run each command to stop it reading that repository. Only a delegate can{others}."
+            ))
         );
     }
     if !unread.is_empty() {
@@ -1862,7 +1897,7 @@ mod tests {
         }
         assert_eq!(
             allowing(storage.path(), &stolen).expect("read"),
-            vec![Allowing::Yes(made[0])]
+            vec![Allowing::Yes(made[0], 1)]
         );
         let command = disallow_command(service::Unit::AtLogin, made[0], &stolen);
         assert!(

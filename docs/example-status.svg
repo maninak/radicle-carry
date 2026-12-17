@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="829" height="305" viewBox="0 0 829 305">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="305" viewBox="0 0 880 305">
 <style>
   svg { --bg: #151a17; --fg: #d6ddd8; --d: #78847d; --w: #ffffff; --r: #ef7b74;
         --g: #8fcf8a; --y: #e2c06a; --c: #6cc6c9; --bar: #2a312d }
@@ -11,16 +11,16 @@
   .g { fill: var(--g) } .y { fill: var(--y) } .c { fill: var(--c) }
   .bg { fill: var(--bg) } .bar { fill: var(--bar) }
 </style>
-<rect class="bg" width="829" height="305" rx="8"/>
-<rect class="bar" width="829" height="28" rx="8"/>
-<rect class="bar" y="20" width="829" height="8"/>
+<rect class="bg" width="880" height="305" rx="8"/>
+<rect class="bar" width="880" height="28" rx="8"/>
+<rect class="bar" y="20" width="880" height="8"/>
 <circle cx="18" cy="14" r="5" fill="#ef6b5f"/><circle cx="36" cy="14" r="5" fill="#f5bd4f"/><circle cx="54" cy="14" r="5" fill="#61c454"/>
 <text x="18" y="54" xml:space="preserve">$ rad carry status</text>
 <text x="18" y="73" xml:space="preserve"><tspan class="g">✓</tspan> <tspan class="w b">rad carry is running for chrome-phone.</tspan></text>
 <text x="18" y="92" xml:space="preserve"></text>
 <text x="18" y="111" xml:space="preserve"><tspan class="w b">Waiting</tspan></text>
-<text x="18" y="130" xml:space="preserve">  <tspan class="d">·</tspan> <tspan class="w b">field-notes</tspan>  R1 "Add a --json flag to rad ls" from chrome-phone. Waiting for the commit to</text>
-<text x="18" y="149" xml:space="preserve">                 arrive, next try in 2 min.</text>
+<text x="18" y="130" xml:space="preserve">  <tspan class="d">·</tspan> <tspan class="w b">field-notes</tspan>  R1 "Add a --json flag to rad ls" from chrome-phone. The commit has not arrived yet,</text>
+<text x="18" y="149" xml:space="preserve">                 next try in 2 min.</text>
 <text x="18" y="168" xml:space="preserve"></text>
 <text x="18" y="187" xml:space="preserve"><tspan class="w b">Won't be pushed</tspan></text>
 <text x="18" y="206" xml:space="preserve">  <tspan class="d">·</tspan> <tspan class="w b">field-notes</tspan>  R3 "Bump the fetch timeout" from chrome-phone. The main branch moved past the</text>

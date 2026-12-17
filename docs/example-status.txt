@@ -2,7 +2,7 @@ $ rad carry status
 ✓ rad carry is running for chrome-phone.
 
 Waiting
-  · field-notes  R1 "Add a --json flag to rad ls" from chrome-phone. Waiting for the commit to arrive, next try in 2 min.
+  · field-notes  R1 "Add a --json flag to rad ls" from chrome-phone. The commit has not arrived yet, next try in 2 min.
 
 Won't be pushed
   · field-notes  R3 "Bump the fetch timeout" from chrome-phone. The main branch moved past the patch's base.

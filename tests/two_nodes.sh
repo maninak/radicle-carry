@@ -584,7 +584,7 @@ as laptop "$CARRY" report phone --confirm phonee >/dev/null 2>&1 \
 [ "$(sha256sum <"$ROOT/laptop/carry/config.json")" = "$config_before" ] \
     || fail "R: a refused report changed the config"
 out=$(as laptop "$CARRY" report phone --confirm phone) || fail "R: report failed with the node down: $out"
-grep -qF "Queued: runs when your node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
+grep -qF "Queued to run when your node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
 start_node laptop
 check_isolation
 start_carry

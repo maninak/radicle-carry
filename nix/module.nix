@@ -55,7 +55,7 @@ let
         rm | report | list | status)
           # These need no node, no key and no profile, so they run directly against the host's
           # carry directory, which is the service's own (its one writable path), as the
-          # service's user. What needs the node is queued, and runs when the node starts,
+          # service's user. What needs the node is queued, and will run when the node starts,
           # before rad-carry pushes anything.
           echo "rad-carry.service is not running, so this ran directly." >&2
           exec ${lib.getExe' pkgs.util-linux "runuser"} -u ${config.users.users.radicle.name} -- \

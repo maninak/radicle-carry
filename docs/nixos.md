@@ -41,6 +41,6 @@ If a carrier's device is lost or stolen, report it. A report is final and stops 
 sudo rad-carry-system report z6Mk<the lost carrier's NID>
 ```
 
-If `rad-carry.service` is not running, `sudo rad-carry-system rm <NID>`, `report`, `list` and `status` run directly and say so. Nothing is pushed while they run. What needs the node (the block, the unfollow, publishing the report) is queued, and runs when the node starts, before `rad-carry` pushes anything.
+If `rad-carry.service` is not running, `sudo rad-carry-system rm <NID>`, `report`, `list` and `status` run directly and say so. Nothing is pushed while they run. What needs the node (the block, the unfollow, publishing the report) is queued, and will run when the node starts, before `rad-carry` pushes anything.
 
 The VM test (`nix/module-test.nix`) covers `rm` and `report` with the node down, and does not yet cover pushing a merge under the module.

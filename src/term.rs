@@ -161,10 +161,13 @@ mod tests {
     #[test]
     fn a_sentence_never_gets_a_second_full_stop() {
         assert_eq!(
-            sentence("waiting for your Radicle CLI's private key. Run rad auth."),
-            "Waiting for your Radicle CLI's private key. Run rad auth."
+            sentence("your Radicle CLI's private key cannot sign yet. Run rad auth."),
+            "Your Radicle CLI's private key cannot sign yet. Run rad auth."
         );
-        assert_eq!(sentence("waiting for a fetch"), "Waiting for a fetch.");
+        assert_eq!(
+            sentence("the commit has not arrived yet"),
+            "The commit has not arrived yet."
+        );
         assert_eq!(clause("Run rad auth."), "Run rad auth");
     }
 

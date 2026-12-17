@@ -502,13 +502,13 @@ fn push_section(
 fn node_block(input: &StatusInput<'_>, service: Service, is_one_block: bool, who: &str) -> Block {
     let text = match service {
         Service::Stopped { last_seen } if is_one_block => format!(
-            "Your node is stopped, so nothing is pushed. rad carry starts with it and last ran {}.",
+            "Your node is stopped, so nothing is pushed. rad carry last ran {} and will start with it.",
             term::ago(last_seen, input.now)
         ),
-        Service::NeverRan if is_one_block => "Your node is stopped, so nothing is pushed. rad carry starts with it and has not started yet."
+        Service::NeverRan if is_one_block => "Your node is stopped, so nothing is pushed. rad carry has not run yet and will start with it."
             .to_owned(),
         _ if is_one_block => {
-            "Your node is stopped, so nothing is pushed. rad carry starts with it.".to_owned()
+            "Your node is stopped, so nothing is pushed. rad carry will start with it.".to_owned()
         }
         Service::Running => format!(
             "Your node is stopped, so nothing is pushed. rad carry is running{who} and waits for it."
@@ -608,7 +608,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     if service != Service::Running && !input.has_key && input.unit != Unit::System {
         let (notes, commands) = match key_fix(input.unit, input.key_problem) {
             KeyFix::Command(command) => (
-                vec!["The service checks its own environment.".to_owned()],
+                vec!["The service's environment may differ from this shell's.".to_owned()],
                 vec![command.to_owned()],
             ),
             KeyFix::Instruction(step) => (vec![format!("{step}.")], Vec::new()),
@@ -665,7 +665,8 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             step += 1;
             let command = node_fix(input.unit);
             lines.push(format!(
-                "  {step}. Start your node, so rad carry has a node to push through."
+                "  {} Start your node, so rad carry has a node to push through.",
+                style.dim(&format!("{step}."))
             ));
             lines.push(format!("       {}", style.command(command)));
             shown.push(command.to_owned());
@@ -673,7 +674,8 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         if !has_carriers {
             step += 1;
             lines.push(format!(
-                "  {step}. Add your carrier node. The carrier shows its Node ID."
+                "  {} Add your carrier node. The carrier shows its Node ID.",
+                style.dim(&format!("{step}."))
             ));
             lines.push(format!(
                 "       {}",
@@ -682,7 +684,8 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         }
         step += 1;
         lines.push(format!(
-            "  {step}. Run rad carry as a service, so it pushes while you are away."
+            "  {} Run rad carry as a service, so it can push while you are away.",
+            style.dim(&format!("{step}."))
         ));
         lines.push(format!("       {}", style.command(fix.command)));
         shown.push(fix.command.to_owned());
@@ -934,7 +937,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     if !standings.queued.is_empty() {
         blocks.push(Block {
             mark: Mark::Neutral,
-            text: "Queued: runs when your node starts, before rad carry pushes anything."
+            text: "Queued to run when your node starts, before rad carry pushes anything."
                 .to_owned(),
             notes: standings.queued.to_vec(),
             commands: Vec::new(),
@@ -1082,7 +1085,7 @@ mod tests {
             "waiting",
             said(
                 "R1 \"x\" from Pixel",
-                "Waiting for your Radicle CLI's private key. Run rad auth.",
+                "Your Radicle CLI's private key cannot sign yet. Run rad auth.",
             ),
         );
         waiting.next_try = Some(10_000 + 60);
@@ -1093,7 +1096,7 @@ mod tests {
         assert!(!text.contains(".,"), "{text}");
         assert!(
             text.contains(
-                "Waiting for your Radicle CLI's private key. Run rad auth, next try in 1 min."
+                "Your Radicle CLI's private key cannot sign yet. Run rad auth, next try in 1 min."
             ),
             "{text}"
         );
@@ -1258,9 +1261,7 @@ mod tests {
         );
         assert!(!text.contains("rad carry is not running"), "{text}");
         assert!(
-            text.starts_with(
-                "✗ Your node is stopped, so nothing is pushed. rad carry starts with it and last ran"
-            ),
+            text.starts_with("✗ Your node is stopped, so nothing is pushed. rad carry last ran"),
             "{text}"
         );
         // With no unit at all, installing is the fix
@@ -1288,10 +1289,7 @@ mod tests {
 
     #[test]
     fn a_stopped_service_shows_what_storage_holds_with_the_last_error_it_recorded() {
-        let mut recorded = merge(
-            "waiting",
-            said("R1 \"x\" from Pixel", "Waiting for a fetch"),
-        );
+        let mut recorded = merge("waiting", said("R1 \"x\" from Pixel", "Not fetched yet"));
         recorded.last_error = Some("push refused".to_owned());
         let status = Status {
             updated: 1_000,
@@ -1311,7 +1309,7 @@ mod tests {
         assert!(
             text.contains("Ready to push once rad carry has read every stop request and fetched.")
         );
-        assert!(!text.contains("Waiting for a fetch"));
+        assert!(!text.contains("Not fetched yet"));
         assert!(text.contains("Last error, when rad carry last ran: push refused"));
     }
 
@@ -1319,7 +1317,7 @@ mod tests {
     fn a_peer_written_title_prints_without_its_control_characters() {
         let hostile = merge(
             "waiting",
-            said("R1 \"a\u{1b}[2Jb\" from Pixel", "Waiting for a fetch\u{7}"),
+            said("R1 \"a\u{1b}[2Jb\" from Pixel", "Not fetched yet\u{7}"),
         );
         let status = running(vec![hostile], Vec::new());
         let carriers = ["Pixel".to_owned()];
@@ -1360,7 +1358,7 @@ mod tests {
         // A merge of the same subject that waits for something else still shows beside it
         let mut key_wait = merge(
             "waiting",
-            said(subject, "Waiting for your Radicle CLI's private key"),
+            said(subject, "Your Radicle CLI's private key cannot sign yet"),
         );
         key_wait.said.fix = Some("rad auth".to_owned());
         key_wait.said.is_user_needed = true;

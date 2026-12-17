@@ -52,7 +52,7 @@ for f in rad-carry-x86_64-unknown-linux-musl.tar.gz sha256sums.txt sha256sums.tx
 done
 ```
 
-Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release checks both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone, from the directory you downloaded into:
+Every release ships `sha256sums.txt` and a signature beside it, and `verify.sh` in the same release verifies both. It trusts the `allowed_signers` next to itself, and the copy in the release came from the same place as the binary, so run the one from a Radicle clone, from the directory you downloaded into:
 
 ```sh
 rad clone rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P ../radicle-carry-src &&
@@ -123,7 +123,7 @@ rad carry service install|uninstall  # the systemd user unit
 
 A bare `rad carry` prints the status and never pushes anything.
 
-`rm`, `report`, `list` and `status` work with the node stopped. What needs the node is queued and runs when it starts, before anything is pushed.
+`rm`, `report`, `list` and `status` work with the node stopped. What needs the node is queued and will run when it starts, before anything is pushed.
 
 Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when you are needed: `rad carry status` marks anything with `!` or `✗`, `rad carry report` lists revisions the node pushed that are still open, or `rad carry service install` finishes but the service cannot reach your ssh-agent.
 
@@ -166,6 +166,8 @@ ExecStart=
 ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passphrase")" exec /path/to/rad-carry run'
 ```
 
+To undo it, run `systemctl --user revert rad-carry`, then `rad carry service install` again, and delete `~/.config/rad-carry/passphrase.cred`.
+
 </details>
 
 ## How it works
@@ -179,21 +181,21 @@ ExecStart=/bin/sh -c 'RAD_PASSPHRASE="$$(cat "$$CREDENTIALS_DIRECTORY/rad-passph
 3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One with no stamp, or with a stamp this build cannot read, counts, since the Radicle CLI does not stamp, so anyone holding your Radicle CLI's private key, a lost node included, can make your merge wait by pushing a newer revision. Merge from the Radicle CLI then.
 4. The merge names that revision's head, and your identity is allowed to move the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
-6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It is pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It will be pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
 
 A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 
 ### Comments, reviews and issues
 
-A carrier publishes what it signs under its own Node ID, and a node that ran `rad clone` fetches only the repository's delegates and the nodes it follows. Such a node would not see an issue you opened on your phone, or a comment you wrote there, until you next changed that issue or patch from the Radicle CLI. So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows then sees it in repositories you are a delegate of, and elsewhere if it follows you. When you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two histories and keeps the labels they have, in repositories you are a delegate of. In any other repository the copy waits for your next change from the Radicle CLI, as does a patch change that holds a merge `rad carry` has not pushed. Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile is copied, except a Merge your default branch lacks, which `add` sets aside. A node's redaction or edit of a title, comment, revision or review of yours it did not make itself is not copied, nor a change of yours committed again under other parents once the change it repeats is in your namespace or the own namespace of a node you added, and `rad carry status` lists each, though your next change to that issue or patch from the Radicle CLI takes it in, reported or not. Doing the same thing twice from one node, such as adding a reaction, taking it back and adding it again, looks the same and waits too. Nothing that node writes on that issue or patch afterwards is copied either, until your next change there from the Radicle CLI. `rad carry log` says why for each change it leaves out, once per start.
+A carrier publishes what it signs under its own Node ID, and a node that ran `rad clone` fetches only the repository's delegates and the nodes it follows. Such a node would not see an issue you opened on your phone, or a comment you wrote there, until you next changed that issue or patch from the Radicle CLI. So `rad carry` copies into your namespace each issue and patch change a node you added signed with your Radicle CLI's private key, found under that node's own Node ID, with `git push rad`, as a fast-forward of your ref. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you. When your history of it and that node's have diverged, because you also changed it from the Radicle CLI in the meantime, `rad carry` signs one more change that joins the two and keeps the labels they have, in repositories you are a delegate of. In any other repository the copy waits for your next change from the Radicle CLI, as does a patch change that holds a merge `rad carry` has not pushed. Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a Merge your default branch lacks, which `add` sets aside. A node's redaction or edit of a title, comment, revision or review of yours it did not make itself is not copied, nor a change of yours committed again under other parents once the change it repeats is in your namespace or the own namespace of a node you added, and `rad carry status` lists each, though your next change to that issue or patch from the Radicle CLI will take it in, reported or not. Doing the same thing twice from one node, such as adding a reaction, taking it back and adding it again, looks the same and waits too. Nothing that node writes on that issue or patch afterwards will be copied either, until your next change there from the Radicle CLI. `rad carry log` says why for each change it leaves out, once per start.
 
 ## If you lose a phone
 
-Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who gets past that still needs your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.
+Don't stress, you are most likely fine. A lost phone is locked and its storage encrypted, and anyone who got past that would still need your Radicle CLI's private key to sign a merge. A carrier node keeps its copy of that key encrypted once you protect it with a passkey or a passphrase.
 
-Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. What was already copied into your namespace stays. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints, for each one whose identity lets that node read it, the `rad id update` command that does. `rad carry rm <NID>` is for a node you wiped yourself.
+Report it anyway, before anything else, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the node stopped. What was already copied into your namespace stays. It blocks the node and publishes a final report in every repository you are a delegate of, so your other nodes will stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints, for each one whose identity lets that node read it, the `rad id update` command that does. `rad carry rm <NID>` is for a node you wiped yourself.
 
-Another node of yours can pause a lost one from afar, by publishing a stop request. `rad carry` then pushes nothing that node signed until you report it or `rad carry add` it again. SECURITY.md has the rest.
+Another node of yours can pause a lost one from afar, by publishing a stop request. `rad carry` will then push nothing that node signed until you report it or `rad carry add` it again. SECURITY.md has the rest.
 
 ## Formats
 
