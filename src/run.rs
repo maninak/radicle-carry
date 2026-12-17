@@ -1957,9 +1957,17 @@ fn with_published(
         Err(err) => format!("rad carry can't tell what else the push published as yours ({err})"),
     };
     let message = format!("{}. {detail}", outcome.message);
+    // A problem the push itself ran into stays in the row beside what it published
+    let shown = match outcome.mark {
+        Mark::Problem => match &outcome.said.detail {
+            Some(before) => format!("{before}. {detail}"),
+            None => detail,
+        },
+        Mark::None | Mark::Clean => detail,
+    };
     Outcome {
         level: Level::Error,
-        said: said(name, &detail, None),
+        said: said(name, &shown, None),
         message,
         mark: Mark::Problem,
         ..outcome

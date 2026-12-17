@@ -861,22 +861,6 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         format!("Added {shown}.")
     };
     println!("{} {}{outlook}", style.ok_mark(), style.bold(&head));
-    // Copying is not set aside like merges, so what a finder signed in the meantime goes out
-    let meanwhile = if held.is_some() {
-        Some("paused")
-    } else if was_removed {
-        Some("removed")
-    } else {
-        None
-    };
-    if let Some(meanwhile) = meanwhile {
-        println!(
-            "  {}",
-            style.dim(&format!(
-                "The issue and patch changes it signed while {meanwhile} will be copied into your namespace."
-            ))
-        );
-    }
     if !is_added && !was_followed_before {
         println!(
             "  {}",

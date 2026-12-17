@@ -824,7 +824,7 @@ fn unchosen_change(
                 .name_of(&nid)
                 .map_or_else(|| format!("node {nid}"), str::to_owned);
             let add_back = Some(format!(
-                "If that node is yours and you have seen everything it signed, `rad carry add {nid}` would let this change through and copy everything else it signed into your namespace"
+                "If that node is yours and you have seen everything it signed, `rad carry add {nid}` would let this change through and copy into your namespace the other changes it signed that pass its checks"
             ));
             match config.standing(&nid) {
                 Standing::Live => return None,

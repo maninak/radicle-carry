@@ -174,9 +174,9 @@ A carrier publishes what it signs under its own NID, and a node that ran `rad cl
 
 So when a node you added signs an issue or patch change with your Radicle CLI's private key, `rad carry` copies it from that node's namespace into yours with `git push rad`, as a fast-forward of your ref. Once the service runs, that includes every such change the node signed before you added it. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you.
 
-A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge. If `rad carry` refused that merge, or `add` set it aside, nothing later on that patch is copied, and `rad carry status` marks the patch `!`.
+A patch change that holds a merge `rad carry` has not pushed waits until `rad carry` pushes that merge. A change a carrier makes to a patch after merging it, before it has fetched the merge `rad carry` pushed, will be copied only with that node's next change to the patch. If `rad carry` refused that merge, or `add` set it aside, nothing later on that patch is copied, and `rad carry status` marks the patch `!`.
 
-An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` marks it `!`. It stays held until a carrier that has fetched every other side changes it. A change to it from the Radicle CLI would clear it too, but would publish as yours, for good, every change of yours on it that this computer holds, whichever node signed it, so first check that `rad carry status` and `rad carry report` name none on it.
+An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` marks it `!`. It stays held until a carrier that has fetched every other side changes it. A change to it from the Radicle CLI would clear it too, but would publish as yours, for good, every change of yours on it that this computer holds, whichever node signed it, so first check that `rad carry report` names none on it, and that no paused node and no device of yours you never added has changed it.
 
 These are not copied, and `rad carry status` marks each `!`:
 
@@ -185,7 +185,7 @@ These are not copied, and `rad carry status` marks each `!`:
 
 While one is held, nothing that node writes later on that issue or patch is copied. A change to it from the Radicle CLI would publish each as yours, even after you report the node.
 
-Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. A node is paused when another node of yours publishes a stop request for it (see [If you lose a phone](#if-you-lose-a-phone)). Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a merge your default branch lacks, which `add` sets aside so that `rad carry` never pushes it to your default branch. The next merge `rad carry` pushes of that patch takes it into your history, where heartwood ignores it while your default branch lacks its commit.
+Nothing a reported or never added node signed with your Radicle CLI's private key is copied, nor what a paused or removed node signed while it stays so. A node is paused when another node of yours publishes a stop request for it (see [If you lose a phone](#if-you-lose-a-phone)). Once `rad carry add` lifts the pause or adds the node again, everything it signed meanwhile will be copied, except a merge your default branch lacks, which `add` sets aside so that `rad carry` never pushes it to your default branch. The next merge `rad carry` pushes of that patch will take it into your history, where heartwood ignores it while your default branch lacks its commit.
 
 `rad carry log` says why for each change it leaves out, once per start.
 
