@@ -599,27 +599,50 @@ fn unchosen(
             .or_default()
             .extend(cob.object.revisions().map(|(_, revision)| revision.head()));
     }
-    Ok(heads
-        .into_iter()
-        .filter(|(_, heads)| heads.iter().any(|head| range.contains(head)))
-        .filter_map(|(patch, _)| {
-            unchosen_on(repo, user, config, patch).map(|(what, publishes, next)| Unchosen {
-                patch,
-                what,
-                publishes,
-                next,
+    Ok(yours_first(
+        heads
+            .into_iter()
+            .filter(|(_, heads)| heads.iter().any(|head| range.contains(head)))
+            .filter_map(|(patch, _)| {
+                unchosen_on(repo, user, config, patch).map(|(what, publishes, next)| Unchosen {
+                    patch,
+                    what,
+                    publishes,
+                    next,
+                })
             })
-        })
-        .collect())
+            .collect(),
+    ))
 }
 
-/// Your namespace's tip of each patch, by patch, which `published` compares after a push.
+/// `found` with what is certainly published as yours first, as the status row names only the
+/// first and a count of the rest. Stable, so each kind stays in patch order.
+fn yours_first(mut found: Vec<Unchosen>) -> Vec<Unchosen> {
+    found.sort_by_key(|unchosen| unchosen.publishes != Publishes::Yours);
+    found
+}
+
+/// Your namespace's tip of each patch, by patch, which `published` compares after a push. A
+/// ref that does not resolve fails the read, as the push then waits.
 pub fn own_patch_tips(repo: &Repository, user: &PublicKey) -> Result<BTreeMap<Oid, Oid>, Error> {
+    let (tips, unreadable) = patch_tips(repo, user)?;
+    match unreadable.into_iter().next() {
+        Some((_, name)) => Err(Error::msg("reading your patch ref", name)),
+        None => Ok(tips),
+    }
+}
+
+/// Your namespace's tip of each patch, and each patch whose ref does not resolve, with the
+/// ref's name.
+type Tips = (BTreeMap<Oid, Oid>, Vec<(Oid, String)>);
+
+fn patch_tips(repo: &Repository, user: &PublicKey) -> Result<Tips, Error> {
     let glob = format!(
         "refs/namespaces/{user}/refs/cobs/{}/*",
         patch::TYPENAME.as_str()
     );
     let mut tips = BTreeMap::new();
+    let mut unreadable = Vec::new();
     for reference in repo
         .backend
         .references_glob(&glob)
@@ -633,14 +656,18 @@ pub fn own_patch_tips(repo: &Repository, user: &PublicKey) -> Result<BTreeMap<Oi
         else {
             continue;
         };
-        let tip = reference
+        match reference
             .resolve()
             .ok()
             .and_then(|reference| reference.target())
-            .ok_or_else(|| Error::msg("reading your patch ref", name))?;
-        tips.insert(patch, Oid::from(tip));
+        {
+            Some(tip) => {
+                tips.insert(patch, Oid::from(tip));
+            }
+            None => unreadable.push((patch, name)),
+        }
     }
-    Ok(tips)
+    Ok((tips, unreadable))
 }
 
 /// What a merge push published as yours that no live node of yours chose, on each patch whose
@@ -655,8 +682,18 @@ pub fn published(
     config: &Config,
     before: &BTreeMap<Oid, Oid>,
 ) -> Result<Vec<Unchosen>, Error> {
-    let mut found = Vec::new();
-    for (patch, tip) in own_patch_tips(repo, user)? {
+    let (tips, unreadable) = patch_tips(repo, user)?;
+    // A ref of yours that a push left unreadable is named, and the rest are still read
+    let mut found: Vec<Unchosen> = unreadable
+        .into_iter()
+        .map(|(patch, name)| Unchosen {
+            patch,
+            what: format!("your ref of it, which this node cannot read ({name})"),
+            publishes: Publishes::Unknown,
+            next: None,
+        })
+        .collect();
+    for (patch, tip) in tips {
         let old = before.get(&patch).copied();
         if old == Some(tip) {
             continue;
@@ -668,7 +705,7 @@ pub fn published(
             Err(err) => {
                 found.push(Unchosen {
                     patch,
-                    what: format!("a ref of it this node cannot read ({err})"),
+                    what: format!("another node's ref of it, which this node cannot read ({err})"),
                     publishes: Publishes::Unknown,
                     next: None,
                 });
@@ -691,7 +728,7 @@ pub fn published(
             });
         }
     }
-    Ok(found)
+    Ok(yours_first(found))
 }
 
 /// Every change the history of any other namespace's tip of `patch` holds.
