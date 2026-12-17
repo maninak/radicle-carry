@@ -222,7 +222,7 @@ stop_carry() {
     CARRY_PID=
 }
 
-# --- alice's first patch, merged at the laptop by hand ---------------------------------------
+# --- alice's first patch, merged at the laptop manually ---------------------------------------
 # So alice is not a first-time author, whose patch merged on one node waits a day for a second
 
 open_patch m

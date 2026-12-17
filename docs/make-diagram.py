@@ -4,7 +4,7 @@
 Usage: docs/make-diagram.py [OUT.svg]   (default: docs/how-it-works.svg next to this script)
        `just diagram` runs it. Needs uharfbuzz, fontTools and brotli (see CONTRIBUTING.md).
 
-Edit the wording below and rerun this instead of moving text in the SVG by hand, because hand
+Edit the wording below and rerun this instead of moving text in the SVG manually, because manual
 edits break the equal padding it measures. Text runs are shaped with HarfBuzz on the vendored
 docs/fonts/recursive-latin.woff2 (SIL OFL 1.1, see docs/recursive-OFL.txt), ink bounds come from
 the real glyph extents, and three subset static faces (sans 400, sans 600, mono 600) are embedded.

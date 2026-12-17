@@ -66,7 +66,7 @@ The integration tests start real `radicle-node` processes, so `rad`, `radicle-no
 
 ## The shared rule cases
 
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them by hand. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only holds a copy to its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them manually. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only holds a copy to its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
 
 ## The diagram
 
