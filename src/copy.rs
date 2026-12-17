@@ -662,7 +662,19 @@ pub fn published(
             continue;
         }
         let had = old.map(|old| history(repo, old)).unwrap_or_default();
-        let others = others_history(repo, user, patch)?;
+        // One patch whose refs cannot be read is named as such, and the rest are still read
+        let others = match others_history(repo, user, patch) {
+            Ok(others) => others,
+            Err(err) => {
+                found.push(Unchosen {
+                    patch,
+                    what: format!("a ref of it this node cannot read ({err})"),
+                    publishes: Publishes::Unknown,
+                    next: None,
+                });
+                continue;
+            }
+        };
         let gained: BTreeSet<Oid> = history(repo, tip)
             .into_iter()
             .filter(|change| !had.contains(change) && others.contains(change))

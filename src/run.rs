@@ -1810,7 +1810,7 @@ impl Service {
             2 => ", and more on 1 other patch".to_owned(),
             count => format!(", and more on {} other patches", count - 1),
         };
-        let patch = &first.patch.to_string()[..7];
+        let patch = short_patch(first);
         let mut detail = match first.publishes {
             copy::Publishes::Yours => format!(
                 "Pushing it would also publish as yours, on patch {patch}, {}{more}",
@@ -1824,14 +1824,13 @@ impl Service {
         if let Some(next) = &first.next {
             detail.push_str(&format!(". {next}"));
         }
-        if first.publishes == copy::Publishes::Yours {
-            detail.push_str(
-                ". Any change to that patch from the Radicle CLI, a merge included, would publish it as yours too",
-            );
-        }
+        detail.push_str(match first.publishes {
+            copy::Publishes::Yours => ". Any change to that patch from the Radicle CLI, or a merge from it that brings in its head, would publish it as yours too",
+            copy::Publishes::Unknown => ". Any change to that patch from the Radicle CLI, or a merge from it that brings in its head, would take it into your history too",
+        });
         detail.push_str(&format!(". See {}", copy::HOW));
         Some(Outcome::wait(
-            format!("{name}: waits. {detail}"),
+            format!("{name}: waits. {detail}{}", other_patches(&found[1..])),
             Said {
                 is_user_needed: true,
                 ..said(name, &detail, None)
@@ -1943,6 +1942,19 @@ fn problem_of(rid: String, outcome: &Outcome) -> Option<Problem> {
     })
 }
 
+/// The short id of the patch `unchosen` is on.
+fn short_patch(unchosen: &copy::Unchosen) -> String {
+    unchosen.patch.to_string()[..7].to_owned()
+}
+
+/// Each patch after the first and what it holds, for the log line, which names every one so
+/// the user can find them all. The status row names the first and a count.
+fn other_patches(rest: &[copy::Unchosen]) -> String {
+    rest.iter()
+        .map(|unchosen| format!(". On patch {}, {}", short_patch(unchosen), unchosen.what))
+        .collect()
+}
+
 /// What a clean push in `rid` leaves of `problems`: every other repo's problems, and what a
 /// push published, which a later merge in the same pass would otherwise erase unseen.
 fn after_clean_push(problems: &mut Vec<Problem>, rid: &str) {
@@ -1959,17 +1971,19 @@ fn with_published(
     published: Result<Vec<copy::Unchosen>, Error>,
     name: &Name,
 ) -> Outcome {
+    let mut rest = String::new();
     let detail = match published {
         Ok(published) => {
             let Some(first) = published.first() else {
                 return outcome;
             };
+            rest = other_patches(&published[1..]);
             let more = match published.len() {
                 1 => String::new(),
                 2 => ", and more on 1 other patch".to_owned(),
                 count => format!(", and more on {} other patches", count - 1),
             };
-            let patch = &first.patch.to_string()[..7];
+            let patch = short_patch(first);
             match first.publishes {
                 copy::Publishes::Yours => format!(
                     "The push also published as yours, on patch {patch}, {}{more}. It cannot be taken back. See {}",
@@ -1985,7 +1999,7 @@ fn with_published(
         }
         Err(err) => format!("rad carry can't tell what else the push published as yours ({err})"),
     };
-    let message = format!("{}. {detail}", outcome.message);
+    let message = format!("{}. {detail}{rest}", outcome.message);
     // A problem the push itself ran into stays in the row beside what it published
     let shown = match outcome.mark {
         Mark::Problem => match &outcome.said.detail {
@@ -3317,13 +3331,20 @@ mod tests {
         let rid = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P";
         let alarm = with_published(
             Outcome::pushed(&name),
-            Ok(vec![copy::Unchosen {
-                patch: Oid::from_str("a".repeat(40).as_str()).expect("an oid"),
-                what: "a change of yours from phone, which you reported (1a2b3c4)".to_owned(),
-                publishes: copy::Publishes::Yours,
-                next: None,
-            }]),
+            Ok(["a", "b"]
+                .map(|byte| copy::Unchosen {
+                    patch: Oid::from_str(byte.repeat(40).as_str()).expect("an oid"),
+                    what: "a change of yours from phone, which you reported (1a2b3c4)".to_owned(),
+                    publishes: copy::Publishes::Yours,
+                    next: None,
+                })
+                .to_vec()),
             &name,
+        );
+        assert!(
+            alarm.message.contains("patch aaaaaaa") && alarm.message.contains("patch bbbbbbb"),
+            "the log line names every patch: {}",
+            alarm.message
         );
         let mut problems = Vec::from_iter(problem_of(rid.to_owned(), &alarm));
         // The next merge in the same pass pushes clean
