@@ -87,12 +87,12 @@ pub struct Read {
     pub skipped: Vec<String>,
     /// Tips held back as they redact or edit your work their node did not make or repeat a
     /// change of yours, which `rad carry status` shows, as one may be a lost node erasing your
-    /// work or anyone replaying it.
+    /// work or anyone replaying it, and joins held back as they could undo a label change.
     pub held: Vec<Held>,
 }
 
 /// A tip held back as it redacts or edits your work its node did not make, or repeats a
-/// change of yours.
+/// change of yours, or a join held back as it could undo a label change it does not hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// Which object, such as `Issue "Crash on start"`.
@@ -394,6 +394,23 @@ fn rewrites_your_work_its_node_did_not_make(
     })
 }
 
+/// Why a change is not one a live node made.
+enum NotLive {
+    /// Its signature and stamp verify and name a node that is not added, or is paused, removed
+    /// or reported, so it is a change of yours that node made.
+    StampedByOther(String),
+    /// It cannot be told whose it is.
+    Unjudged(String),
+}
+
+impl NotLive {
+    fn why(&self) -> &str {
+        match self {
+            NotLive::StampedByOther(why) | NotLive::Unjudged(why) => why,
+        }
+    }
+}
+
 /// The node that stamped `change`, when its signature verifies and that node is added and not
 /// paused, else why not.
 fn live_node(
@@ -403,20 +420,28 @@ fn live_node(
     object: Oid,
     change: Oid,
     entry: &cob::Entry,
-) -> Result<NodeId, String> {
+) -> Result<NodeId, NotLive> {
     if !entry.valid_signatures() {
-        return Err("its signature does not verify".to_owned());
+        return Err(NotLive::Unjudged(
+            "its signature does not verify".to_owned(),
+        ));
     }
-    Err(match stamp_of(repo, kind, object, change, entry) {
+    let why = match stamp_of(repo, kind, object, change, entry) {
         Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
             Standing::Live => return Ok(nid),
-            standing => format!("node {nid} {}", standing_text(standing)),
+            standing => {
+                return Err(NotLive::StampedByOther(format!(
+                    "node {nid} {}",
+                    standing_text(standing)
+                )));
+            }
         },
         Ok(stamp::Read::Newer) => "its node stamp is of a newer version".to_owned(),
         Ok(stamp::Read::Unstamped) => "it has no node stamp".to_owned(),
         Ok(stamp::Read::Bad { reason, .. }) => reason.to_owned(),
         Err(err) => format!("its node stamp cannot be read yet ({err})"),
-    })
+    };
+    Err(NotLive::Unjudged(why))
 }
 
 /// Why a change of yours that `tip` would bring into your namespace is not one a live node
@@ -449,7 +474,12 @@ fn ancestor_not_live(
             }
             live_node(repo, config, kind, object, *change, &entry)
                 .err()
-                .map(|why| format!("the change {change} of yours under it is not copied: {why}"))
+                .map(|not_live| {
+                    format!(
+                        "the change {change} of yours under it is not copied: {}",
+                        not_live.why()
+                    )
+                })
         })
 }
 
@@ -596,6 +626,8 @@ fn plan(
     }
     let what = |tip: Oid| format!("{rid}: the change {tip} on {} {object}", kind.noun());
     let mut live: BTreeMap<Oid, NodeId> = BTreeMap::new();
+    // Tips of yours a node that is not live stamped, whose changes a join may leave out
+    let mut not_live: HashSet<Oid> = HashSet::new();
     for (tip, (entry, namespaces)) in &signed {
         if own.is_some_and(|own| histories.get(&own).is_some_and(|held| held.contains(tip))) {
             continue;
@@ -608,7 +640,12 @@ fn plan(
                 "{} is not copied yet: node {nid} stamped it, and that node's own namespace does not hold it here",
                 what(*tip)
             )),
-            Err(why) => skipped.push(format!("{} is not copied: {why}", what(*tip))),
+            Err(refused) => {
+                if matches!(refused, NotLive::StampedByOther(_)) {
+                    not_live.insert(*tip);
+                }
+                skipped.push(format!("{} is not copied: {}", what(*tip), refused.why()));
+            }
         }
     }
     if live.is_empty() {
@@ -696,8 +733,8 @@ fn plan(
         histories.insert(*tip, tip_history);
         copied.push((*tip, *nid));
     }
-    let tips: Vec<Oid> = copied.iter().map(|(tip, _)| *tip).collect();
-    let step = decide(own, &tips, |a, b| {
+    let copied_tips: Vec<Oid> = copied.iter().map(|(tip, _)| *tip).collect();
+    let step = decide(own, &copied_tips, |a, b| {
         histories.get(&a).is_some_and(|held| held.contains(&b))
     })?;
     // A delegate may label anything, so a join of theirs applies on every node. Anyone else's
@@ -709,6 +746,50 @@ fn plan(
             kind.noun()
         ));
         return None;
+    }
+    // A join sets the labels its parents give the object, and heartwood applies it after any
+    // change beside them, so it would undo a label change it does not hold, signed as yours.
+    // So every change heartwood applies under any tip must be under a parent, except under a
+    // tip of yours a node that is not live stamped, which is left out on purpose
+    if let Step::Join(parents) = &step {
+        let joined: HashSet<Oid> = parents
+            .iter()
+            .filter_map(|parent| histories.get(parent))
+            .flatten()
+            .copied()
+            .collect();
+        // One walk from those tips, stopping at a joined change, as all under it is joined too
+        let mut beside: Vec<Oid> = Vec::new();
+        let mut seen: HashSet<Oid> = HashSet::new();
+        let mut queue: Vec<Oid> = tips
+            .iter()
+            .map(|(_, tip)| *tip)
+            .filter(|tip| !not_live.contains(tip))
+            .collect();
+        while let Some(change) = queue.pop() {
+            if joined.contains(&change) || !seen.insert(change) {
+                continue;
+            }
+            if evaluated.applied.contains(&change) {
+                beside.push(change);
+            }
+            if let Ok(entry) = repo.load(change) {
+                queue.extend(entry.parents.iter().copied());
+            }
+        }
+        // The least, so the skipped line is the same on every pass
+        beside.sort();
+        if let Some(change) = beside.first() {
+            let why = format!(
+                "your changes to it and another node's have diverged, and a join of them could undo a label change in {change}, which neither holds, so it waits for your next change to it from the Radicle CLI"
+            );
+            skipped.push(format!(
+                "{rid}: {} {object} is not copied: {why}",
+                kind.noun()
+            ));
+            held.push(Held { subject, why });
+            return None;
+        }
     }
     let held = |tip: &Oid| match &step {
         Step::Forward(to) => histories.get(to).is_some_and(|held| held.contains(tip)),
@@ -1159,7 +1240,13 @@ mod tests {
     /// A repo whose one delegate is key `delegate`, as `carried.rs`'s tests make one. The user is
     /// key 7.
     fn storage_of(delegate: u8) -> (tempfile::TempDir, Repository) {
-        use radicle::identity::{Doc, doc::Visibility, project::Project};
+        storage_of_all(&[delegate])
+    }
+
+    /// A repo whose delegates are these keys, any one of whom may act, the first writing its
+    /// identity.
+    fn storage_of_all(delegates: &[u8]) -> (tempfile::TempDir, Repository) {
+        use radicle::identity::{RawDoc, doc::Visibility, project::Project};
         let dir = tempfile::tempdir().expect("a temp dir");
         let backend = raw::Repository::init_bare(dir.path()).expect("a repo");
         let mut config = backend.config().expect("the config");
@@ -1171,7 +1258,14 @@ mod tests {
             radicle::git::fmt::RefString::try_from("master").expect("a branch"),
         )
         .expect("a project");
-        let doc = Doc::initial(project, public(delegate).into(), Visibility::Public);
+        let doc = RawDoc::new(
+            project,
+            delegates.iter().map(|byte| public(*byte).into()).collect(),
+            1,
+            Visibility::Public,
+        )
+        .verified()
+        .expect("a doc");
         let (blob, bytes) = doc.encode().expect("the doc");
         backend.blob(&bytes).expect("a blob");
         let repo = Repository {
@@ -1179,7 +1273,7 @@ mod tests {
             backend,
         };
         let head = doc
-            .init(&repo, &radicle::crypto::SigningKey::from(key(delegate)))
+            .init(&repo, &radicle::crypto::SigningKey::from(key(delegates[0])))
             .expect("an identity");
         radicle::storage::WriteRepository::set_identity_head_to(&repo, head)
             .expect("the identity head");
@@ -1386,7 +1480,11 @@ mod tests {
     /// refs reach it, as heartwood's own change takes every namespace's tip as a parent. Returns
     /// the repo, the issue, the laptop's tip, the phone's and the tablet's.
     fn diverged(delegate: u8) -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {
-        let (dir, repo) = storage_of(delegate);
+        diverged_in(&[delegate])
+    }
+
+    fn diverged_in(delegates: &[u8]) -> (tempfile::TempDir, Repository, Oid, Oid, Oid, Oid) {
+        let (dir, repo) = storage_of_all(delegates);
         let (issue, comment) = issue_with_comment(&repo);
         let phone = stamped(&repo, issue, comment, 8);
         let user = radicle::crypto::SigningKey::from(key(7));
@@ -1402,7 +1500,7 @@ mod tests {
             .expect("the ref");
         let mut opened = issues.get_mut(&id).expect("the issue");
         // Only a delegate may label
-        let tablet = if delegate == 7 {
+        let tablet = if delegates.contains(&7) {
             opened.label(["leaked".parse().expect("a label")])
         } else {
             opened.comment("from the tablet", issue, [])
@@ -1488,6 +1586,36 @@ mod tests {
             "{:?}",
             read.skipped
         );
+    }
+
+    /// A join sets the labels its parents give the object, so a co-delegate's label change it
+    /// does not join would be undone, signed as yours. It waits for your next change from the
+    /// Radicle CLI, which builds on every tip.
+    #[test]
+    fn a_join_waits_while_a_change_it_would_not_join_is_beside_it() {
+        let (_dir, repo, issue, ..) = diverged_in(&[7, 9]);
+        let other = radicle::crypto::SigningKey::from(key(9));
+        let mut issues = issue::Cache::no_cache(&repo, &other).expect("issues");
+        issues
+            .get_mut(&ObjectId::from(issue))
+            .expect("the issue")
+            .label(["triaged".parse().expect("a label")])
+            .expect("a label change");
+        assert!(
+            repo.backend
+                .refname_to_id(&issue_ref(&public(9), issue))
+                .is_ok(),
+            "the co-delegate's change is under its own namespace"
+        );
+        let config = reported_tablet(config(Standing::Live, 8));
+        let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+        assert_eq!(read.copies, Vec::new());
+        assert!(
+            read.skipped.iter().any(|line| line.contains("could undo")),
+            "{:?}",
+            read.skipped
+        );
+        assert_eq!(read.held.len(), 1, "status lists it: {:?}", read.held);
     }
 
     /// Neither a change's signature nor its stamp covers its parents, so anyone can commit the
