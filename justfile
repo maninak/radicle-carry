@@ -312,6 +312,9 @@ release version:
         || { echo "CHANGELOG.md has no '## [Unreleased]' section with anything in it. Write" \
                   "what changed there first: a release renames that heading and leaves none" \
                   "behind, so the next change is what opens the next one." >&2; exit 1; }
+    # Without it the stamp below adds no link for the new version and says nothing
+    grep -q '^\[Unreleased\]: ' CHANGELOG.md \
+        || { echo "CHANGELOG.md has no '[Unreleased]: ' link definition at its end" >&2; exit 1; }
 
     # A failure past this point puts the three files back, so the next run passes its own
     # clean-tree check
