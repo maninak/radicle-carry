@@ -79,7 +79,11 @@ enum Command {
     /// Show the nodes you added, paused and reported
     List,
     /// Show whether all is well, what waits and why (the default)
-    Status,
+    Status {
+        /// Clear the `✗` rows that say a push published a change no live node of yours chose, once you have read them. `rad carry log` keeps them
+        #[arg(long)]
+        clear: bool,
+    },
     /// Show every push and error so far, newest last
     Log,
     /// Push merges and copy carriers' changes until stopped. The service runs this
@@ -263,7 +267,7 @@ fn refused(message: impl Into<String>) -> Failure {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let command = cli.command.unwrap_or(Command::Status);
+    let command = cli.command.unwrap_or(Command::Status { clear: false });
     let is_run = matches!(command, Command::Run);
     let outcome = match command {
         Command::Completions { shell } => generated(&Generated::Completions(shell)),
@@ -272,7 +276,8 @@ fn main() -> ExitCode {
         Command::Rm { nid } => rm(nid).map(|()| ExitCode::SUCCESS),
         Command::Report { node, confirm } => report(&node, confirm.as_deref()),
         Command::List => list().map(|()| ExitCode::SUCCESS),
-        Command::Status => status(),
+        Command::Status { clear: false } => status(),
+        Command::Status { clear: true } => clear().map(|()| ExitCode::SUCCESS),
         Command::Log => log().map(|()| ExitCode::SUCCESS),
         Command::Run => run().map(|()| ExitCode::SUCCESS),
         Command::Service { .. } if service::is_system_unit_from_env() => Err(refused(
@@ -1673,10 +1678,49 @@ fn list() -> Result<(), Failure> {
     Ok(())
 }
 
+/// Clears every row the status shows of a change a push published, printing each, so none
+/// goes without the user reading it. Under the lock, so a push under way names its own first.
+fn clear() -> Result<(), Failure> {
+    let dir = config::dir(&rad_home_from_env()?);
+    let (_lock, after_push) = take_lock(&dir)?;
+    let style = Style::for_stdout_from_env();
+    print_after_push(style, after_push.as_deref());
+    let before = state::read_cleared(&dir);
+    // Every such row the service still keeps, which also drops the ones it already let go
+    let published: Vec<state::Problem> = state::read_status(&dir)
+        .map(|status| status.problems)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|problem| problem.message == state::PUBLISHED)
+        .collect();
+    let new: Vec<&state::Problem> = published
+        .iter()
+        .filter(|problem| !before.contains(problem))
+        .collect();
+    state::write_cleared(&dir, &published)
+        .map_err(|err| Error::msg("writing the cleared list", err.to_string()))?;
+    if new.is_empty() {
+        println!("{} Nothing to clear.", style.ok_mark());
+    }
+    for problem in new {
+        println!(
+            "{} Cleared: {}",
+            style.ok_mark(),
+            view::problem_text(problem, state::now())
+        );
+    }
+    Ok(())
+}
+
 fn status() -> Result<ExitCode, Failure> {
     let dir = config::dir(&rad_home_from_env()?);
     let config = config::load(&dir).context("reading your carriers")?;
-    let status = state::read_status(&dir);
+    let mut status = state::read_status(&dir);
+    // A clear the service has not read yet shows at once
+    if let Some(status) = &mut status {
+        let cleared = state::read_cleared(&dir);
+        status.problems.retain(|problem| !cleared.contains(problem));
+    }
     let now = state::now();
     let unit = service::unit_from_env();
     let profile = try_profile();

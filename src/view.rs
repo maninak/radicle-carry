@@ -295,6 +295,11 @@ fn row_text(message: &str, said: &Said, state: &str, next_try: Option<u64>, now:
     }
 }
 
+/// The words of a problem's row.
+pub fn problem_text(problem: &state::Problem, now: u64) -> String {
+    row_text(&problem.message, &problem.said, "", None, now)
+}
+
 /// Splits an error on its lines, each cut of control characters.
 fn error_lines(label: &str, error: &str) -> Vec<String> {
     let mut lines = error.lines().map(state::printable);
@@ -444,10 +449,13 @@ fn sections(
         let row = Row {
             repo: repo_of(&problem.rid, &problem.said),
             mark: held.unwrap_or(Mark::Fail),
-            text: row_text(&problem.message, &problem.said, "", None, now),
+            text: problem_text(problem, now),
             is_dim: false,
             notes: vec![problem.rid.clone()],
-            fix: None,
+            // Only what a push published says how to clear it, as a clean push clears the rest
+            fix: (problem.message == state::PUBLISHED)
+                .then(|| problem.said.fix.clone())
+                .flatten(),
         };
         let key = format!("{}\t{}\t{}", row.repo, problem.rid, problem.message);
         if is_held {
@@ -735,7 +743,9 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         &mut lines,
         style,
         "Errors",
-        Some("A push that went wrong stays until the next clean push in that repository."),
+        Some(
+            "A push that went wrong stays until the next clean push in that repository, and one that published a change stays until you clear it.",
+        ),
         &sections.went_wrong,
         width,
     );

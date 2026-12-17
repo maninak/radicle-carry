@@ -148,7 +148,16 @@ pub const HELD_CHANGE: &str = "A change held back from your namespace";
 /// error. Tried again every minute, and dropped on start, as the first copy says it again.
 pub const COPY_FAILED: &str = "A copy into your namespace failed";
 
-/// A push that went wrong, kept until a later push in the same repo is clean.
+/// The message of a problem that is a change a merge push published as yours that no live node
+/// of yours chose, or one it cannot tell. Nothing takes such a change back, so no later push
+/// clears it: it stays, marked `✗`, until `rad carry status --clear` lists it in `cleared`.
+pub const PUBLISHED: &str = "A push published a change no live node of yours chose";
+
+/// The command that clears every `PUBLISHED` problem the status shows.
+pub const CLEAR: &str = "rad carry status --clear";
+
+/// A push that went wrong, kept until a later push in the same repo is clean, or a
+/// `PUBLISHED` one, kept until the user clears it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     pub rid: String,
@@ -273,6 +282,32 @@ pub fn write_status(dir: &Path, status: &Status) {
 pub fn read_status(dir: &Path) -> Option<Status> {
     let bytes = fs::read(status_path(dir)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+fn cleared_path(dir: &Path) -> PathBuf {
+    dir.join("cleared")
+}
+
+/// The `PUBLISHED` problems the user cleared. `rad carry status --clear` writes the list and
+/// the service only reads it, dropping each from its problems, so the file has one writer. An
+/// absent or unreadable file clears nothing.
+pub fn read_cleared(dir: &Path) -> Vec<Problem> {
+    fs::read(cleared_path(dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Writes the cleared list through a temporary file and a rename, so a reader never sees half.
+pub fn write_cleared(dir: &Path, cleared: &[Problem]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let staged = dir.join("cleared.staged");
+    fs::write(
+        &staged,
+        serde_json::to_vec_pretty(cleared).map_err(io::Error::other)?,
+    )?;
+    fs::rename(staged, cleared_path(dir))?;
+    crate::config::sync_dir(dir)
 }
 
 #[cfg(test)]

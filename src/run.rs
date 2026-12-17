@@ -181,6 +181,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     let socket = profile.home.socket_from_env();
     thread::spawn(move || listen(&socket, &sender));
     let last = state::read_status(&dir).unwrap_or_default();
+    let cleared = state::read_cleared(&dir);
     let mut service = Service {
         profile,
         dir,
@@ -198,6 +199,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .filter(|problem| {
                 ![state::HELD_CHANGE, state::COPY_FAILED].contains(&problem.message.as_str())
             })
+            .filter(|problem| !cleared.contains(problem))
             .collect(),
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
@@ -439,6 +441,7 @@ impl Service {
         if is_tick {
             self.tick = now + state::HEARTBEAT;
         }
+        let has_cleared = self.drop_cleared();
         if is_tick {
             self.run_pending();
             // A held repo too, as your own change from the Radicle CLI that clears a hold only
@@ -453,7 +456,7 @@ impl Service {
                 self.copy_repo(rid);
             }
         }
-        let mut has_acted = is_tick;
+        let mut has_acted = is_tick || has_cleared;
         if self.sweep_retry.is_some_and(|(_, due)| due <= now) {
             self.pass_all();
             has_acted = true;
@@ -489,6 +492,14 @@ impl Service {
             has_acted = true;
         }
         has_acted
+    }
+
+    /// Drops the problems `rad carry status --clear` cleared. Whether any went.
+    fn drop_cleared(&mut self) -> bool {
+        let cleared = state::read_cleared(&self.dir);
+        let before = self.problems.len();
+        self.problems.retain(|problem| !cleared.contains(problem));
+        self.problems.len() != before
     }
 
     fn next_due(&self) -> Option<Instant> {
@@ -1486,14 +1497,11 @@ impl Service {
         let rid = key.rid.to_string();
         let problems = self.problems.len();
         match outcome.mark {
-            Mark::Clean => self.problems.retain(|problem| problem.rid != rid),
-            Mark::Problem => {
-                let problem = Problem {
-                    rid,
-                    message: outcome.message.clone(),
-                    said: outcome.said.clone(),
-                };
-                if !self.problems.contains(&problem) {
+            Mark::Clean => after_clean_push(&mut self.problems, &rid),
+            Mark::Problem | Mark::Published => {
+                if let Some(problem) = problem_of(rid, &outcome)
+                    && !self.problems.contains(&problem)
+                {
                     self.problems.push(problem);
                 }
             }
@@ -1920,11 +1928,32 @@ enum Ran {
     Failed(String),
 }
 
+/// The problem `outcome` in `rid` leaves in the status, if any. What a push published is named
+/// by a fixed message, so a clean push can tell it from a push that went wrong.
+fn problem_of(rid: String, outcome: &Outcome) -> Option<Problem> {
+    let message = match outcome.mark {
+        Mark::Published => state::PUBLISHED.to_owned(),
+        Mark::Problem => outcome.message.clone(),
+        Mark::None | Mark::Clean => return None,
+    };
+    Some(Problem {
+        rid,
+        message,
+        said: outcome.said.clone(),
+    })
+}
+
+/// What a clean push in `rid` leaves of `problems`: every other repo's problems, and what a
+/// push published, which a later merge in the same pass would otherwise erase unseen.
+fn after_clean_push(problems: &mut Vec<Problem>, rid: &str) {
+    problems.retain(|problem| problem.rid != rid || problem.message == state::PUBLISHED);
+}
+
 /// What `push::push` did, as the merge's outcome.
 /// `outcome`, raised to a problem when the push also published as yours a change no live node
 /// of yours chose, or when that cannot be told. Nothing takes such a change back, so the
-/// problem only tells the user, in the log and as a `✗` in the status until a later clean
-/// push in the repo.
+/// problem only tells the user, in the log and as a `✗` in the status until the user clears
+/// it with `rad carry status --clear`.
 fn with_published(
     outcome: Outcome,
     published: Result<Vec<copy::Unchosen>, Error>,
@@ -1963,13 +1992,17 @@ fn with_published(
             Some(before) => format!("{before}. {detail}"),
             None => detail,
         },
-        Mark::None | Mark::Clean => detail,
+        Mark::None | Mark::Clean | Mark::Published => detail,
     };
     Outcome {
         level: Level::Error,
-        said: said(name, &shown, None),
+        said: said(
+            name,
+            &format!("{shown}. This stays until you clear it"),
+            Some(state::CLEAR),
+        ),
         message,
-        mark: Mark::Problem,
+        mark: Mark::Published,
         ..outcome
     }
 }
@@ -2765,10 +2798,13 @@ enum Retry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark {
     None,
-    /// A clean push, which clears the repo's problems.
+    /// A clean push, which clears the repo's problems but a `Published` one.
     Clean,
     /// A push that went wrong, which stays until a clean one in the same repo.
     Problem,
+    /// A push that published as yours a change no live node chose, which stays until the user
+    /// clears it, because it is the only notice of what nothing takes back.
+    Published,
 }
 
 struct Outcome {
@@ -3268,6 +3304,34 @@ mod tests {
 
     use super::*;
     use crate::term::Style;
+
+    #[test]
+    fn what_a_push_published_stays_in_the_status_after_a_later_clean_push_in_that_repo() {
+        let name = Name {
+            unit: Unit::AtLogin,
+            log: "R1 \"Fix\" in rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P".to_owned(),
+            row: "R1 \"Fix\" from phone".to_owned(),
+            repo: Some("carry".to_owned()),
+            branch: "master".to_owned(),
+        };
+        let rid = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P";
+        let alarm = with_published(
+            Outcome::pushed(&name),
+            Ok(vec![copy::Unchosen {
+                patch: Oid::from_str("a".repeat(40).as_str()).expect("an oid"),
+                what: "a change of yours from phone, which you reported (1a2b3c4)".to_owned(),
+                publishes: copy::Publishes::Yours,
+                next: None,
+            }]),
+            &name,
+        );
+        let mut problems = Vec::from_iter(problem_of(rid.to_owned(), &alarm));
+        // The next merge in the same pass pushes clean
+        after_clean_push(&mut problems, rid);
+        assert_eq!(problems.len(), 1, "the alarm is gone after a clean push");
+        assert_eq!(problems[0].message, state::PUBLISHED);
+        assert_eq!(problems[0].said.fix.as_deref(), Some(state::CLEAR));
+    }
 
     fn nid(byte: u8) -> NodeId {
         NodeId::from(radicle::crypto::PublicKey::from([byte; 32]))
