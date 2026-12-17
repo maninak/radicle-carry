@@ -154,6 +154,8 @@ struct Service {
     sweep: Sweep,
     /// The next try of a sweep that could not fetch every repo.
     sweep_retry: Option<(usize, Instant)>,
+    /// Whether a carrier was added when the sweep that is done started.
+    swept_with: Carriers,
     alarms: Vec<state::Alarm>,
     notices: Vec<state::Notice>,
     /// Lines logged once, for what each pass reads again.
@@ -196,6 +198,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         first_seen: last.first_seen,
         sweep: Sweep::Reading,
         sweep_retry: None,
+        swept_with: Carriers::Some,
         alarms: Vec::new(),
         notices: Vec::new(),
         logged: BTreeSet::new(),
@@ -460,6 +463,9 @@ impl Service {
         let seen = config::bytes(&self.dir);
         if seen != self.config_seen {
             self.config_seen = seen;
+            if let Some(config) = self.config() {
+                self.sweep_again_for(&config);
+            }
             match repos(self.profile.storage.path()) {
                 Ok(rids) => {
                     for rid in rids {
@@ -578,8 +584,7 @@ impl Service {
         let profile = self.profile.clone();
         let unit = self.unit;
         let carriers = match config::load(&self.dir) {
-            Ok(config) if config.carriers.is_empty() => Carriers::None,
-            Ok(_) => Carriers::Some,
+            Ok(config) => Carriers::of(&config),
             Err(err) => {
                 self.log_once(
                     Level::Error,
@@ -666,6 +671,7 @@ impl Service {
             );
             self.sweep = Sweep::Done;
             self.sweep_retry = None;
+            self.swept_with = carriers;
             self.stalled = None;
         } else {
             let step = self
@@ -1118,6 +1124,20 @@ impl Service {
         self.sweep_retry = Some((step, now + BACKOFF[step]));
     }
 
+    /// Sends a finished sweep back to reading, to run at once, when it ran with no carrier added
+    /// and `config` has one, as `add` does not tell a running service.
+    fn sweep_again_for(&mut self, config: &Config) {
+        if must_sweep_again(&self.sweep, self.swept_with, Carriers::of(config)) {
+            state::log(
+                &self.dir,
+                Level::Info,
+                "A carrier is added, so rad carry reads the stop requests in every repository again before pushing or copying anything",
+            );
+            self.sweep = Sweep::Reading;
+            self.sweep_retry = Some((0, Instant::now()));
+        }
+    }
+
     /// Reads `rid`'s stop requests, judges again every user Merge in it, then copies into your
     /// namespace what nodes you added signed on its issues and patches.
     fn pass_repo(&mut self, rid: RepoId, wake: &Wake) {
@@ -1256,6 +1276,10 @@ impl Service {
                 return;
             }
         };
+        // Asked again, as the node may have stopped while this waited on the lock
+        if node::running(&self.profile).is_none() {
+            return;
+        }
         let mut config = match config::load(&self.dir) {
             Ok(config) => config,
             Err(err) => {
@@ -1267,6 +1291,12 @@ impl Service {
                 return;
             }
         };
+        // `add` may have added the first carrier since the sweep, which then reads every repo
+        // again and copies this after it
+        self.sweep_again_for(&config);
+        if self.sweep != Sweep::Done {
+            return;
+        }
         // A stop request that reached storage while rad carry missed its event still stops this
         if let Err(failure) = self.apply_stored_stops(&mut config) {
             self.log_once(Level::Error, format!("{rid}: not copying ({failure})"));
@@ -1600,6 +1630,10 @@ impl Service {
                 return Outcome::error(Some(name), &failure, Retry::Backoff);
             }
         };
+        // Asked again, as the node may have stopped while this waited on the lock
+        if node::running(&self.profile).is_none() {
+            return Outcome::node_stopped(name);
+        }
         let mut config = match config::load(&self.dir) {
             Ok(config) => config,
             Err(err) => {
@@ -1607,6 +1641,12 @@ impl Service {
                 return Outcome::error(Some(name), &failure, Retry::Backoff);
             }
         };
+        // `add` may have added the first carrier since the sweep, which then reads every repo
+        // again before this pushes
+        self.sweep_again_for(&config);
+        if let Some(wait) = sweep_wait(&self.sweep, name) {
+            return wait;
+        }
         // `add` may have set this Merge aside since it was found, as it lifted the pause that
         // made it wait, and the standing read here would let it through
         if config.refused.contains(&carried.key(rid)) {
@@ -2038,7 +2078,7 @@ fn swept(
         // and never published, so no request can have reached it unless a carrier could have
         // written there through a seed this node never heard of, or whose routing entry it
         // dropped past `routing_max_size`. One seeds dropped may have held a request, but with
-        // no carrier added none can pause a node, and `rad carry add` fetches it again first
+        // no carrier added none can pause a node, and the first carrier added sweeps again
         Ok(Fetched::Unpublished { dropped }) if carriers == Carriers::None && is_only_users() => {
             Ok(Swept::Unpublished { dropped })
         }
@@ -2063,6 +2103,23 @@ fn swept(
 enum Carriers {
     None,
     Some,
+}
+
+impl Carriers {
+    fn of(config: &Config) -> Self {
+        if config.carriers.is_empty() {
+            Carriers::None
+        } else {
+            Carriers::Some
+        }
+    }
+}
+
+/// Whether a sweep that is done must run again, as it ran `swept_with` no carrier added and
+/// `now` one is. Such a sweep counts a repo no seed keeps as read without a fetch, which holds
+/// only while no carrier is added.
+fn must_sweep_again(sweep: &Sweep, swept_with: Carriers, now: Carriers) -> bool {
+    *sweep == Sweep::Done && swept_with == Carriers::None && now == Carriers::Some
 }
 
 /// Fetches each watched repo with `fetch` and reads its stop requests with `read`, returning
@@ -3167,6 +3224,32 @@ mod tests {
         };
         assert!(sweep_wait(&unread, &name).is_some());
         assert!(sweep_wait(&Sweep::Done, &name).is_none());
+    }
+
+    /// A repo no seed keeps counts as read only while no carrier is added, so adding the first
+    /// sends a finished sweep back to reading, and nothing else does.
+    #[test]
+    fn adding_a_first_carrier_after_a_sweep_without_one_reads_every_repo_again() {
+        assert!(must_sweep_again(
+            &Sweep::Done,
+            Carriers::None,
+            Carriers::Some
+        ));
+        assert!(!must_sweep_again(
+            &Sweep::Done,
+            Carriers::None,
+            Carriers::None
+        ));
+        assert!(!must_sweep_again(
+            &Sweep::Done,
+            Carriers::Some,
+            Carriers::Some
+        ));
+        assert!(!must_sweep_again(
+            &Sweep::Reading,
+            Carriers::None,
+            Carriers::Some
+        ));
     }
 
     /// A stop request may sit only at one of your preferred seeds, or, once a carrier is added,
