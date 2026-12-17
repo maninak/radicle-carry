@@ -3308,7 +3308,7 @@ fn refusal_detail(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> St
     match refusal {
         Refusal::NewerRevision(newer) => {
             format!(
-                "a newer revision, {}, came after it",
+                "a newer revision, {}, came after it. Merging it from the Radicle CLI instead would publish every revision on that patch as yours",
                 &newer.to_string()[..7]
             )
         }

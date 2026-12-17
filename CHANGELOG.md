@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `rad carry report` lists each private repository whose identity still lets the reported node read it, with the `rad id update` command that stops that, and each issue and patch where the node signed changes as you that your namespace lacks, and exits 3 while either list has an entry. A report blocks the node but does not take it off an allow list.
 - A merge now waits while its patch holds a change of yours from a node you removed or never added, such as a Grove whose node key changed. Adding that node would let it through, and would copy into your namespace everything else it signed that passes the copy checks.
 - `rad carry status` rows under Waiting give the reason without repeating the heading. `add`, `rm` and `service install` say how to undo them, and `report` mentions other delegates only for a repository whose identity needs more than one delegate's signature.
+- A merge `rad carry status` lists as refused because a newer revision came after it now warns that merging it from the Radicle CLI instead would publish every revision on that patch as yours.
 
 ### Fixed
 
