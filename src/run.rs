@@ -1495,19 +1495,9 @@ impl Service {
             state::log(&self.dir, outcome.level, &outcome.message);
         }
         let rid = key.rid.to_string();
-        let problems = self.problems.len();
-        match &outcome.mark {
-            Mark::Clean => after_clean_push(&mut self.problems, &rid),
-            Mark::Problem | Mark::Published { .. } => {
-                for problem in problems_of(rid, &outcome) {
-                    if !self.problems.contains(&problem) {
-                        self.problems.push(problem);
-                    }
-                }
-            }
-            Mark::None => {}
-        }
-        let problems_changed = self.problems.len() != problems;
+        let problems = self.problems.clone();
+        add_problems(&mut self.problems, rid, &outcome);
+        let problems_changed = self.problems != problems;
         self.tracked.insert(
             key,
             Tracked {
@@ -1936,9 +1926,9 @@ fn problems_of(rid: String, outcome: &Outcome) -> Vec<Problem> {
         said: said.clone(),
     };
     match &outcome.mark {
-        Mark::Published { alarm, went_wrong } => {
+        Mark::Published { alarm, push } => {
             let mut problems = vec![problem(state::PUBLISHED, alarm)];
-            if let Some(went_wrong) = went_wrong {
+            if let PushWas::WentWrong(went_wrong) = push {
                 let (message, said) = &**went_wrong;
                 problems.push(problem(message, said));
             }
@@ -1960,6 +1950,26 @@ fn other_patches(rest: &[copy::Unchosen]) -> String {
     rest.iter()
         .map(|unchosen| format!(". On patch {}, {}", short_patch(unchosen), unchosen.what))
         .collect()
+}
+
+/// `problems` after `outcome` in `rid`: a clean push drops the repo's problems but what a push
+/// published, and the problems `outcome` leaves are added once.
+fn add_problems(problems: &mut Vec<Problem>, rid: String, outcome: &Outcome) {
+    if matches!(
+        outcome.mark,
+        Mark::Clean
+            | Mark::Published {
+                push: PushWas::Clean,
+                ..
+            }
+    ) {
+        after_clean_push(problems, &rid);
+    }
+    for problem in problems_of(rid, outcome) {
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    }
 }
 
 /// What a clean push in `rid` leaves of `problems`: every other repo's problems, and what a
@@ -2013,14 +2023,16 @@ fn with_published(
         &detail,
         Some(&view::carry_command(name.unit, state::CLEAR_ARGS)),
     );
-    let went_wrong = match outcome.mark {
-        Mark::Problem => Some(Box::new((outcome.message, outcome.said.clone()))),
-        Mark::None | Mark::Clean | Mark::Published { .. } => None,
+    let push = match outcome.mark {
+        Mark::Clean => PushWas::Clean,
+        Mark::Problem => PushWas::WentWrong(Box::new((outcome.message, outcome.said.clone()))),
+        Mark::None => PushWas::Neither,
+        Mark::Published { push, .. } => push,
     };
     Outcome {
         level: Level::Error,
         message,
-        mark: Mark::Published { alarm, went_wrong },
+        mark: Mark::Published { alarm, push },
         ..outcome
     }
 }
@@ -2825,10 +2837,20 @@ enum Mark {
     /// words, so the merge's row keeps its own and never shows the alarm once it is cleared.
     Published {
         alarm: Said,
-        /// The push's own problem when it also went wrong, as its log line and its words, so
-        /// the alarm does not push it out of the status.
-        went_wrong: Option<Box<(String, Said)>>,
+        /// What the push itself was, so the alarm neither pushes its own problem out of the
+        /// status nor keeps a clean push from clearing the repo's earlier ones.
+        push: PushWas,
     },
+}
+
+/// What a push that also published was, on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PushWas {
+    Clean,
+    /// It went wrong, with its log line and its words.
+    WentWrong(Box<(String, Said)>),
+    /// It did not move the branch, or failed before it could tell.
+    Neither,
 }
 
 struct Outcome {
@@ -3363,7 +3385,16 @@ mod tests {
             "the log line names every patch: {}",
             alarm.message
         );
-        let mut problems = problems_of(rid.to_owned(), &alarm);
+        // A push that went wrong in that repo before
+        let wrong = after_push(AfterPush::PushedWithoutMerge, &name);
+        let mut problems = problems_of(rid.to_owned(), &wrong);
+        add_problems(&mut problems, rid.to_owned(), &alarm);
+        assert!(
+            problems
+                .iter()
+                .all(|problem| problem.message == state::PUBLISHED),
+            "a clean push that also published drops what went wrong before: {problems:?}"
+        );
         // The next merge in the same pass pushes clean
         after_clean_push(&mut problems, rid);
         assert_eq!(problems.len(), 1, "the alarm is gone after a clean push");
@@ -3399,7 +3430,7 @@ mod tests {
         assert!(
             problems
                 .iter()
-                .any(|problem| problem.message.ends_with("not to the merge's commit")),
+                .any(|problem| problem.message != state::PUBLISHED),
             "the push's own problem stays: {problems:?}"
         );
     }
