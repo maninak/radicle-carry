@@ -578,10 +578,13 @@ fn plan(
         let Ok(entry) = repo.load(*tip) else {
             continue;
         };
-        if entry.author() == user && entry.type_name() == kind.type_name() {
-            signed.insert(*tip, (entry, BTreeSet::from([*namespace])));
-        } else {
+        // Only a change someone else signed is cached, as it is no candidate in any object. A
+        // ref of another kind can name a change of yours anyone planted it at, and caching that
+        // would hide the change from its own kind
+        if entry.author() != user {
             others.insert(*tip);
+        } else if entry.type_name() == kind.type_name() {
+            signed.insert(*tip, (entry, BTreeSet::from([*namespace])));
         }
     }
     if signed.is_empty() {
@@ -1961,5 +1964,92 @@ mod tests {
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
         assert_eq!(read.copies[0].step, Step::Forward(merge));
+    }
+
+    /// Anyone can point a ref of another kind of object at a carrier's patch change. Read as
+    /// an issue it is no candidate, and that says nothing of it as a patch, so its copy goes on.
+    #[test]
+    fn a_ref_of_another_kind_at_a_carriers_change_does_not_stop_its_copy() {
+        let (_dir, repo) = storage();
+        let tree = repo.backend.treebuilder(None).expect("a tree");
+        let tree = repo
+            .backend
+            .find_tree(tree.write().expect("the tree"))
+            .expect("the tree");
+        let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
+        let base = repo
+            .backend
+            .commit(None, &who, &who, "base", &tree, &[])
+            .expect("a commit");
+        let alice = radicle::crypto::SigningKey::from(key(9));
+        let mut patches = patch::Cache::no_cache(&repo, &alice).expect("patches");
+        let id = *patches
+            .create(
+                cob::Title::new("a patch").expect("a title"),
+                "",
+                patch::MergeTarget::Delegates,
+                base,
+                base,
+                &[],
+            )
+            .expect("a patch")
+            .id();
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+        let mut opened = patches.get_mut(&id).expect("the patch");
+        let (revision, _) = opened.latest();
+        drop(opened.merge(revision, base.into()).expect("merged"));
+        let mine = format!(
+            "refs/namespaces/{}/refs/cobs/{}/{}",
+            public(7),
+            patch::TYPENAME.as_str(),
+            *id
+        );
+        let merge: Oid = repo.backend.refname_to_id(&mine).expect("the merge").into();
+        let merge = stamped_as(&repo, Kind::Patch, *id, merge, 8);
+        repo.backend
+            .find_reference(&mine)
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        repo.backend
+            .reference(
+                &format!(
+                    "refs/namespaces/{}/refs/cobs/{}/{}",
+                    public(8),
+                    patch::TYPENAME.as_str(),
+                    *id
+                ),
+                merge.into(),
+                true,
+                "test",
+            )
+            .expect("the ref");
+        repo.backend
+            .reference(
+                &format!("refs/namespaces/{}/refs/heads/master", public(7)),
+                base,
+                true,
+                "test",
+            )
+            .expect("the branch");
+        repo.backend
+            .reference(
+                &format!(
+                    "refs/namespaces/{}/refs/cobs/{}/{base}",
+                    public(5),
+                    issue::TYPENAME.as_str(),
+                ),
+                merge.into(),
+                true,
+                "test",
+            )
+            .expect("the planted ref");
+        let mut others = HashSet::new();
+        let config = config(Standing::Live, 8);
+        for pass in 0..2 {
+            let read = super::read(&repo, &public(7), &config, &mut others).expect("read");
+            assert_eq!(read.copies.len(), 1, "pass {pass}: {:?}", read.skipped);
+            assert_eq!(read.copies[0].step, Step::Forward(merge));
+        }
     }
 }
