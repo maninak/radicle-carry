@@ -6,14 +6,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `rad carry` copies into your namespace the comments, issues and patch changes that nodes you added signed, so a node that ran `rad clone` sees them without following the carrier ([details](./README.md#comments-reviews-and-issues)). It holds back what it cannot vouch for and marks it in `rad carry status`.
+- `rad carry` copies into your namespace the comments, issues and patch changes that nodes you added signed in repositories you are a delegate of, so a node that ran `rad clone` sees them without following the carrier ([details](./README.md#comments-reviews-and-issues)). It holds back what it cannot vouch for and marks it in `rad carry status`.
 - `rad carry status --clear` clears the `✗` rows that say a push published a change none of your nodes chose.
 
 ### Changed
 
 - `rad carry run` pushes only once each of your preferred seeds that seeds the repository has answered. A seed that turned away every fetch for 10 minutes stops counting for that repository.
 - With a carrier added, a repository no seed holds keeps every push waiting.
-- `rad carry add` takes back a paused or removed node only once those seeds have answered, and sets aside every merge it made meanwhile.
+- `rad carry add` takes back a paused or removed node only once your preferred seeds have answered, and sets aside every merge it made meanwhile.
 - `rad carry report` lists the private repositories the node can still read and the changes it signed as you, and exits 3 while either list has an entry.
 - A merge waits while its patch holds a change of yours from a node you removed or never added, such as a Grove whose node key changed.
 - A merge refused for a newer revision warns that merging it from the Radicle CLI would publish every revision on that patch as yours.
@@ -28,7 +28,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
-- A merge no longer publishes as yours a change that a reported, paused, removed or never added node signed on that patch. It waits, marked `!` in `rad carry status`, as it does when a change on the patch cannot be verified. 0.1.0 published it. A change fetched during the push still gets through, and `rad carry status` shows it with `✗` until you run `rad carry status --clear`.
+- A merge no longer publishes as yours a change signed as you by a reported, paused, removed or never added node on that patch. It waits, marked `!` in `rad carry status`, as it does when a change on the patch cannot be verified. 0.1.0 published it. A change fetched during the push still gets through, and `rad carry status` shows it with `✗`, and exits 3, until you run `rad carry status --clear`.
 
 ## [0.1.0] - 2026-12-15
 
