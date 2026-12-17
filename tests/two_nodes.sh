@@ -4,7 +4,8 @@
 # request pauses a node until `add` lifts it, a report made with the node down is acted on before
 # anything is pushed, the retries back off, a laptop that slept pushes on waking, and the push
 # problems status keeps. What a live node of the user's signed on an issue reaches a node that
-# fetches only the delegates, and what a paused or reported node signed does not. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
+# fetches only the delegates, and what a paused or reported node signed does not, not even through
+# heartwood's merge push, whose Merge takes every namespace's tip as a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
@@ -571,10 +572,36 @@ S_COMMIT=$COMMIT
 open_patch t
 carry_merge t tablet
 wait_for 30 laptop_has_merge tablet || { fail "R: the laptop never got the tablet's merge"; exit 1; }
+T_PATCH=$PATCH
+T_COMMIT=$COMMIT
 carry_issue r
 wait_for 60 has_ref laptop "$(issue_ref "${NID[phone]}" "$ISSUE")" "$ISSUE" \
     || fail "R: the laptop never got the phone's issue, so the case is not set up"
 R_ISSUE=$ISSUE
+# The phone, reported next, deletes a comment the tablet wrote on patch q, which the tablet
+# merges after the report. heartwood's push of that merge writes a Merge whose parents are every
+# namespace's tip of q, the phone's deletion among them
+open_patch q "$T_COMMIT"
+Q_PATCH=$PATCH
+Q_COMMIT=$COMMIT
+wait_for 30 has_any_ref tablet "$(patch_ref "${NID[alice]}" "$Q_PATCH")" \
+    || { fail "R: the tablet never got patch q"; exit 1; }
+scratch="$ROOT/sim/q-comment"
+mkdir -p "$scratch"
+cp -a "$(storage tablet)" "$scratch/"
+Q_COMMENT=$(CARRY_SIM_STAMP_HOME="$ROOT/tablet" as laptop "$SIM" comment "$RID" "$Q_PATCH" "$Q_PATCH" "$scratch")
+as tablet "$SIM" publish "$RID" "$Q_PATCH" "$Q_COMMENT" "$scratch"
+wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$Q_PATCH")" "$Q_COMMENT" \
+    || { fail "R: the phone never got the tablet's comment on q"; exit 1; }
+scratch="$ROOT/sim/q-redact"
+mkdir -p "$scratch"
+cp -a "$(storage phone)" "$scratch/"
+Q_REDACT=$(CARRY_SIM_STAMP_HOME="$ROOT/phone" as laptop "$SIM" redact "$RID" "$Q_PATCH" "$Q_PATCH" "$Q_COMMENT" "$scratch")
+as phone "$SIM" publish "$RID" "$Q_PATCH" "$Q_REDACT" "$scratch"
+wait_for 60 has_ref laptop "$(patch_ref "${NID[phone]}" "$Q_PATCH")" "$Q_REDACT" \
+    || { fail "R: the laptop never got the phone's deletion on q"; exit 1; }
+PATCH=$T_PATCH
+COMMIT=$T_COMMIT
 stop_node laptop
 config_before=$(sha256sum <"$ROOT/laptop/carry/config.json")
 as laptop "$CARRY" report "${NID[phone]}" </dev/null >/dev/null 2>&1 \
@@ -611,6 +638,19 @@ wait_for 30 log_has "on issue $R_ISSUE is not copied: node ${NID[phone]} was rep
     || fail "R: the copy step did not say it holds back the reported phone's issue"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$R_ISSUE")" \
     && fail "R: the reported phone's issue was copied into the laptop's namespace"
+PATCH=$Q_PATCH
+COMMIT=$Q_COMMIT
+carry_merge q tablet
+wait_for 30 laptop_has_merge tablet || { fail "R: the laptop never got the tablet's merge of q"; exit 1; }
+q_waits="R1 of \"patch q\" in $RID from tablet (node ${NID[tablet]: -8}): waits. Pushing it would also publish as yours, on patch ${Q_PATCH:0:7}, a change of yours from phone, which you reported (${Q_REDACT:0:7})"
+q_settled() { log_has "$q_waits" || log_has "Pushed R1 of \"patch q\" in $RID"; }
+wait_for 120 q_settled || fail "R: the tablet's merge of q neither waited nor was pushed"
+git --git-dir "$(storage laptop)" merge-base --is-ancestor "$Q_REDACT" \
+    "$(patch_ref "${NID[laptop]}" "$Q_PATCH")" 2>/dev/null \
+    && fail "R: a merge push published the reported phone's deletion as the user's"
+log_has "$q_waits" || fail "R: the merge of q does not wait with what pushing it would publish"
+wait_for 90 status_has "a change of yours from phone, which you reported (${Q_REDACT:0:7})" \
+    || fail "R: status does not show what pushing the merge of q would publish"
 
 # --- S: a seed that blocks a repo turns the fetch away in the words rad carry counts ---------
 # src/node.rs matches heartwood's reason byte for byte, and a reworded reason would make a seed

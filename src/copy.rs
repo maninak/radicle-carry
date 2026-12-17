@@ -493,6 +493,261 @@ fn repeats(
     twins
 }
 
+/// Where the README says why a merge waits on what pushing it would publish, by full URL.
+pub const HOW: &str = "https://github.com/maninak/radicle-carry#how-it-works";
+
+/// A change a merge push would publish as yours on one patch, though no live node of yours
+/// chose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchosen {
+    pub patch: Oid,
+    /// What the patch holds, as a clause, such as `a change of yours from phone, which you
+    /// reported (1a2b3c4)`.
+    pub what: String,
+    pub publishes: Publishes,
+    /// What the user can do, as a sentence with no full stop, when there is a step to take.
+    pub next: Option<String>,
+}
+
+/// What a merge push would do with an unchosen change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Publishes {
+    /// It would publish a change of yours as yours.
+    Yours,
+    /// This node cannot read or verify what the Merge would take in.
+    Unknown,
+}
+
+/// What heartwood's push of `commit` to your default branch would publish as yours that no
+/// live node of yours chose. That push writes a Merge on each open or draft patch whose
+/// revision head lies in the pushed range, and the Merge takes every namespace's tip of that
+/// patch as a parent, a reported node's included, so whatever any namespace holds there is
+/// published as yours. Doubt means wait, so this is wider than heartwood: every patch
+/// storage or heartwood's patch cache holds, whatever its state or target, and with no branch
+/// of yours the whole history of `commit`. An error means the push waits too.
+pub fn merge_would_publish(
+    profile: &Profile,
+    repo: &Repository,
+    config: &Config,
+    commit: Oid,
+) -> Result<Vec<Unchosen>, Error> {
+    use radicle::cob::patch::cache::Patches as _;
+    let user = *profile.id();
+    let branch = repo
+        .default_branch()
+        .context("reading the default branch")?
+        .to_owned();
+    let main = carried::branch_tip(repo, &user, &branch)?;
+    let mut walk = repo.backend.revwalk().context("walking the pushed range")?;
+    walk.push(commit.into())
+        .context("walking the pushed range")?;
+    if let Some(main) = main {
+        walk.hide(main.into()).context("walking the pushed range")?;
+    }
+    let range = walk
+        .map(|oid| oid.map(Oid::from))
+        .collect::<Result<HashSet<Oid>, _>>()
+        .context("walking the pushed range")?;
+    // heartwood picks the patches its push merges from its cache, which may differ from
+    // what storage evaluates to now
+    let cache = profile
+        .patches(repo)
+        .context("opening your node's patch cache")?;
+    let mut cached: BTreeMap<Oid, BTreeSet<Oid>> = BTreeMap::new();
+    for cached_patch in cache.list().context("reading your node's patch cache")? {
+        // heartwood's push skips a patch its cache cannot load, so it merges nothing there
+        let Ok((id, patch)) = cached_patch else {
+            continue;
+        };
+        cached
+            .entry(*id)
+            .or_default()
+            .extend(patch.revisions().map(|(_, revision)| revision.head()));
+    }
+    unchosen(repo, &user, config, &range, &cached)
+}
+
+/// `merge_would_publish` past what it reads from the profile: the patches with a revision head
+/// in `range`, by storage or by `cached`, and for each the first change any namespace's tip
+/// holds outside your history that no live node of yours chose.
+fn unchosen(
+    repo: &Repository,
+    user: &PublicKey,
+    config: &Config,
+    range: &HashSet<Oid>,
+    cached: &BTreeMap<Oid, BTreeSet<Oid>>,
+) -> Result<Vec<Unchosen>, Error> {
+    let mut heads: BTreeMap<Oid, BTreeSet<Oid>> = cached.clone();
+    for patch in patch_ids(repo)? {
+        // A patch storage cannot evaluate is one heartwood's push cannot write a Merge on
+        let Ok(Some(cob)) =
+            cob::get::<patch::Patch, _>(repo, &patch::TYPENAME, &ObjectId::from(patch))
+        else {
+            continue;
+        };
+        heads
+            .entry(patch)
+            .or_default()
+            .extend(cob.object.revisions().map(|(_, revision)| revision.head()));
+    }
+    Ok(heads
+        .into_iter()
+        .filter(|(_, heads)| heads.iter().any(|head| range.contains(head)))
+        .filter_map(|(patch, _)| {
+            unchosen_on(repo, user, config, patch).map(|(what, publishes, next)| Unchosen {
+                patch,
+                what,
+                publishes,
+                next,
+            })
+        })
+        .collect())
+}
+
+/// Every patch id any namespace holds a ref of.
+fn patch_ids(repo: &Repository) -> Result<BTreeSet<Oid>, Error> {
+    let prefix = format!("refs/cobs/{}/", patch::TYPENAME.as_str());
+    let mut ids = BTreeSet::new();
+    for reference in repo
+        .backend
+        .references_glob(&format!("refs/namespaces/*/{prefix}*"))
+        .context("listing the patch refs")?
+    {
+        let reference = reference.context("reading a patch ref")?;
+        if let Some(id) = reference
+            .name()
+            .ok()
+            .and_then(|name| name.rsplit_once('/'))
+            .and_then(|(_, id)| id.parse::<Oid>().ok())
+        {
+            ids.insert(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// What a change the Merge would take in is, what pushing does with it, and the step the user
+/// can take, if any.
+type Found = (String, Publishes, Option<String>);
+
+/// The first change a Merge written now on `patch` would publish as yours that no live node
+/// of yours chose, or that this node cannot read or verify. The Merge takes the tip of every
+/// ref heartwood globs for the patch, whatever namespace holds it. A change a live node of
+/// yours stamped passes, whatever it does, as the copy step already holds back from your own
+/// namespace a redaction, edit or repeat, and holding the merge too left it waiting for good
+/// after ordinary actions such as the same comment made twice.
+fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid) -> Option<Found> {
+    let unknown = |what: String| Some((what, Publishes::Unknown, None));
+    let own_ref = format!(
+        "refs/namespaces/{user}/refs/cobs/{}/{patch}",
+        patch::TYPENAME.as_str()
+    );
+    let mut own = None;
+    let mut tips = Vec::new();
+    let glob = format!(
+        "refs/namespaces/*/refs/cobs/{}/{patch}",
+        patch::TYPENAME.as_str()
+    );
+    let Ok(references) = repo.backend.references_glob(&glob) else {
+        return unknown("refs this node cannot list".to_owned());
+    };
+    for reference in references {
+        let Ok(reference) = reference else {
+            return unknown("a ref this node cannot read".to_owned());
+        };
+        let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
+        let Some(tip) = reference
+            .resolve()
+            .ok()
+            .and_then(|reference| reference.target())
+            .map(Oid::from)
+        else {
+            return unknown(format!("a ref this node cannot read ({name})"));
+        };
+        if name == own_ref {
+            own = Some(tip);
+        }
+        tips.push(tip);
+    }
+    let own_history = own.map(|own| history(repo, own)).unwrap_or_default();
+    let added: BTreeSet<Oid> = tips
+        .iter()
+        .flat_map(|tip| history(repo, *tip))
+        .filter(|change| !own_history.contains(change))
+        .collect();
+    added
+        .iter()
+        .find_map(|change| unchosen_change(repo, user, config, patch, *change))
+}
+
+fn short(oid: Oid) -> String {
+    oid.to_string()[..7].to_owned()
+}
+
+/// What `change` on `patch` is, when a Merge written now must not take it in: one this node
+/// cannot read or verify, or one of yours no live node of yours stamped.
+fn unchosen_change(
+    repo: &Repository,
+    user: &PublicKey,
+    config: &Config,
+    patch: Oid,
+    change: Oid,
+) -> Option<Found> {
+    let id = short(change);
+    let unknown = |what: String| {
+        Some((what, Publishes::Unknown, Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned())))
+    };
+    let Ok(entry) = repo.load(change) else {
+        return unknown(format!("a change this node cannot read ({id})"));
+    };
+    if entry.type_name() != &*patch::TYPENAME {
+        return unknown(format!("a change of another kind of object ({id})"));
+    }
+    if !entry.valid_signatures() {
+        return unknown(format!("a change whose signature does not verify ({id})"));
+    }
+    if entry.author() != user {
+        return None;
+    }
+    let (from, next) = match stamp_of(repo, Kind::Patch, patch, change, &entry) {
+        Ok(stamp::Read::Node(nid)) => {
+            let name = config
+                .name_of(&nid)
+                .map_or_else(|| format!("node {nid}"), str::to_owned);
+            let add_back = Some(format!(
+                "If that node is yours and you trust what it signed, `rad carry add {nid}` lets this change through"
+            ));
+            match config.standing(&nid) {
+                Standing::Live => return None,
+                Standing::Reported => (
+                    format!("{name}, which you reported"),
+                    Some("It waits for as long as this node stores that change. A merge from the Radicle CLI publishes it too if that patch is open".to_owned()),
+                ),
+                Standing::Held => (format!("{name}, which is paused"), add_back),
+                Standing::Forgotten => (format!("{name}, which you removed"), add_back),
+                Standing::NotAdded => (format!("node {nid}, which you never added"), add_back),
+            }
+        }
+        Ok(stamp::Read::Newer) => (
+            "a node whose stamp has a newer format".to_owned(),
+            Some("Updating rad carry lets it read that stamp".to_owned()),
+        ),
+        Ok(stamp::Read::Unstamped) => ("no named node".to_owned(), Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned())),
+        Ok(stamp::Read::Bad { reason, .. }) => {
+            (format!("a node whose stamp is bad ({reason})"), Some("It waits for as long as this node stores that change, which the peer that published it decides".to_owned()))
+        }
+        Err(err) => (
+            format!("a node stamp this node cannot read yet ({err})"),
+            None,
+        ),
+    };
+    Some((
+        format!("a change of yours from {from} ({id})"),
+        Publishes::Yours,
+        next,
+    ))
+}
+
 /// Reads what the copy step would write in `repo` for `user`, with standing as `config` says.
 /// `others` holds tips known to be no candidate, as a change never changes, so each pass reads
 /// only the tips it has not seen.
@@ -1893,5 +2148,104 @@ mod tests {
             assert_eq!(read.copies.len(), 1, "pass {pass}: {:?}", read.skipped);
             assert_eq!(read.copies[0].to, merge);
         }
+    }
+
+    /// heartwood's merge push writes a Merge whose parents are every namespace's tip of each
+    /// patch it merges, so a change of yours the reported phone wrote there would be published
+    /// as yours. The merge waits while one is there, and a live phone's change lets it go.
+    #[test]
+    fn a_merge_waits_while_any_namespace_holds_a_change_of_yours_no_live_node_made() {
+        let (_dir, repo) = storage();
+        let tree = repo.backend.treebuilder(None).expect("a tree");
+        let tree = repo
+            .backend
+            .find_tree(tree.write().expect("the tree"))
+            .expect("the tree");
+        let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
+        let base = repo
+            .backend
+            .commit(None, &who, &who, "base", &tree, &[])
+            .expect("a commit");
+        let alice = radicle::crypto::SigningKey::from(key(9));
+        let id = *patch::Cache::no_cache(&repo, &alice)
+            .expect("patches")
+            .create(
+                cob::Title::new("a patch").expect("a title"),
+                "",
+                patch::MergeTarget::Delegates,
+                base,
+                base,
+                &[],
+            )
+            .expect("a patch")
+            .id();
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+        let mut opened = patches.get_mut(&id).expect("the patch");
+        let (revision, _) = opened.latest();
+        let comment = opened
+            .comment(revision, "from the phone", None, None, [])
+            .expect("a comment");
+        let comment = stamped_as(&repo, Kind::Patch, *id, comment, 8);
+        let name = |node: u8| {
+            format!(
+                "refs/namespaces/{}/refs/cobs/{}/{}",
+                public(node),
+                patch::TYPENAME.as_str(),
+                *id
+            )
+        };
+        // Your namespace never took the phone's comment in
+        repo.backend
+            .find_reference(&name(7))
+            .and_then(|mut reference| reference.delete())
+            .expect("deleted");
+        repo.backend
+            .reference(&name(8), comment.into(), true, "test")
+            .expect("the ref");
+        let pushed = HashSet::from([Oid::from(base)]);
+        let none = BTreeMap::new();
+        assert_eq!(
+            unchosen(
+                &repo,
+                &public(7),
+                &config(Standing::Reported, 8),
+                &pushed,
+                &none
+            )
+            .expect("read"),
+            vec![Unchosen {
+                patch: *id,
+                what: format!(
+                    "a change of yours from phone, which you reported ({})",
+                    short(comment)
+                ),
+                publishes: Publishes::Yours,
+                next: Some("It waits for as long as this node stores that change. A merge from the Radicle CLI publishes it too if that patch is open".to_owned()),
+            }]
+        );
+        assert_eq!(
+            unchosen(
+                &repo,
+                &public(7),
+                &config(Standing::Live, 8),
+                &pushed,
+                &none
+            )
+            .expect("read"),
+            Vec::new()
+        );
+        // A push whose range holds no revision head of the patch writes no Merge on it
+        assert_eq!(
+            unchosen(
+                &repo,
+                &public(7),
+                &config(Standing::Reported, 8),
+                &HashSet::new(),
+                &none
+            )
+            .expect("read"),
+            Vec::new()
+        );
     }
 }

@@ -7,6 +7,8 @@
 //! the profile's key, which takes every tip the scratch storage holds as a parent.
 //! `carry_sim revise <rid> <patch> <base> <head> <scratch-storage>` adds a revision by the
 //! profile's key, whose head commit the scratch storage must hold.
+//! `carry_sim redact <rid> <patch> <revision> <comment> <scratch-storage>` deletes a comment
+//! on that revision as the profile's key.
 //! `carry_sim publish <rid> <patch> <tip> <scratch-storage>` runs as the carrier, takes that
 //! tip into the carrier's own namespace, signs its refs and announces them.
 //! `carry_sim issue <rid> <title> <scratch-storage>` opens an issue as the profile's key and
@@ -18,9 +20,10 @@
 //! `carry_sim publish-hold <rid> <node> <commit> <scratch-storage>` runs as `by` and publishes
 //! it at `refs/carry/hold/<node>` in its own namespace.
 //!
-//! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment`, `revise` and `issue` stamp
-//! the change with that node's private key, as a carrier node names itself in each change it writes,
-//! and sign the change again with the profile's key over its new tree.
+//! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment`, `revise`,
+//! `redact` and `issue` stamp the change with that node's private key, as a carrier node names
+//! itself in each change it writes, and sign the change again with the profile's key over its
+//! new tree.
 
 use std::env;
 use std::process::{Command, ExitCode};
@@ -55,6 +58,13 @@ fn main() -> ExitCode {
             .and_then(|base| Ok((base, head.parse::<Oid>()?)))
             .map_err(Into::into)
             .and_then(|(base, head)| write(rid, patch, scratch, Op::Revise(base, head))),
+        ["redact", rid, patch, revision, comment, scratch] => revision
+            .parse::<Oid>()
+            .and_then(|revision| Ok((revision, comment.parse::<Oid>()?)))
+            .map_err(Into::into)
+            .and_then(|(revision, comment)| {
+                write(rid, patch, scratch, Op::Redact(revision.into(), comment))
+            }),
         ["publish", rid, patch, tip, scratch] => publish(
             rid,
             &format!("refs/cobs/xyz.radicle.patch/{patch}"),
@@ -72,7 +82,7 @@ fn main() -> ExitCode {
         ["publish-hold", rid, node, commit, scratch] => {
             publish(rid, &format!("refs/carry/hold/{node}"), commit, scratch)
         }
-        _ => Err("usage: carry_sim sign|comment|revise|publish|issue|publish-issue|hold|publish-hold ...".into()),
+        _ => Err("usage: carry_sim sign|comment|revise|redact|publish|issue|publish-issue|hold|publish-hold ...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -95,6 +105,7 @@ enum Op {
     Merge(RevisionId, Oid),
     Comment(RevisionId),
     Revise(Oid, Oid),
+    Redact(RevisionId, Oid),
 }
 
 /// Runs `op` on the patch as the profile's key in the scratch storage, and prints the patch
@@ -124,6 +135,9 @@ fn write(rid: &str, patch: &str, scratch: &str, op: Op) -> Result<()> {
         }
         Op::Revise(base, head) => {
             handle.update("a newer revision", base, head)?;
+        }
+        Op::Redact(revision, comment) => {
+            handle.comment_redact(revision, comment)?;
         }
     }
     let refname = format!(

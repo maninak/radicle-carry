@@ -164,6 +164,7 @@ Exit codes are 0 for success, 1 for a failure, 2 for a usage error, and 3 when y
 4. The merge names that revision's head, and your identity is allowed to move the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
 6. Code that needs a second node waits: a revision of yours pushed from the node that merged it, one of yours from no named node, or a patch whose author is not a delegate and has no merged patch here. It will be pushed once you also merge it from another node of yours, or a day after `rad carry` first saw the merge.
+7. No patch with a revision this push brings in, whatever its state, holds under any node a change of yours that a node you reported, paused, removed or never added signed, or a change this node cannot read or verify. heartwood's merge makes every node's changes on an open patch it merges part of your history, so the merge waits, and `rad carry status` names the patch and the change.
 
 A merge that is not ready yet waits and is retried. One that fails a check is refused. `rad carry status` says which of the two happened and why. `rad carry` pushes only to repositories the Radicle CLI's node seeds with scope `all`, as `rad init` sets them, and for any other it names `rad seed <rid> --scope all`.
 

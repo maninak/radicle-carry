@@ -1626,6 +1626,11 @@ impl Service {
             }
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         }
+        if let Some(config) = self.config()
+            && let Some(wait) = self.unchosen_wait(rid, carried, name, &config)
+        {
+            return wait;
+        }
         // Standing is read again under the lock `rm`, `report` and `add` take, so a stop typed
         // at any time before this point holds for this push
         let dir = self.dir.clone();
@@ -1696,6 +1701,11 @@ impl Service {
             Ok(verdict) => return Outcome::settled(&verdict, name, rid, found, &wait_about),
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         }
+        // Read again under the lock, with standing as it is now, as a report typed while the
+        // first read ran must hold for this push
+        if let Some(wait) = self.unchosen_wait(rid, carried, name, &config) {
+            return wait;
+        }
         // Logged before the push, so a stop part way through still leaves a record of it
         let pushing = pushing_message(name);
         lock.note(&pushing);
@@ -1707,6 +1717,65 @@ impl Service {
         // A command that waited on the lock says how the push it waited for ended
         lock.note(&outcome.message);
         outcome
+    }
+
+    /// A wait while pushing `carried` would publish as yours a change no live node of yours
+    /// chose, on its patch or any other the push merges, or while that cannot be told.
+    fn unchosen_wait(
+        &self,
+        rid: RepoId,
+        carried: &Carried,
+        name: &Name,
+        config: &Config,
+    ) -> Option<Outcome> {
+        let found = self
+            .profile
+            .storage
+            .repository(rid)
+            .context("opening the repo")
+            .and_then(|repo| {
+                copy::merge_would_publish(&self.profile, &repo, config, carried.commit)
+            });
+        let found = match found {
+            Ok(found) => found,
+            Err(err) => {
+                let failure = Error::msg(
+                    "telling what the push would publish, so it waits",
+                    err.to_string(),
+                );
+                return Some(Outcome::error(Some(name), &failure, Retry::Backoff));
+            }
+        };
+        let first = found.first()?;
+        let more = match found.len() {
+            1 => String::new(),
+            2 => ", and more on 1 other patch".to_owned(),
+            count => format!(", and more on {} other patches", count - 1),
+        };
+        let patch = &first.patch.to_string()[..7];
+        let mut detail = match first.publishes {
+            copy::Publishes::Yours => format!(
+                "Pushing it would also publish as yours, on patch {patch}, {}{more}",
+                first.what
+            ),
+            copy::Publishes::Unknown => format!(
+                "On patch {patch}, rad carry finds {}, so it can't tell what pushing this merge would publish{more}",
+                first.what
+            ),
+        };
+        if let Some(next) = &first.next {
+            detail.push_str(&format!(". {next}"));
+        }
+        detail.push_str(&format!(". See {}", copy::HOW));
+        Some(Outcome::wait(
+            format!("{name}: waits. {detail}"),
+            Said {
+                is_user_needed: true,
+                ..said(name, &detail, None)
+            },
+            None,
+            Retry::Backoff,
+        ))
     }
 
     fn write_status(&self) {
