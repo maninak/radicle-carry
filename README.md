@@ -10,7 +10,7 @@
 
 **Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node. `rad carry`.**
 
-A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change a carrier signed once the Radicle CLI's node has fetched it, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
+A carrier node, such as [Grove](https://radicle.tools/grove) on your phone or laptop, can sign changes with your Radicle CLI's private key, but that alone does not move your default branch forward. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change a carrier signed once the Radicle CLI's node has fetched it, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
 
 ```sh
 rad carry add <your carrier NID> --name chrome-phone # add the carrier and follow its NID
