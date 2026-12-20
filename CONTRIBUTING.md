@@ -70,7 +70,7 @@ The integration tests start real `radicle-node` processes, so `rad`, `radicle-no
 
 ## The diagram
 
-`docs/how-it-works.svg` is generated. Change its wording in `docs/make-diagram.py` and run `just diagram`. A hand edit to the SVG breaks the padding the script measures. The script needs three Python packages in a venv: `python3 -m venv .venv && .venv/bin/pip install uharfbuzz fonttools brotli`, then `PATH=.venv/bin:$PATH just diagram`. The embedded font bytes depend on the installed fontTools and brotli, so a rerun can change the file without changing the picture. Commit it only with a wording change.
+`docs/how-it-works.svg` is generated. Change its wording in `docs/make-diagram.py` and run `just diagram`. Editing the SVG manually breaks the padding the script measures. The script needs three Python packages in a venv: `python3 -m venv .venv && .venv/bin/pip install uharfbuzz fonttools brotli`, then `PATH=.venv/bin:$PATH just diagram`. The embedded font bytes depend on the installed fontTools and brotli, so a rerun can change the file without changing the picture. Commit it only with a wording change.
 
 ## Releasing
 
