@@ -169,7 +169,7 @@ Exit codes: 0 success, 1 failure, 2 usage error, 3 when you are needed:
 4. The merge names that revision's head, and your identity may move the default branch.
 5. The push is a fast-forward of your default branch.
 6. Code that needs a second node, such as your own revision merged from the node that pushed it, waits until another node of yours merges it too, or until a day has passed.
-7. Nothing rides along that `rad carry` cannot vouch for. While a patch the push touches holds a change of yours that no added, unpaused node chose (for paused, see [If you lose a phone](#if-you-lose-a-phone)), or one this computer cannot verify, the merge waits and `rad carry status` names the patch and the change.
+7. Nothing rides along that `rad carry` cannot vouch for. While a patch the push touches has a change of yours that no added, unpaused node chose (for paused, see [If you lose a phone](#if-you-lose-a-phone)), or one this computer cannot verify, the merge waits and `rad carry status` names the patch and the change.
 
 [SECURITY.md](SECURITY.md#the-merge-rule-in-full) gives each rule in full.
 
@@ -181,9 +181,9 @@ A carrier publishes what it signs under its own NID, and a node that ran `rad cl
 
 So when a node you added signs an issue or patch change with your Radicle CLI's private key, `rad carry` copies it from that node's namespace into yours with `git push rad`, as a fast-forward of your ref. Once the service runs, that includes every such change the node signed before you added it. A node that fetches only the delegates and the nodes it follows will then see it in repositories you are a delegate of, and elsewhere if it follows you.
 
-It copies nothing a node you reported or never added signed, nor what a paused or removed node signed while it stays so. What it holds back, such as a node's edit of your work that another node wrote, `rad carry status` marks `!`, and [SECURITY.md](SECURITY.md#what-the-copy-holds-back) lists each case.
+It copies nothing a node you reported or never added signed, nor what a paused or removed node signed while it stays so. What it does not copy, such as a node's edit of your work that another node wrote, `rad carry status` marks `!`, and [SECURITY.md](SECURITY.md#what-the-copy-holds-back) lists each case.
 
-An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` marks it `!`. It stays held until a carrier that has fetched every other side changes it. A change to it from the Radicle CLI would clear it too, but it would publish as yours, for good, every change of yours on it that this computer holds, whichever node signed it. Before that, check that `rad carry status` lists no held change on it other than the diverged history itself, and that `rad carry log` names no change on it that `rad carry` left out. The log says why for each change it leaves out, once per start.
+An issue or patch whose history here and a carrier's, or two carriers', have diverged, as when you also changed it from the Radicle CLI in the meantime, is not copied, and `rad carry status` marks it `!`. That lasts until a carrier that has fetched every other side changes it. A change to it from the Radicle CLI would clear it too, but it would publish as yours, for good, every change of yours on it that this computer has, whichever node signed it. Before that, check that `rad carry status` lists nothing else on it that `rad carry` does not copy, apart from the diverged history itself, and that `rad carry log` names no change on it that `rad carry` left out. The log says why for each change it leaves out, once per start.
 
 ## Running in the background
 
