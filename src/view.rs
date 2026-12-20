@@ -82,7 +82,7 @@ pub fn key_fix(unit: Unit, problem: KeyProblem) -> KeyFix {
                 "Set services.radicle's privateKey and publicKey to the key pair of your Radicle CLI and rebuild"
             }
             KeyProblem::NeedsPassphrase => {
-                "Your Radicle CLI's private key has a passphrase and no credential holds it. Store it as the systemd credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
+                "Your Radicle CLI's private key has a passphrase and no credential contains it. Store it as the systemd credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
             }
             KeyProblem::WrongPassphrase => {
                 "The passphrase does not unlock your Radicle CLI's private key. Correct the credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
@@ -842,7 +842,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for paused in standings.paused {
         let name = state::printable(&paused.name);
         let mut notes = vec![format!(
-            "Node {} asked for it, read {}. Nothing {name} signed is pushed until you report it or add it again.",
+            "Node {} asked for the pause, read {}. Nothing {name} signed is pushed until you report {name} or add {name} again.",
             paused.by,
             term::ago(paused.seen, standings.now)
         )];
@@ -867,13 +867,13 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
         let (mark, reach) = match (&reported.queued, reported.reached) {
             (None, 0) => (
                 Mark::Neutral,
-                "Its report is queued for every repository where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.".to_owned(),
+                "Its report is queued for every repository where you are a delegate, until the Radicle CLI's node runs and rad carry can read every repository seeded there. `rad carry log` says which it waits on.".to_owned(),
             ),
             // Some went out and the rest wait on a repository rad carry cannot read
             (None, reached) => (
                 Mark::Warn,
                 format!(
-                    "Its report reached {reached} {} and waits until rad carry can read every repository this node seeds. `rad carry log` names the one it cannot.",
+                    "Its report reached {reached} {} and waits until rad carry can read every repository the Radicle CLI's node seeds. `rad carry log` names the one it cannot.",
                     plural(reached, "repository", "repositories")
                 ),
             ),
@@ -925,14 +925,14 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     }
     for notice in standings.notices {
         let act = match notice.act.as_deref() {
-            Some("writer") => "make itself your writing node",
-            Some("new-key") => "move you to a new identity",
+            Some("writer") => "become your writing node",
+            Some("new-key") => "replace your identity with a new one",
             _ => "take over",
         };
         blocks.push(Block {
             mark: Mark::Fail,
             text: format!(
-                "Node {} announced it will {act}. It can run within a day of announcing it. Stop it if it isn't you.",
+                "Node {} published a notice that it will {act}. It can do so within a day of that notice. If you did not ask for this, report that node.",
                 notice.by
             ),
             notes: Vec::new(),
@@ -942,7 +942,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for alarm in standings.alarms {
         blocks.push(Block {
             mark: Mark::Fail,
-            text: "A node tried to pause this node, which rad carry ignores. Report the node that tried."
+            text: "A node tried to pause the Radicle CLI's node, which rad carry ignores. Report the node that tried."
                 .to_owned(),
             notes: Vec::new(),
             commands: vec![carry_command(unit, &format!("report {}", alarm.by))],
@@ -951,7 +951,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     if !standings.queued.is_empty() {
         blocks.push(Block {
             mark: Mark::Neutral,
-            text: "Queued to run when your node starts, before rad carry pushes anything."
+            text: "Queued to run when the Radicle CLI's node starts, before rad carry pushes anything."
                 .to_owned(),
             notes: standings.queued.to_vec(),
             commands: Vec::new(),

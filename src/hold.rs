@@ -327,7 +327,7 @@ fn signed_blob(
         repo,
         tree,
         raw::ObjectType::Tree,
-        Some("its tree is not held here"),
+        Some("its tree is not in storage here"),
     )?;
     // The one tree a node writes: the regular blob the ref names, and nothing else
     let entry = format!("100644 {blob}\0");
@@ -342,7 +342,7 @@ fn signed_blob(
         repo,
         id,
         raw::ObjectType::Blob,
-        Some("its blob is not held here"),
+        Some("its blob is not in storage here"),
     )?;
     Ok((tree.into(), body))
 }

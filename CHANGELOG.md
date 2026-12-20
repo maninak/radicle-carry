@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Messages say "the Radicle CLI's node" wherever "this node" or "your node" could mean a carrier, and name the node a report, a pause or a set-aside merge is about.
+- `rad carry` says it won't copy a change where it said the change stays held, and that you revoke a reported node's access to a private repository.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

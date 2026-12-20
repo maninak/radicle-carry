@@ -612,7 +612,7 @@ impl Service {
             Err(err) => {
                 self.log_once(
                     Level::Error,
-                    format!("Couldn't read your carriers ({err}), so a repository no seed of which is known counts as unread"),
+                    format!("Couldn't read your carriers ({err}), so a repository no other node is known to seed counts as unread"),
                 );
                 Carriers::Some
             }
@@ -667,7 +667,7 @@ impl Service {
             self.log_once(
                 Level::Info,
                 if dropped.is_empty() {
-                    format!("{rid}: no seed has it and no other node wrote to it, so it holds no stop request")
+                    format!("{rid}: no other node seeds it or wrote to it, so it has no stop request")
                 } else {
                     format!(
                         "{rid}: {}, and no carrier is added, so no stop request in it can pause a node",
@@ -770,7 +770,7 @@ impl Service {
                     &self.dir,
                     Level::Error,
                     &format!(
-                        "The report of node {} reached no other node, as you are a delegate of no repository this node seeds. Report it on each of your other nodes too",
+                        "The report of node {} reached no other node, as you are a delegate of no repository the Radicle CLI's node seeds. Report it on each of your other nodes too",
                         pending.nid
                     ),
                 );
@@ -820,7 +820,7 @@ impl Service {
             self.log_once(
                 Level::Error,
                 format!(
-                    "{rid}: node {by} published a stop request naming this node, which rad carry ignores. Report the node that tried: `{}`",
+                    "{rid}: node {by} published a stop request naming the Radicle CLI's node, which rad carry ignores. Report the node that tried: `{}`",
                     view::carry_command(self.unit, &format!("report {by}"))
                 ),
             );
@@ -833,14 +833,14 @@ impl Service {
             }));
         for notice in &read.notices {
             let act = match notice.act.as_deref() {
-                Some("writer") => "make itself the writing node",
-                Some("new-key") => "move you to a new identity",
+                Some("writer") => "become your writing node",
+                Some("new-key") => "replace your identity with a new one",
                 _ => "take over",
             };
             self.log_once(
                 Level::Error,
                 format!(
-                    "{rid}: node {} announced it will {act} in a day. If you did not ask for this, report it: `{}`",
+                    "{rid}: node {} published a notice that it will {act} in a day. If you did not ask for this, report that node: `{}`",
                     notice.by,
                     view::carry_command(self.unit, &format!("report {}", notice.by))
                 ),
@@ -897,7 +897,7 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing it signed is pushed until you add it again (`{}`) or report it (`{}`)",
+                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed until you add it again (`{}`) or report it (`{}`)",
                     view::carry_command(self.unit, &format!("add {nid}")),
                     view::carry_command(self.unit, &format!("report {nid}")),
                 ),
@@ -967,7 +967,7 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing it signed is pushed until you add it again (`{}`) or report it (`{}`)",
+                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed until you add it again (`{}`) or report it (`{}`)",
                     view::carry_command(self.unit, &format!("add {nid}")),
                     view::carry_command(self.unit, &format!("report {nid}")),
                 ),
@@ -1015,7 +1015,7 @@ impl Service {
                     &self.dir,
                     Level::Error,
                     &format!(
-                        "Dropped a queued {:?} of this node's own Node ID, which rad carry never acts on",
+                        "Dropped a queued {:?} of the Node ID of the Radicle CLI's node, which rad carry never acts on",
                         pending.act
                     ),
                 );
@@ -1422,7 +1422,7 @@ impl Service {
                         held.push(copy::Held {
                             subject,
                             why: format!(
-                                "it holds a merge of yours that rad carry will not push, so nothing later on this patch will be copied. See {}",
+                                "it has a merge of yours that rad carry will not push, so nothing later on this patch will be copied. See {}",
                                 copy::HOLDS
                             ),
                         });
@@ -1577,7 +1577,7 @@ impl Service {
                     asked, last_error, ..
                 }) => (
                     Fetch::NoNode,
-                    Some(last_error.unwrap_or_else(|| format!("{asked} connected seeds"))),
+                    Some(last_error.unwrap_or_else(|| format!("{asked} connected nodes seed it"))),
                 ),
                 Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
             };
@@ -2178,7 +2178,7 @@ pub fn read_repo_stops(profile: &Profile, rid: RepoId) -> Result<hold::Read, Str
 pub fn unreadable(profile: &Profile, rid: RepoId, err: &str) -> String {
     let path = profile.storage.path().join(rid.canonical());
     format!(
-        "{err}. If storage holds it broken, stop your node, move {} out of storage and start the node again",
+        "{err}. If the repository is broken in storage, stop your node, move {} out of storage and start the node again",
         path.display()
     )
 }
@@ -2204,10 +2204,10 @@ fn stored_requests(
 /// refused it.
 pub fn no_seed_has(dropped: &[NodeId]) -> String {
     if dropped.is_empty() {
-        return "no seed has it".to_owned();
+        return "no other node seeds it".to_owned();
     }
     format!(
-        "no seed has it now, as {} turned the fetch away, which a seed does for a repository it no longer keeps",
+        "no other node seeds it now, as {} turned the fetch away, which a node does for a repository it no longer seeds",
         names(dropped)
     )
 }
@@ -2217,12 +2217,12 @@ pub fn no_seed_has(dropped: &[NodeId]) -> String {
 /// refused it.
 pub fn no_seed_known(unit: Unit, rid: RepoId, dropped: &[NodeId]) -> String {
     let none = if dropped.is_empty() {
-        "no seed of it is known".to_owned()
+        "no other node is known to seed it".to_owned()
     } else {
         no_seed_has(dropped)
     };
     format!(
-        "{none}, so a stop request on a seed this node never heard of cannot be read. If it is on a seed, fetch it with `{}`. If it is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
+        "{none}, so a stop request on a node the Radicle CLI's node does not know cannot be read. If another node seeds this repository, fetch it with `{}`. If this repository is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
         view::rad_command(unit, &format!("sync --fetch --seed <NID> {rid}")),
         view::rad_command(unit, &format!("unseed {rid}")),
         view::rad_command(unit, &format!("seed {rid}")),
@@ -2242,7 +2242,7 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         ),
     };
     let way_out = format!(
-        "Your node will connect to its preferred seeds again by itself, and this will clear once each answers. A seed that turns every fetch away, as one that no longer keeps this repository does, will stop counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
+        "Your node will connect to its preferred seeds again by itself, and this will clear once each answers. A preferred seed that turns every fetch away, as one that no longer seeds this repository does, will stop counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
         preferred_config(unit)
     );
     format!(
@@ -2344,12 +2344,13 @@ fn swept(
             Err((no_seed_known(unit, rid, &dropped), Vec::new()))
         }
         Ok(Fetched::NoNode { asked: 0, .. }) => {
-            Err(("no connected seed has it".to_owned(), Vec::new()))
+            Err(("no connected node seeds it".to_owned(), Vec::new()))
         }
         Ok(Fetched::NoNode {
             asked, last_error, ..
         }) => Err((
-            last_error.unwrap_or_else(|| format!("{asked} connected seeds did not answer")),
+            last_error
+                .unwrap_or_else(|| format!("{asked} connected nodes that seed it did not answer")),
             Vec::new(),
         )),
         Err(err) => Err((err, Vec::new())),
@@ -2802,12 +2803,12 @@ fn up_to_date(
             state: State::Waiting,
             level: Level::Error,
             message: format!(
-                "{name}: the {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node will sign the branch as it is."
+                "{name}: the {branch} branch has it, but your signed refs do not, so it was never announced. The next Radicle write on the Radicle CLI's node will sign the branch as it is."
             ),
             said: said(
                 name,
                 &format!(
-                    "The {branch} branch holds it, but your signed refs do not, so it was never announced. The next Radicle write on this node will sign the branch as it is"
+                    "The {branch} branch has it, but your signed refs do not, so it was never announced. The next Radicle write on the Radicle CLI's node will sign the branch as it is"
                 ),
                 None,
             ),
@@ -2883,12 +2884,14 @@ impl Outcome {
     /// merging again pushes.
     fn set_aside(name: &Name, about: &WaitAbout) -> Self {
         let node = about.node_text();
-        let detail = format!("Merged on {node} before you added it again, so it is not pushed");
+        let detail = format!(
+            "Merged on {node} before you added that node again, so this merge is not pushed"
+        );
         Self {
             state: State::Refused,
             level: Level::Info,
             message: format!(
-                "{name}: won't be pushed (set-aside), merged on {node} before you added it again"
+                "{name}: won't be pushed (set-aside), merged on {node} before you added that node again"
             ),
             said: said(name, &detail, None),
             error: None,
@@ -3198,7 +3201,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
     match wait {
         Wait::ScopeFollowed => said(
             name,
-            "Your node seeds this repository with scope followed, so it may not see the patch author's newest revision",
+            "The Radicle CLI's node seeds this repository with scope followed, so it may not see the patch author's newest revision",
             Some(&view::rad_command(unit, &format!("seed {rid} --scope all"))),
         ),
         Wait::NoFetch => said(name, "The repository has not been fetched yet", None),
@@ -3275,7 +3278,7 @@ fn pushed_message(name: &Name) -> String {
 fn wait_message(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> String {
     match wait {
         Wait::ScopeFollowed => format!(
-            "This node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `{}` to let rad carry push merges here.",
+            "The Radicle CLI's node seeds {rid} with scope followed, so it may not see the patch author's newest revision. Run `{}` to let rad carry push merges here.",
             view::rad_command(name.unit, &format!("seed {rid} --scope all"))
         ),
         Wait::NoFetch => "waiting for a fetch".to_owned(),

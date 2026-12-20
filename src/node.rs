@@ -120,7 +120,7 @@ const REFUSAL_GAP: Duration = Duration::from_secs(30 * 60);
 
 /// What `status` and `log` say of a seed that turned the fetch away but does not count yet.
 const TURNED_AWAY: &str =
-    "it turned the fetch away, as a seed does for a repository it no longer keeps";
+    "it turned the fetch away, as a node does for a repository it no longer seeds";
 
 /// When each seed began turning away every fetch of each repo and when it last did, kept by a
 /// caller that fetches again. Any other answer from that seed forgets it.
@@ -263,7 +263,7 @@ pub fn fetched(
             .filter_map(|(nid, answer)| match answer {
                 Answer::Failed(why) => Some(format!("{nid}: {why}")),
                 Answer::Refused => Some(format!(
-                    "{nid}: it turns every fetch away, as a seed does for a repository it no longer keeps"
+                    "{nid}: it turns every fetch away, as a node does for a repository it no longer seeds"
                 )),
                 Answer::Fetched => None,
             })
@@ -395,7 +395,7 @@ mod tests {
             Fetched::NoNode {
                 asked: 2,
                 last_error: Some(format!(
-                    "{}: it turns every fetch away, as a seed does for a repository it no longer keeps",
+                    "{}: it turns every fetch away, as a node does for a repository it no longer seeds",
                     nid(5)
                 ))
             }

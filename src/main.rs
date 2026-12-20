@@ -42,9 +42,9 @@ use crate::term::Style;
     about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.",
     long_about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.\n\n\
                   A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, \
-                  but it does not move your default branch. Only a node that holds your full repository and is online can push it. \
-                  rad carry runs beside the Radicle CLI's node, sees a change a carrier signed when \
-                  the node fetches it, checks it, and pushes it with `git push rad`. It pushes patch merges \
+                  but it does not move your default branch. Only a node that has your full repository and is online can push it. \
+                  rad carry runs beside the Radicle CLI's node, sees a change a carrier signed once \
+                  that node has fetched it, checks it, and pushes it with `git push rad`. It pushes patch merges \
                   to your default branch, and copies the issue and patch changes a carrier signed into your namespace.",
     after_long_help = credits::help_footer()
 )]
@@ -68,7 +68,7 @@ enum Command {
         /// The carrier node's Node ID
         nid: NodeId,
     },
-    /// Report a node stolen: rad carry pushes nothing it signed, before or after, blocks it, and tells your other nodes. Works with your node stopped, and cannot be undone
+    /// Report a node stolen: rad carry pushes nothing it signed, before or after, blocks it, and tells your other nodes. Works with the Radicle CLI's node stopped, and cannot be undone
     Report {
         /// The node's Node ID, or the name it was added with
         node: String,
@@ -394,7 +394,7 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
                 "{} {}",
                 style.warn_mark(),
                 style.bold(
-                    "rad carry is installed, but it cannot start until it can reach your Radicle CLI's private key. Start an ssh-agent that holds that key, or run:"
+                    "rad carry is installed, but it cannot start until it can reach your Radicle CLI's private key. Start an ssh-agent that has that key, or run:"
                 )
             );
             println!("    {}", style.command("rad auth"));
@@ -594,7 +594,7 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     let Some(mut node) = node::running(profile) else {
         return Err(Failure::Refused(
             Refusal::new(format!(
-                "Your node is not running, so rad carry cannot fetch what {shown} signed before taking it back. Start it and run this again"
+                "rad carry can't fetch what {shown} signed, and so won't add {shown} again yet, because the Radicle CLI's node is not running. Start it and run this again"
             ))
             .run(view::node_fix(service::unit_from_env())),
         ));
@@ -606,7 +606,7 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
             Ok(false) => continue,
             Err(reason) => {
                 return Err(Failure::Refused(Refusal::new(format!(
-                    "Couldn't read {rid} ({}), so rad carry won't take {shown} back yet: a merge it signed in the meantime could be in it",
+                    "Couldn't read {rid} ({}), so rad carry won't add {shown} again yet: a merge {shown} signed in the meantime could be in that repository",
                     run::unreadable(profile, rid, &reason)
                 ))));
             }
@@ -623,7 +623,7 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
             // That Merge may sit only at a preferred seed, which no plain fetch reaches
             Ok(node::Fetched::Missed { seeds }) => {
                 return Err(Failure::Refused(Refusal::new(format!(
-                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't take it back yet. Run this again once {} answers. A seed that turns the fetch away does not count as answering here, so if one no longer keeps this repository, take it out of preferredSeeds in {} for now. That drops it as a preferred seed in every repository, for rad carry, `git push rad` and `rad sync` and for your node once it restarts, so put it back once this is done",
+                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't add {shown} again yet. Run this again once {} answers. A preferred seed that turns the fetch away does not count as answering here, so if one no longer seeds this repository, take it out of preferredSeeds in {} for now. That drops it as a preferred seed in every repository, for rad carry, `git push rad` and `rad sync` and for your node once it restarts, so put it back once this is done",
                     if seeds.len() == 1 {
                         "seed was"
                     } else {
@@ -640,16 +640,16 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
                 (run::no_seed_known(unit, rid, &dropped), None)
             }
             Ok(node::Fetched::NoNode { asked: 0, .. }) => {
-                ("no connected seed has it".to_owned(), fetch())
+                ("no connected node seeds it".to_owned(), fetch())
             }
             Ok(node::Fetched::NoNode { last_error, .. }) => (
-                last_error.unwrap_or_else(|| "no seed answered".to_owned()),
+                last_error.unwrap_or_else(|| "no node that seeds it answered".to_owned()),
                 fetch(),
             ),
             Err(error) => (error.to_string(), fetch()),
         };
         let refusal = Refusal::new(format!(
-            "Couldn't fetch {rid} ({reason}), so rad carry won't take {shown} back yet: a merge it signed in the meantime could arrive later and be pushed. Fetch it and run this again"
+            "Couldn't fetch {rid} ({reason}), so rad carry won't add {shown} again yet: a merge {shown} signed in the meantime could arrive later and be pushed. Fetch the repository and run this again"
         ));
         return Err(Failure::Refused(match fix {
             Some(command) => refusal.run(command),
@@ -725,14 +725,14 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let style = Style::for_stdout_from_env();
     if nid == *profile.id() {
         return Err(refused(
-            "That is this node's own NID, which rad carry never adds",
+            "That is the Node ID of the Radicle CLI's node, which rad carry never adds",
         ));
     }
     let (_lock, after_push) = take_lock(&dir)?;
     let mut config = config::load(&dir).context("reading your carriers")?;
     if let Some(reported) = config.reported(&nid) {
         return Err(refused(format!(
-            "{} was reported stolen, and a report is final. Reset that node and list its new Node ID",
+            "{} was reported stolen, and a report is final. Reset that node and add its new Node ID",
             state::printable(&reported.name)
         )));
     }
@@ -778,7 +778,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         let Some(running) = node::running(&profile) else {
             return Err(Failure::Refused(
                 Refusal::new(format!(
-                    "Your node is not running, so rad carry cannot follow {}. Start it and run this again",
+                    "rad carry can't follow {}, because the Radicle CLI's node is not running. Start it and run this again",
                     state::printable(&name)
                 ))
                 .run(view::node_fix(service::unit_from_env())),
@@ -791,7 +791,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         {
             return Err(Failure::Refused(
                 Refusal::new(format!(
-                    "This node blocks {nid}, so rad carry won't add it. If this carrier node is yours, unblock it first"
+                    "The Radicle CLI's node blocks {nid}, so rad carry won't add it. If that carrier is yours, unblock it first"
                 ))
                 .run(view::rad_command(
                     service::unit_from_env(),
@@ -870,7 +870,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "Followed {nid} so your node will fetch what it signs."
+                "Followed {nid} so the Radicle CLI's node will fetch what {shown} signs."
             ))
         );
     }
@@ -878,7 +878,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         println!(
             "  {}",
             style.dim(&format!(
-                "Set aside {} it merged before now, so rad carry will never push {}:",
+                "Set aside {} {shown} made before now, so rad carry will never push {}:",
                 plural(
                     set_aside.len(),
                     "a merge",
@@ -934,7 +934,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     let mut config = config::load(&dir).context("reading your carriers")?;
     let Some(carrier) = config.carrier(&nid).cloned() else {
         return Err(Failure::Refused(
-            Refusal::new(format!("No carrier with the node ID {nid} is added"))
+            Refusal::new(format!("No carrier with the Node ID {nid} is added"))
                 .run(view::carry_command(service::unit_from_env(), "list")),
         ));
     };
@@ -962,7 +962,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     let style = Style::for_stdout_from_env();
     let shown = state::printable(&carrier.name);
     println!(
-        "{} {} rad carry no longer pushes merges from its node.",
+        "{} {} rad carry no longer pushes merges made on that node.",
         style.ok_mark(),
         style.bold(&format!("Removed {shown}."))
     );
@@ -993,7 +993,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
                     "{} {}",
                     style.dot_mark(),
                     style.bold(
-                        "Queued to run when your node starts, before rad carry pushes anything."
+                        "Queued to run when the Radicle CLI's node starts, before rad carry pushes anything."
                     )
                 );
                 println!("  {}", style.dim(&format!("Unfollow {nid} ({why}).")));
@@ -1015,9 +1015,10 @@ fn unfollow_now(nid: &NodeId) -> Result<String, String> {
         .map(|found| found.policy);
     match policy {
         Some(Policy::Block) => Ok("It stays blocked, as you set.".to_owned()),
-        None => Ok("Your node does not follow it.".to_owned()),
+        None => Ok("The Radicle CLI's node does not follow it.".to_owned()),
         Some(Policy::Allow) => {
-            let mut node = node::running(&profile).ok_or("your node is not running")?;
+            let mut node =
+                node::running(&profile).ok_or("the Radicle CLI's node is not running")?;
             node.unfollow(*nid).map_err(|err| err.to_string())?;
             Ok(format!(
                 "Unfollowed {nid}, as rad carry followed it at `add`."
@@ -1133,7 +1134,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         && nid == *profile.id()
     {
         return Err(refused(
-            "That is this node's own Node ID, which rad carry never reports",
+            "That is the Node ID of the Radicle CLI's node, which rad carry never reports",
         ));
     }
     confirm_report(&name, &nid, confirm)?;
@@ -1205,7 +1206,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     &format!("The report of node {nid} stays queued: {reason}"),
                 );
                 queued.push(format!(
-                    "Publish the report wherever else you are a delegate, once rad carry can read every repository this node seeds ({reason})."
+                    "Publish the report wherever else you are a delegate, once rad carry can read every repository the Radicle CLI's node seeds ({reason})."
                 ));
             }
             is_unlisted = !unknown.is_empty();
@@ -1311,7 +1312,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         println!(
             "{} {}",
             style.warn_mark(),
-            style.bold(&format!("Reported {shown} stolen here. You are a delegate of no repository this node seeds, so the report reached no other node. Report it on each of your other nodes too."))
+            style.bold(&format!("Reported {shown} stolen here. You are a delegate of no repository the Radicle CLI's node seeds, so the report reached no other node. Report {shown} on each of your other nodes too."))
         );
     } else {
         println!(
@@ -1332,7 +1333,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             style.bold(if is_unlisted {
                 "Queued:"
             } else {
-                "Queued to run when your node starts, before rad carry pushes anything."
+                "Queued to run when the Radicle CLI's node starts, before rad carry pushes anything."
             })
         );
         for line in &queued {
@@ -1375,7 +1376,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             }
             println!(
                 "  {}",
-                style.dim(&format!("A change to one of these from the Radicle CLI would publish them as yours. rad carry holds them back and `rad carry status` lists them. See {}", copy::HOLDS))
+                style.dim(&format!("A change to one of these from the Radicle CLI would publish them as yours. rad carry does not copy them, and `rad carry status` lists them. See {}", copy::HOLDS))
             );
         }
     }
@@ -1492,7 +1493,7 @@ fn print_allowing(style: Style, nid: &NodeId, shown: &str) -> bool {
         println!(
             "  {}",
             style.dim(&format!(
-                "Run each command to stop it reading that repository. Only a delegate can{others}."
+                "Run each command to revoke its access to that repository. Only a delegate can{others}."
             ))
         );
     }
@@ -1542,7 +1543,7 @@ fn disallow_command(unit: service::Unit, rid: RepoId, nid: &NodeId) -> String {
         view::rad_command(
             unit,
             &format!(
-                "id update --repo {rid} --disallow {} --title \"Stop node {} reading this repo\"",
+                "id update --repo {rid} --disallow {} --title \"Revoke the access of node {} to this repo\"",
                 radicle::identity::Did::from(*nid),
                 short(nid)
             )
@@ -1830,7 +1831,7 @@ fn status() -> Result<ExitCode, Failure> {
                     .is_some_and(|reported| !reported.published.is_empty()) =>
             {
                 format!(
-                    "Publish the report of {} in any other repository where you are a delegate, once rad carry can read every repository this node seeds.",
+                    "Publish the report of {} in any other repository where you are a delegate, once rad carry can read every repository the Radicle CLI's node seeds.",
                     pending.nid
                 )
             }

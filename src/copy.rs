@@ -381,7 +381,7 @@ fn rewrites_your_work_its_node_did_not_make(
                 (
                     match rewrite {
                         Rewrite::Redact => format!(
-                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. It stays held, since a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {HOLDS}"
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {HOLDS}"
                         ),
                         Rewrite::Title => {
                             let title = match kind {
@@ -389,15 +389,15 @@ fn rewrites_your_work_its_node_did_not_make(
                                 Kind::Patch => "title or target branch",
                             };
                             format!(
-                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                             )
                         }
                         // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. It stays held, since a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                         ),
                     },
                     true,
@@ -688,7 +688,7 @@ pub fn published(
         .into_iter()
         .map(|(patch, name)| Unchosen {
             patch,
-            what: format!("your ref of it, which this node cannot read ({name})"),
+            what: format!("your ref of it, which the Radicle CLI's node cannot read ({name})"),
             publishes: Publishes::Unknown,
             next: None,
         })
@@ -703,7 +703,9 @@ pub fn published(
         if let Err(unreadable) = repo.load(tip) {
             found.push(Unchosen {
                 patch,
-                what: format!("your ref of it, whose tip this node cannot read ({unreadable})"),
+                what: format!(
+                    "your ref of it, whose tip the Radicle CLI's node cannot read ({unreadable})"
+                ),
                 publishes: Publishes::Unknown,
                 next: None,
             });
@@ -716,7 +718,9 @@ pub fn published(
             Err(err) => {
                 found.push(Unchosen {
                     patch,
-                    what: format!("another node's ref of it, which this node cannot read ({err})"),
+                    what: format!(
+                        "another node's ref of it, which the Radicle CLI's node cannot read ({err})"
+                    ),
                     publishes: Publishes::Unknown,
                     next: None,
                 });
@@ -818,11 +822,11 @@ fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid)
         patch::TYPENAME.as_str()
     );
     let Ok(references) = repo.backend.references_glob(&glob) else {
-        return unknown("refs this node cannot list".to_owned());
+        return unknown("refs the Radicle CLI's node cannot list".to_owned());
     };
     for reference in references {
         let Ok(reference) = reference else {
-            return unknown("a ref this node cannot read".to_owned());
+            return unknown("a ref the Radicle CLI's node cannot read".to_owned());
         };
         let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
         let Some(tip) = reference
@@ -831,7 +835,7 @@ fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid)
             .and_then(|reference| reference.target())
             .map(Oid::from)
         else {
-            return unknown(format!("a ref this node cannot read ({name})"));
+            return unknown(format!("a ref the Radicle CLI's node cannot read ({name})"));
         };
         if name == own_ref {
             own = Some(tip);
@@ -864,10 +868,12 @@ fn unchosen_change(
 ) -> Option<Found> {
     let id = short(change);
     let unknown = |what: String| {
-        Some((what, Publishes::Unknown, Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned())))
+        Some((what, Publishes::Unknown, Some("The wait lasts as long as the Radicle CLI's node stores that change, which the peer that published it decides".to_owned())))
     };
     let Ok(entry) = repo.load(change) else {
-        return unknown(format!("a change this node cannot read ({id})"));
+        return unknown(format!(
+            "a change the Radicle CLI's node cannot read ({id})"
+        ));
     };
     if entry.type_name() != &*patch::TYPENAME {
         return unknown(format!("a change of another kind of object ({id})"));
@@ -890,7 +896,7 @@ fn unchosen_change(
                 Standing::Live => return None,
                 Standing::Reported => (
                     format!("{name}, which you reported"),
-                    Some("The wait lasts as long as this node stores that change".to_owned()),
+                    Some("The wait lasts as long as the Radicle CLI's node stores that change".to_owned()),
                 ),
                 Standing::Held => (format!("{name}, which is paused"), add_back),
                 Standing::Forgotten => (format!("{name}, which you removed"), add_back),
@@ -901,12 +907,12 @@ fn unchosen_change(
             "a node whose stamp has a newer format".to_owned(),
             Some("Updating rad carry would let it read that stamp".to_owned()),
         ),
-        Ok(stamp::Read::Unstamped) => ("no named node".to_owned(), Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned())),
+        Ok(stamp::Read::Unstamped) => ("no named node".to_owned(), Some("The wait lasts as long as the Radicle CLI's node stores that change, which the peer that published it decides".to_owned())),
         Ok(stamp::Read::Bad { reason, .. }) => {
-            (format!("a node whose stamp is bad ({reason})"), Some("The wait lasts as long as this node stores that change, which the peer that published it decides".to_owned()))
+            (format!("a node whose stamp is bad ({reason})"), Some("The wait lasts as long as the Radicle CLI's node stores that change, which the peer that published it decides".to_owned()))
         }
         Err(err) => (
-            format!("a node stamp this node cannot read yet ({err})"),
+            format!("a node stamp the Radicle CLI's node cannot read yet ({err})"),
             None,
         ),
     };
@@ -1022,7 +1028,7 @@ fn plan(
                 live.insert(*tip, nid);
             }
             Ok(nid) => skipped.push(format!(
-                "{} is not copied yet: node {nid} stamped it, and that node's own namespace does not hold it here",
+                "{} is not copied yet: node {nid} stamped it, and that node's own namespace does not have it here",
                 what(*tip)
             )),
             Err(why) => skipped.push(format!("{} is not copied: {why}", what(*tip))),
@@ -1074,7 +1080,7 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} has the same signed content as your change {twin} under other parents. It stays held, since a change to this {noun} from the Radicle CLI would take it in as yours. See {HOLDS}"
+                "the change {change} has the same signed content as your change {twin} under other parents. rad carry does not copy the repeat, and a change to this {noun} from the Radicle CLI would take it in as yours. See {HOLDS}"
             );
             held.push(Held {
                 subject: subject.clone(),
@@ -1097,7 +1103,7 @@ fn plan(
             if !unpushed.iter().any(|(patch, _)| *patch == object) {
                 unpushed.push((object, subject.clone()));
             }
-            Some("it holds a Merge of yours your default branch does not hold, so it waits until rad carry pushes that merge".to_owned())
+            Some("it has a Merge of yours that your default branch lacks, so it waits until rad carry pushes that merge".to_owned())
         } else {
             None
         };
@@ -1139,7 +1145,7 @@ fn plan(
                     );
                     (
                         format!(
-                            "your namespace holds a merge of yours that {name} has not synced yet. It will be copied with {name}'s next change to it after {name} syncs"
+                            "your namespace has a merge of yours that {name} has not synced yet. It will be copied with {name}'s next change to it after {name} syncs"
                         ),
                         false,
                     )
@@ -1333,7 +1339,7 @@ pub fn signed_in(
 /// the user to make one, as no check could name each change it would take in.
 fn diverged_why(kind: Kind) -> String {
     format!(
-        "its histories from your nodes have diverged. It stays held, since a change to this {} from the Radicle CLI would take in every side as yours. See {HOLDS}",
+        "its histories from your nodes have diverged. rad carry does not copy it while they stay diverged, and a change to this {} from the Radicle CLI would take in every side as yours. See {HOLDS}",
         kind.noun()
     )
 }
@@ -1852,7 +1858,7 @@ mod tests {
         assert_eq!(
             whys,
             [
-                "its histories from your nodes have diverged. It stays held, since a change to this issue from the Radicle CLI would take in every side as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
+                "its histories from your nodes have diverged. rad carry does not copy it while they stay diverged, and a change to this issue from the Radicle CLI would take in every side as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
             ]
         );
     }
@@ -1894,7 +1900,7 @@ mod tests {
         assert_eq!(
             whys,
             [
-                "its histories from your nodes have diverged. It stays held, since a change to this issue from the Radicle CLI would take in every side as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
+                "its histories from your nodes have diverged. rad carry does not copy it while they stay diverged, and a change to this issue from the Radicle CLI would take in every side as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
             ]
         );
     }
@@ -1941,7 +1947,7 @@ mod tests {
             whys,
             [
                 format!(
-                    "the change {redaction} from phone deletes the comment, revision or review {laptop}, which phone did not make. It stays held, since a change to this issue from the Radicle CLI would take the deletion in as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
+                    "the change {redaction} from phone deletes the comment, revision or review {laptop}, which phone did not make. rad carry does not copy that change, and a change to this issue from the Radicle CLI would take the deletion in as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
                 ),
                 "tablet, which you reported, signed changes to it as you that your namespace lacks. A change to this issue from the Radicle CLI would publish them as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues".to_owned(),
             ]
@@ -2404,9 +2410,7 @@ mod tests {
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
         assert!(
-            read.skipped
-                .iter()
-                .any(|line| line.contains("holds a Merge")),
+            read.skipped.iter().any(|line| line.contains("has a Merge")),
             "{:?}",
             read.skipped
         );
@@ -2682,7 +2686,10 @@ mod tests {
                     short(comment)
                 ),
                 publishes: Publishes::Yours,
-                next: Some("The wait lasts as long as this node stores that change".to_owned()),
+                next: Some(
+                    "The wait lasts as long as the Radicle CLI's node stores that change"
+                        .to_owned()
+                ),
             }]
         );
         assert_eq!(

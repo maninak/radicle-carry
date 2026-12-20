@@ -578,7 +578,7 @@ fn is_author_new(
         Ok(read) => read,
         Err(err) => {
             notes.push(format!(
-                "cannot list the patches to tell whether {author} had one merged, so a merge of theirs needs a second node: {err}"
+                "cannot list the patches to tell whether {author} had one merged, so a merge of a patch by that author needs a second node: {err}"
             ));
             return true;
         }
@@ -591,7 +591,7 @@ fn is_author_new(
     }
     if let Some((id, err)) = unreadable {
         notes.push(format!(
-            "cannot read patch {id}, so whether {author} had a patch merged is unknown and a merge of theirs needs a second node: {err}"
+            "cannot read patch {id}, so whether {author} had a patch merged is unknown and a merge of a patch by that author needs a second node: {err}"
         ));
     }
     true

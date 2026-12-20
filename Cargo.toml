@@ -86,8 +86,8 @@ rad-carry sees it arrive, checks that it is a fast-forward of the newest revisio
 from a carrier you added, in a repository the Radicle CLI's node seeds, and then pushes it with heartwood's \
 own `git push rad`, the last step before the merge reaches the network. It also copies the issue \
 and patch changes such a carrier signs, such as a comment written on your phone, into your \
-namespace, so a node that fetches only you sees them. It pushes and copies nothing while the node \
-is stopped.
+namespace, so a node that fetches only you sees them. It pushes and copies nothing while \
+the Radicle CLI's node is stopped.
 
 Installed on PATH as rad-carry, it is also reachable as `rad carry`. It needs `rad` and \
 git-remote-rad from the Radicle CLI on PATH."""

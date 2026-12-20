@@ -356,7 +356,7 @@ as laptop rad seed "$RID" --scope followed >/dev/null
 open_patch c
 main_c=$(laptop_main)
 carry_merge c
-wait_for 60 log_has "R1 of \"patch c\" in $RID from phone (node ${NID[phone]: -8}): This node seeds" \
+wait_for 60 log_has "R1 of \"patch c\" in $RID from phone (node ${NID[phone]: -8}): The Radicle CLI's node seeds" \
     || fail "C: no scope message in the log"
 [ "$(laptop_main)" = "$main_c" ] || fail "C: a merge was pushed in a scope-followed repo"
 # Status is written at the end of the pass, so it can trail the log line by a moment
@@ -616,7 +616,7 @@ out=$(as laptop "$CARRY" report phone --confirm phone) || code=$?
 [ "$code" = 3 ] || fail "R: report with the node down exited $code, not 3: $out"
 grep -qF "Patch ${Q_PATCH:0:7} \"patch q\"" <<<"$out" \
     || fail "R: report does not list patch q, where the phone signed a change as the user: $out"
-grep -qF "Queued to run when your node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
+grep -qF "Queued to run when the Radicle CLI's node starts" <<<"$out" || fail "R: report did not queue its acts: $out"
 start_node laptop
 check_isolation
 start_carry

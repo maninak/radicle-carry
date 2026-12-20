@@ -125,7 +125,7 @@ pkgs.testers.runNixOSTest {
     machine.fail("rad-carry-system report ${lostNid} < /dev/null")
     # Removed, so it is named by its Node ID's tail
     out = machine.succeed("rad-carry-system report ${lostNid} --confirm 'node ${lostTail}' 2>&1")
-    assert "Queued to run when your node starts" in out, out
+    assert "Queued to run when the Radicle CLI's node starts" in out, out
     config = json.loads(machine.succeed("cat /var/lib/radicle/carry/config.json"))
     assert [r["nid"] for r in config["reported"]] == ["${lostNid}"], config
     assert sorted(p["act"] for p in config["pending"]) == ["block", "publish"], config
