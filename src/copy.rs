@@ -381,7 +381,7 @@ fn rewrites_your_work_its_node_did_not_make(
                 (
                     match rewrite {
                         Rewrite::Redact => format!(
-                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {HOLDS}"
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {HOLDS}"
                         ),
                         Rewrite::Title => {
                             let title = match kind {
@@ -389,15 +389,15 @@ fn rewrites_your_work_its_node_did_not_make(
                                 Kind::Patch => "title or target branch",
                             };
                             format!(
-                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                             )
                         }
                         // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
                         ),
                     },
                     true,
@@ -561,9 +561,12 @@ pub fn merge_would_publish(
     // what storage evaluates to now
     let cache = profile
         .patches(repo)
-        .context("opening your node's patch cache")?;
+        .context("opening the patch cache of the Radicle CLI's node")?;
     let mut cached: BTreeMap<Oid, BTreeSet<Oid>> = BTreeMap::new();
-    for cached_patch in cache.list().context("reading your node's patch cache")? {
+    for cached_patch in cache
+        .list()
+        .context("reading the patch cache of the Radicle CLI's node")?
+    {
         // heartwood's push skips a patch its cache cannot load, so it merges nothing there
         let Ok((id, patch)) = cached_patch else {
             continue;
@@ -688,7 +691,7 @@ pub fn published(
         .into_iter()
         .map(|(patch, name)| Unchosen {
             patch,
-            what: format!("your ref of it, which the Radicle CLI's node cannot read ({name})"),
+            what: format!("your ref of it, which rad carry cannot read ({name})"),
             publishes: Publishes::Unknown,
             next: None,
         })
@@ -703,9 +706,7 @@ pub fn published(
         if let Err(unreadable) = repo.load(tip) {
             found.push(Unchosen {
                 patch,
-                what: format!(
-                    "your ref of it, whose tip the Radicle CLI's node cannot read ({unreadable})"
-                ),
+                what: format!("your ref of it, whose tip rad carry cannot read ({unreadable})"),
                 publishes: Publishes::Unknown,
                 next: None,
             });
@@ -718,9 +719,7 @@ pub fn published(
             Err(err) => {
                 found.push(Unchosen {
                     patch,
-                    what: format!(
-                        "another node's ref of it, which the Radicle CLI's node cannot read ({err})"
-                    ),
+                    what: format!("another node's ref of it, which rad carry cannot read ({err})"),
                     publishes: Publishes::Unknown,
                     next: None,
                 });
@@ -822,11 +821,11 @@ fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid)
         patch::TYPENAME.as_str()
     );
     let Ok(references) = repo.backend.references_glob(&glob) else {
-        return unknown("refs the Radicle CLI's node cannot list".to_owned());
+        return unknown("refs rad carry cannot list".to_owned());
     };
     for reference in references {
         let Ok(reference) = reference else {
-            return unknown("a ref the Radicle CLI's node cannot read".to_owned());
+            return unknown("a ref rad carry cannot read".to_owned());
         };
         let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
         let Some(tip) = reference
@@ -835,7 +834,7 @@ fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid)
             .and_then(|reference| reference.target())
             .map(Oid::from)
         else {
-            return unknown(format!("a ref the Radicle CLI's node cannot read ({name})"));
+            return unknown(format!("a ref rad carry cannot read ({name})"));
         };
         if name == own_ref {
             own = Some(tip);
@@ -871,9 +870,7 @@ fn unchosen_change(
         Some((what, Publishes::Unknown, Some("The wait lasts as long as the Radicle CLI's node stores that change, which the peer that published it decides".to_owned())))
     };
     let Ok(entry) = repo.load(change) else {
-        return unknown(format!(
-            "a change the Radicle CLI's node cannot read ({id})"
-        ));
+        return unknown(format!("a change rad carry cannot read ({id})"));
     };
     if entry.type_name() != &*patch::TYPENAME {
         return unknown(format!("a change of another kind of object ({id})"));
@@ -912,7 +909,7 @@ fn unchosen_change(
             (format!("a node whose stamp is bad ({reason})"), Some("The wait lasts as long as the Radicle CLI's node stores that change, which the peer that published it decides".to_owned()))
         }
         Err(err) => (
-            format!("a node stamp the Radicle CLI's node cannot read yet ({err})"),
+            format!("a node stamp rad carry cannot read yet ({err})"),
             None,
         ),
     };
@@ -1080,7 +1077,7 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} has the same signed content as your change {twin} under other parents. rad carry does not copy the repeat, and a change to this {noun} from the Radicle CLI would take it in as yours. See {HOLDS}"
+                "the change {change} has the same signed content as your change {twin} under other parents. rad carry does not copy the repeat or any change built on it, and a change to this {noun} from the Radicle CLI would take it in as yours. See {HOLDS}"
             );
             held.push(Held {
                 subject: subject.clone(),
@@ -1947,7 +1944,7 @@ mod tests {
             whys,
             [
                 format!(
-                    "the change {redaction} from phone deletes the comment, revision or review {laptop}, which phone did not make. rad carry does not copy that change, and a change to this issue from the Radicle CLI would take the deletion in as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
+                    "the change {redaction} from phone deletes the comment, revision or review {laptop}, which phone did not make. rad carry does not copy that change or any built on it, and a change to this issue from the Radicle CLI would take the deletion in as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues"
                 ),
                 "tablet, which you reported, signed changes to it as you that your namespace lacks. A change to this issue from the Radicle CLI would publish them as yours. See https://github.com/maninak/radicle-carry#comments-reviews-and-issues".to_owned(),
             ]

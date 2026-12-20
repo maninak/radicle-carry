@@ -514,18 +514,18 @@ fn push_section(
 fn node_block(input: &StatusInput<'_>, service: Service, is_one_block: bool, who: &str) -> Block {
     let text = match service {
         Service::Stopped { last_seen } if is_one_block => format!(
-            "Your node is stopped, so nothing is pushed. rad carry last ran {} and will start with it.",
+            "The Radicle CLI's node is stopped, so nothing is pushed. rad carry last ran {} and will start with it.",
             term::ago(last_seen, input.now)
         ),
-        Service::NeverRan if is_one_block => "Your node is stopped, so nothing is pushed. rad carry has not run yet and will start with it."
+        Service::NeverRan if is_one_block => "The Radicle CLI's node is stopped, so nothing is pushed. rad carry has not run yet and will start with it."
             .to_owned(),
         _ if is_one_block => {
-            "Your node is stopped, so nothing is pushed. rad carry will start with it.".to_owned()
+            "The Radicle CLI's node is stopped, so nothing is pushed. rad carry will start with it.".to_owned()
         }
         Service::Running => format!(
-            "Your node is stopped, so nothing is pushed. rad carry is running{who} and waits for it."
+            "The Radicle CLI's node is stopped, so nothing is pushed. rad carry is running{who} and waits for it."
         ),
-        _ => "Your node is stopped, so nothing is pushed.".to_owned(),
+        _ => "The Radicle CLI's node is stopped, so nothing is pushed.".to_owned(),
     };
     Block {
         mark: Mark::Fail,
@@ -677,7 +677,7 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
             step += 1;
             let command = node_fix(input.unit);
             lines.push(format!(
-                "  {} Start your node, so rad carry has a node to push through.",
+                "  {} Start the Radicle CLI's node, so rad carry has a node to push through.",
                 style.dim(&format!("{step}."))
             ));
             lines.push(format!("       {}", style.command(command)));
@@ -842,7 +842,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for paused in standings.paused {
         let name = state::printable(&paused.name);
         let mut notes = vec![format!(
-            "Node {} asked for the pause, read {}. Nothing {name} signed is pushed until you report {name} or add {name} again.",
+            "Node {} asked for the pause, read {}. Nothing {name} signed is pushed while {name} is paused. If {name} was taken, report it. If {name} is safe, add it again.",
             paused.by,
             term::ago(paused.seen, standings.now)
         )];
@@ -887,8 +887,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             ),
             (Some(_), 0) => (
                 Mark::Warn,
-                "Its report reached no other node. Report it on each of your other nodes too."
-                    .to_owned(),
+                format!("Its report reached no other node. Report {name} on each of your other nodes too."),
             ),
             (Some(_), reached) => (
                 Mark::Ok,
@@ -900,7 +899,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
         };
         blocks.push(Block {
             mark,
-            text: format!("Reported {name} stolen. rad carry pushes nothing it signed."),
+            text: format!("Reported {name} stolen. rad carry pushes nothing {name} signed."),
             notes: vec![reach],
             commands: Vec::new(),
         });
@@ -932,7 +931,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
         blocks.push(Block {
             mark: Mark::Fail,
             text: format!(
-                "Node {} published a notice that it will {act}. It can do so within a day of that notice. If you did not ask for this, report that node.",
+                "Node {} published a notice that it will {act} a day after the notice. If you did not ask for this, report that node.",
                 notice.by
             ),
             notes: Vec::new(),
@@ -1217,7 +1216,10 @@ mod tests {
         let report = status_of(&down);
         let text = report.lines.join("\n");
         assert!(report.needs_user, "{text}");
-        assert!(text.starts_with("✗ Your node is stopped"), "{text}");
+        assert!(
+            text.starts_with("✗ The Radicle CLI's node is stopped"),
+            "{text}"
+        );
         assert_eq!(
             text.matches("sudo systemctl start radicle-node").count(),
             1,
@@ -1275,7 +1277,9 @@ mod tests {
         );
         assert!(!text.contains("rad carry is not running"), "{text}");
         assert!(
-            text.starts_with("✗ Your node is stopped, so nothing is pushed. rad carry last ran"),
+            text.starts_with(
+                "✗ The Radicle CLI's node is stopped, so nothing is pushed. rad carry last ran"
+            ),
             "{text}"
         );
         // With no unit at all, installing is the fix

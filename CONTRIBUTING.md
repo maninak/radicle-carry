@@ -36,7 +36,7 @@ Every constraint states its reason. If you meet one whose reason no longer holds
 Anything a user reads, in the terminal, the README or the changelog, is written for someone who has never read the code:
 
 - Short sentences, one idea each, separated by full stops.
-- When a message points at something, say which thing. Write "the repository", "your node" or the path.
+- When a message points at something, say which thing. Write "the repository", "the Radicle CLI's node" or the path.
 - Avoid internal words such as signed refs, canonical refs or sigrefs. Prefer the words `rad` itself shows users.
 - Say whether the user must act, and how.
 - Keep every message true in every branch that prints it.

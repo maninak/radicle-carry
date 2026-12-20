@@ -382,7 +382,7 @@ wait_for 30 bash -c "grep -c 'Not writing: the Radicle CLI' '$ROOT/laptop/carry/
     || fail "D: no error line with the node stopped"
 sleep 5
 [ "$(laptop_main)" = "$main_d" ] || fail "D: main moved while the node was stopped"
-status_has "Your node is stopped" || fail "D: status does not say the node is not running"
+status_has "The Radicle CLI's node is stopped" || fail "D: status does not say the node is not running"
 start_node laptop
 check_isolation
 # A restarted node can take minutes to reconnect, as the seed resets its connection until the

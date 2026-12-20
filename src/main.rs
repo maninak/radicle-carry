@@ -68,7 +68,7 @@ enum Command {
         /// The carrier node's Node ID
         nid: NodeId,
     },
-    /// Report a node stolen: rad carry pushes nothing it signed, before or after, blocks it, and tells your other nodes. Works with the Radicle CLI's node stopped, and cannot be undone
+    /// Report a node stolen: rad carry pushes nothing that node signed, before or after, blocks it, and tells your other nodes. Works with the Radicle CLI's node stopped, and cannot be undone
     Report {
         /// The node's Node ID, or the name it was added with
         node: String,
@@ -361,12 +361,12 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
     let style = Style::for_stdout_from_env();
     let (how, later) = match installed.node_unit {
         service::NodeUnit::Running => (
-            "It starts and stops with your node.",
-            "Once it can, it will start and stop with your node.",
+            "It starts and stops with the Radicle CLI's node.",
+            "Once it can, it will start and stop with the Radicle CLI's node.",
         ),
         service::NodeUnit::EnabledStopped | service::NodeUnit::Absent => (
-            "It starts at login and waits while your node is stopped.",
-            "Once it can, it will start at login and wait while your node is stopped.",
+            "It starts at login and waits while the Radicle CLI's node is stopped.",
+            "Once it can, it will start at login and wait while the Radicle CLI's node is stopped.",
         ),
     };
     let is_agent_missing = installed.has_key_source == Some(false) && !is_key_plain;
@@ -413,13 +413,13 @@ fn print_installed(installed: &service::Installed, is_key_plain: bool) -> bool {
         service::NodeUnit::EnabledStopped => println!(
             "  {}",
             style.dim(
-                "radicle-node.service is enabled but not running, so rad carry is not tied to it. If radicle-node.service runs your node, install again while it runs."
+                "radicle-node.service is enabled but not running, so rad carry is not tied to it. If radicle-node.service runs the Radicle CLI's node, install again while it runs."
             )
         ),
         service::NodeUnit::Absent => println!(
             "  {}",
             style.dim(
-                "To start and stop it with your node, enable radicle-node.service and install again."
+                "To start and stop it with the Radicle CLI's node, enable radicle-node.service and install again."
             )
         ),
     }
@@ -623,7 +623,7 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
             // That Merge may sit only at a preferred seed, which no plain fetch reaches
             Ok(node::Fetched::Missed { seeds }) => {
                 return Err(Failure::Refused(Refusal::new(format!(
-                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't add {shown} again yet. Run this again once {} answers. A preferred seed that turns the fetch away does not count as answering here, so if one no longer seeds this repository, take it out of preferredSeeds in {} for now. That drops it as a preferred seed in every repository, for rad carry, `git push rad` and `rad sync` and for your node once it restarts, so put it back once this is done",
+                    "Your preferred {} for {rid} not read ({}), and a merge {shown} signed in the meantime may sit only there, so rad carry won't add {shown} again yet. Run this again once {} answers. A preferred seed that turns the fetch away does not count as answering here, so if one no longer seeds this repository, take it out of preferredSeeds in {} for now. That drops it as a preferred seed in every repository, for rad carry, `git push rad` and `rad sync` and for the Radicle CLI's node once it restarts, so put it back once this is done",
                     if seeds.len() == 1 {
                         "seed was"
                     } else {
@@ -1319,7 +1319,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             "{} {}",
             style.ok_mark(),
             style.bold(&format!(
-                "Reported {shown} stolen. rad carry will push nothing it signed, before or after today."
+                "Reported {shown} stolen. rad carry will push nothing {shown} signed, before or after today."
             ))
         );
     }

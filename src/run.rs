@@ -277,7 +277,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                     state::log(
                         &service.dir,
                         Level::Info,
-                        "Your node's event stream ended while the node runs, so rad carry subscribes again and reads every repository before pushing",
+                        "The event stream of the Radicle CLI's node ended while that node runs, so rad carry subscribes again and reads every repository before pushing",
                     );
                 } else {
                     service.is_node_running = false;
@@ -292,12 +292,13 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                         &service.dir,
                         Level::Error,
                         &format!(
-                            "Couldn't subscribe to your node's events, so nothing is pushed until it can ({error})"
+                            "Couldn't subscribe to the events of the Radicle CLI's node, so nothing is pushed until it can ({error})"
                         ),
                     );
                 }
-                service.stalled =
-                    Some(format!("couldn't subscribe to your node's events: {error}"));
+                service.stalled = Some(format!(
+                    "couldn't subscribe to the events of the Radicle CLI's node: {error}"
+                ));
                 service.write_status();
             }
             Ok(Message::Event(Event::RefsFetched { rid, updated, .. })) => {
@@ -578,10 +579,10 @@ impl Service {
             // again, and the timer does
             self.log_once(
                 Level::Error,
-                "Your node did not answer, so the stop requests will be read again shortly"
+                "The Radicle CLI's node did not answer, so the stop requests will be read again shortly"
                     .to_owned(),
             );
-            self.stalled = Some("your node did not answer".to_owned());
+            self.stalled = Some("the Radicle CLI's node did not answer".to_owned());
             self.sweep = Sweep::Reading;
             self.arm_sweep_retry();
             return;
@@ -667,7 +668,7 @@ impl Service {
             self.log_once(
                 Level::Info,
                 if dropped.is_empty() {
-                    format!("{rid}: no other node seeds it or wrote to it, so it has no stop request")
+                    format!("{rid}: no other node is known to seed it and none wrote to it, so it has no stop request")
                 } else {
                     format!(
                         "{rid}: {}, and no carrier is added, so no stop request in it can pause a node",
@@ -770,7 +771,7 @@ impl Service {
                     &self.dir,
                     Level::Error,
                     &format!(
-                        "The report of node {} reached no other node, as you are a delegate of no repository the Radicle CLI's node seeds. Report it on each of your other nodes too",
+                        "The report of node {} reached no other node, as you are a delegate of no repository the Radicle CLI's node seeds. Report that node on each of your other nodes too",
                         pending.nid
                     ),
                 );
@@ -840,7 +841,7 @@ impl Service {
             self.log_once(
                 Level::Error,
                 format!(
-                    "{rid}: node {} published a notice that it will {act} in a day. If you did not ask for this, report that node: `{}`",
+                    "{rid}: node {} published a notice that it will {act} a day after the notice. If you did not ask for this, report that node: `{}`",
                     notice.by,
                     view::carry_command(self.unit, &format!("report {}", notice.by))
                 ),
@@ -897,9 +898,9 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed until you add it again (`{}`) or report it (`{}`)",
-                    view::carry_command(self.unit, &format!("add {nid}")),
+                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
                     view::carry_command(self.unit, &format!("report {nid}")),
+                    view::carry_command(self.unit, &format!("add {nid}")),
                 ),
             );
         }
@@ -967,9 +968,9 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed until you add it again (`{}`) or report it (`{}`)",
-                    view::carry_command(self.unit, &format!("add {nid}")),
+                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
                     view::carry_command(self.unit, &format!("report {nid}")),
+                    view::carry_command(self.unit, &format!("add {nid}")),
                 ),
             );
         }
@@ -1015,7 +1016,7 @@ impl Service {
                     &self.dir,
                     Level::Error,
                     &format!(
-                        "Dropped a queued {:?} of the Node ID of the Radicle CLI's node, which rad carry never acts on",
+                        "Dropped a queued {:?} naming the Radicle CLI's node, which rad carry never acts on",
                         pending.act
                     ),
                 );
@@ -1573,11 +1574,9 @@ impl Service {
                 Ok(Fetched::Unpublished { dropped }) => {
                     (Fetch::NoNode, Some(no_seed_has(&dropped)))
                 }
-                Ok(Fetched::NoNode {
-                    asked, last_error, ..
-                }) => (
+                Ok(Fetched::NoNode { last_error, .. }) => (
                     Fetch::NoNode,
-                    Some(last_error.unwrap_or_else(|| format!("{asked} connected nodes seed it"))),
+                    Some(last_error.unwrap_or_else(|| "no connected node seeds it".to_owned())),
                 ),
                 Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
             };
@@ -1662,7 +1661,11 @@ impl Service {
             Ok(Seeding::NotSeeded) => {
                 return Outcome::wait(
                     format!("{name}: {rid} is no longer seeded"),
-                    said(name, "Your node no longer seeds this repository", None),
+                    said(
+                        name,
+                        "The Radicle CLI's node no longer seeds this repository",
+                        None,
+                    ),
                     None,
                     Retry::No,
                 );
@@ -2178,7 +2181,7 @@ pub fn read_repo_stops(profile: &Profile, rid: RepoId) -> Result<hold::Read, Str
 pub fn unreadable(profile: &Profile, rid: RepoId, err: &str) -> String {
     let path = profile.storage.path().join(rid.canonical());
     format!(
-        "{err}. If the repository is broken in storage, stop your node, move {} out of storage and start the node again",
+        "{err}. If the repository is broken in storage, stop the Radicle CLI's node, move {} out of storage and start the node again",
         path.display()
     )
 }
@@ -2204,10 +2207,10 @@ fn stored_requests(
 /// refused it.
 pub fn no_seed_has(dropped: &[NodeId]) -> String {
     if dropped.is_empty() {
-        return "no other node seeds it".to_owned();
+        return "no other node is known to seed it".to_owned();
     }
     format!(
-        "no other node seeds it now, as {} turned the fetch away, which a node does for a repository it no longer seeds",
+        "no other node is known to seed it now, as {} turned the fetch away, which a node does for a repository it no longer seeds",
         names(dropped)
     )
 }
@@ -2222,7 +2225,7 @@ pub fn no_seed_known(unit: Unit, rid: RepoId, dropped: &[NodeId]) -> String {
         no_seed_has(dropped)
     };
     format!(
-        "{none}, so a stop request on a node the Radicle CLI's node does not know cannot be read. If another node seeds this repository, fetch it with `{}`. If this repository is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
+        "{none}, so a stop request on an unknown node cannot be read. If another node seeds this repository, fetch it with `{}`. If this repository is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
         view::rad_command(unit, &format!("sync --fetch --seed <NID> {rid}")),
         view::rad_command(unit, &format!("unseed {rid}")),
         view::rad_command(unit, &format!("seed {rid}")),
@@ -2242,7 +2245,7 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         ),
     };
     let way_out = format!(
-        "Your node will connect to its preferred seeds again by itself, and this will clear once each answers. A preferred seed that turns every fetch away, as one that no longer seeds this repository does, will stop counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
+        "The Radicle CLI's node will connect to its preferred seeds again by itself, and this will clear once each answers. A preferred seed that turns every fetch away, as one that no longer seeds this repository does, will stop counting at the first try after it has done so for 10 minutes. If one stays unreachable, take it out of preferredSeeds in {} and {restart}",
         preferred_config(unit)
     );
     format!(
@@ -2919,7 +2922,7 @@ impl Outcome {
             state: State::Waiting,
             level: Level::Error,
             message: format!("{name}: {}", node::not_running(name.unit)),
-            said: said(name, "Your node is stopped", None),
+            said: said(name, "The Radicle CLI's node is stopped", None),
             error: None,
             retry: Retry::No,
             mark: Mark::None,

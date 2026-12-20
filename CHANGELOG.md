@@ -6,8 +6,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Messages say "the Radicle CLI's node" wherever "this node" or "your node" could mean a carrier, and name the node a report, a pause or a set-aside merge is about.
-- `rad carry` says it won't copy a change where it said the change stays held, and that you revoke a reported node's access to a private repository.
+- Messages say "the Radicle CLI's node" in place of "this node" and "your node", which could also mean a carrier.
+- `rad carry status` says a change is not copied where it said the change stays held.
+- A takeover notice is shown as taking effect a day after the notice, not within a day.
+- `rad carry report` says how to revoke the reported node's access to a private repository.
 
 ## [0.2.0] - 2026-12-17
 
