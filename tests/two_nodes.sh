@@ -7,9 +7,11 @@
 # fetches only the delegates, and what a paused or reported node signed does not, not even through
 # heartwood's merge push, whose Merge takes every namespace's tip as a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
-# A home restored from a backup is not written in while a seed of the user's has newer work of the user's.
+# A home restored from a backup is not written in while a seed of the user's has newer work of the user's,
+# also when that seed announces nothing.
 # A home that lost rad carry's own files publishes no report by itself, and one the user asks for
 # waits until each seed of the user's that has the repo answered, or any node where none is named.
+# A copy waits for those seeds too, and nothing counts as out before a seed has it.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
 #
@@ -50,6 +52,12 @@ ms() { date +%s%3N; }
 
 cleanup() {
     if [ -n "$CARRY_PID" ]; then kill "$CARRY_PID" 2>/dev/null || true; fi
+    # The node rad carry asks seeds with outlives a rad carry killed while it asks
+    for pid in $(pgrep -x radicle-node || true); do
+        if tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "RAD_HOME=$ROOT/laptop/carry/ask"; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
     for name in "${NAMES[@]}"; do
         if [ -n "${PID[$name]:-}" ]; then
             kill -CONT "${PID[$name]}" 2>/dev/null || true
@@ -663,7 +671,7 @@ wait_for 90 status_has "a change of yours from phone, which you reported (${Q_RE
 # --- S: a seed that blocks a repo turns the fetch away in the words rad carry counts ---------
 # src/node.rs matches heartwood's reason byte for byte, and a reworded reason would make a seed
 # that dropped a repo wait for good, so this holds the pinned release to the one copy there
-REFUSED=$(sed -n 's/^const REFUSED: &str = "\(.*\)";$/\1/p' "$(dirname "$0")/../src/node.rs")
+REFUSED=$(sed -n 's/^pub const REFUSED: &str = "\(.*\)";$/\1/p' "$(dirname "$0")/../src/node.rs")
 [ -n "$REFUSED" ] || { fail "S: no REFUSED constant in src/node.rs"; exit 1; }
 mkdir -p "$ROOT/work/dropped"
 git -C "$ROOT/work/dropped" init -q
@@ -729,12 +737,44 @@ seed_names_new() {
 wait_for 240 seed_names_new \
     || { fail "V: the seed never announced the lost work, so the case shows nothing"; exit 1; }
 V_BEHIND=$(sigrefs_of laptop)
+# A seed that is a carrier too can be the only one that has the newer work
+as laptop "$CARRY" add "${NID[seed]}" --name seed >/dev/null || fail "V: add of the seed failed"
 start_carry
 wait_for 120 log_has "seed ${NID[seed]} has newer work of yours than this computer" \
     || fail "V: rad carry did not say that the seed has newer work"
 wait_for 30 status_has "has newer work of yours than this computer" \
     || fail "V: status does not say why nothing is copied"
 [ "$(sigrefs_of laptop)" = "$V_BEHIND" ] || fail "V: rad carry signed over the backup, which split the history"
+
+# Nor when the seed announces nothing of the repo, so only its signed refs tell
+stop_carry
+stop_node laptop
+stop_node seed
+rm -f "$ROOT/laptop/node/node.db"* "$ROOT/laptop/node/control.sock" "$ROOT/laptop/carry/log"
+sqlite3 "$ROOT/seed/node/node.db" "delete from announcements where type = 'refs'"
+start_node seed
+start_node laptop
+start_carry
+v_told() {
+    log_has "seed ${NID[seed]} has newer work of yours than this computer" \
+        || [ "$(sigrefs_of laptop)" != "$V_BEHIND" ]
+}
+wait_for 240 v_told || fail "V: rad carry did not say that the quiet seed has newer work"
+[ "$(sigrefs_of laptop)" = "$V_BEHIND" ] \
+    || fail "V: rad carry signed over the backup, which split the history, as the seed announced nothing"
+[ -z "$(sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/node/node.db" \
+    "select head from 'repo-sync-status' where repo = '$RID' and node = '${NID[seed]}'")" ] \
+    || fail "V: the seed announced the repository, so the case shows nothing"
+
+# Nor once the user signed on the backup, so that each side has work the other lacks
+stop_carry
+as laptop rad issue open --repo "$RID" --title "on the backup" --description split >/dev/null 2>&1 \
+    || fail "V: rad issue open on the backup failed"
+V_BEHIND=$(sigrefs_of laptop)
+rm -f "$ROOT/laptop/carry/log"
+start_carry
+wait_for 240 v_told || fail "V: rad carry did not say that the seed has other work"
+[ "$(sigrefs_of laptop)" = "$V_BEHIND" ] || fail "V: rad carry signed on a split home"
 
 # --- W: a report on a restored home without rad carry's own files -----------------------------
 # The phone was reported before S's repo was made, so only that repo lacks the report
@@ -753,6 +793,7 @@ rm -f "$ROOT/laptop-backup/node/control.sock"
 start_node laptop
 as laptop rad issue open --repo "$DROPPED" --title "after the backup" --description lost >/dev/null 2>&1 \
     || fail "W: rad issue open failed"
+MAIN=$RID
 RID=$DROPPED
 W_NEW=$(sigrefs_of laptop)
 wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$W_NEW" \
@@ -826,6 +867,157 @@ wait_for 60 bash -c "RAD_HOME='$ROOT/laptop' rad node status 2>/dev/null | grep 
 as laptop "$CARRY" report "${NID[phone]}" >/dev/null || true
 wait_for 240 has_any_ref seed "$report_ref" \
     || fail "W: the report never went out from a restored copy that lacks nothing"
+
+# --- X: a copy waits for a seed that is down, and nothing is out before a seed has it ----------
+# The observer has both repos, so only the wait for the seed can hold the copy back
+
+stop_carry
+stop_node laptop
+as observer rad seed "$DROPPED" >/dev/null 2>&1 || fail "X: the observer could not seed S's repo"
+# `rad seed` drops the observer's connections, and heartwood waits longer after each failed try
+wait_for 240 test -d "$(storage observer)" || fail "X: the observer never got S's repo"
+RID=$MAIN
+config="$ROOT/laptop/config.json"
+jq --arg seed "${NID[seed]}@127.0.0.1:${PORT[seed]}" \
+    --arg observer "${NID[observer]}@127.0.0.1:${PORT[observer]}" \
+    '.preferredSeeds = [] | .node.connect = [$seed, $observer]' "$config" \
+    >"$config.tmp" && mv "$config.tmp" "$config"
+start_node laptop
+seed_up() { as laptop rad node status 2>/dev/null | grep -F "127.0.0.1:${PORT[seed]}" | grep -q ✓; }
+wait_for 240 seed_up || { fail "X: the laptop never reached the seed"; exit 1; }
+wait_for 240 observer_up || { fail "X: the laptop never reached the observer"; exit 1; }
+as laptop "$CARRY" add "${NID[tablet]}" --name tablet >/dev/null || fail "X: add of the tablet failed"
+as laptop "$CARRY" add "${NID[observer]}" --name observer >/dev/null || fail "X: add of the observer failed"
+carry_issue x tablet
+wait_for 60 has_ref laptop "$(issue_ref "${NID[tablet]}" "$ISSUE")" "$ISSUE" \
+    || { fail "X: the laptop never got the tablet's issue, so nothing is due"; exit 1; }
+stop_node seed
+start_carry
+wait_for 120 log_has "waiting for an answer from ${NID[seed]}" \
+    || fail "X: the copy did not wait for the seed that is down"
+has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
+    && fail "X: rad carry copied while a seed that is down could have newer work"
+# The observer asks to pause the tablet, and only the seed that is down holds that. It is signed in
+# a copy of the observer's home, whose node is off, and reaches the seed's storage by a plain git
+# fetch, so no node announces it. The fetch the copy waits for is what brings it
+mkdir -p "$ROOT/sim/x-hold" "$ROOT/observer-offline"
+cp -a "$(storage tablet)" "$ROOT/sim/x-hold/"
+cp -a "$ROOT/observer/." "$ROOT/observer-offline/"
+rm -f "$ROOT/observer-offline/node/control.sock"
+hold=$(as laptop "$SIM" hold "$RID" "${NID[observer]}" "${NID[tablet]}" "$ROOT/sim/x-hold")
+as observer-offline "$SIM" publish-hold "$RID" "${NID[tablet]}" "$hold" "$ROOT/sim/x-hold" >/dev/null 2>&1 || true
+git --git-dir "$(storage seed)" fetch --quiet "$(storage observer-offline)" \
+    "+refs/namespaces/${NID[observer]}/*:refs/namespaces/${NID[observer]}/*"
+hold_ref="refs/namespaces/${NID[observer]}/refs/carry/hold/${NID[tablet]}"
+has_ref seed "$hold_ref" "$hold" || { fail "X: the seed does not hold the stop request"; exit 1; }
+has_any_ref laptop "$hold_ref" && fail "X: the laptop has the stop request early, so the case shows nothing"
+start_node seed
+wait_for 300 log_has "Paused tablet (node ${NID[tablet]: -8}): node ${NID[observer]} asked in $RID" \
+    || fail "X: the stop request the seed held did not pause the tablet"
+sleep 5
+has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
+    && fail "X: rad carry copied what the tablet signed though its own fetch brought the stop request"
+# They can serve the repo and take nothing
+chmod -R a-w "$(storage seed)" "$(storage observer)"
+as laptop "$CARRY" add "${NID[tablet]}" >/dev/null || fail "X: add did not lift the tablet's pause"
+wait_for 300 has_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" "$ISSUE" \
+    || fail "X: the copy never went ahead once the seed was back"
+UNTAKEN="none of your seeds is known to have it"
+wait_for 60 status_has "$UNTAKEN yet" || fail "X: status does not say that no seed has the copy"
+code=0
+as laptop "$CARRY" status >/dev/null || code=$?
+[ "$code" = 3 ] || fail "X: status exited $code, not 3, with a copy no seed has"
+code=0
+out=$(as laptop "$CARRY" report "${NID[tablet]}" --confirm tablet) || code=$?
+[ "$code" = 3 ] || fail "X: report exited $code, not 3, with a report no seed has"
+grep -qF "$UNTAKEN from there yet" <<<"$out" || fail "X: report counts one no seed has as out: $out"
+code=0
+out=$(as laptop "$CARRY" report "${NID[tablet]}") || code=$?
+[ "$code" = 3 ] || fail "X: a second report exited $code, not 3, with a report no seed has"
+grep -qF "$UNTAKEN from there yet" <<<"$out" || fail "X: a second report does not say it is not out: $out"
+chmod -R u+w "$(storage seed)" "$(storage observer)"
+as laptop rad sync --announce "$RID" --timeout 30sec >/dev/null 2>&1 || true
+wait_for 120 status_lacks "$UNTAKEN" || fail "X: status still says that no seed has what one took"
+
+# --- Y: a repo the user is no delegate of, on a seed that keeps it with scope followed ---------
+# Such a seed takes none of the user's refs until it follows the user, and a fetch from it says
+# nothing of the user's refs when they differ
+
+stop_carry
+mkdir -p "$ROOT/work/other"
+git -C "$ROOT/work/other" init -q --initial-branch master
+git -C "$ROOT/work/other" commit -q --allow-empty -m other
+(cd "$ROOT/work/other" && as alice rad init --name other --description other \
+    --default-branch master --public --no-confirm >/dev/null 2>&1) || fail "Y: rad init failed"
+RID=$(cd "$ROOT/work/other" && as alice rad .)
+wait_for 240 test -d "$(storage seed)" || { fail "Y: the seed never got the repo"; exit 1; }
+as seed rad seed "$RID" --scope followed >/dev/null 2>&1 || fail "Y: rad seed on the seed failed"
+wait_for 240 seed_up || { fail "Y: the laptop never reached the seed"; exit 1; }
+as laptop rad clone "$RID" --scope all "$ROOT/work/other-laptop" >/dev/null 2>&1 || fail "Y: the laptop's clone failed"
+as observer rad clone "$RID" "$ROOT/work/other-observer" >/dev/null 2>&1 || fail "Y: the observer's clone failed"
+# What another computer signs with the same private key
+cp -a "$ROOT/laptop" "$ROOT/laptop-other"
+rm -f "$ROOT/laptop-other/node/control.sock"
+y_issue() {
+    carry_issue "$1" observer
+    wait_for 120 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
+        || { fail "Y: the laptop never got the observer's issue $1, so nothing is due"; exit 1; }
+}
+y_issue y1
+start_carry
+wait_for 300 has_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" "$ISSUE" \
+    || fail "Y: the copy never went ahead"
+wait_for 60 status_has "$UNTAKEN yet" || fail "Y: status does not say that none of the seeds has the copy"
+status_has "rad follow ${NID[laptop]}" || fail "Y: status does not say how a seed takes it"
+has_any_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" \
+    && fail "Y: the seed took the copy, so the case shows nothing"
+as seed rad follow "${NID[laptop]}" >/dev/null 2>&1 || fail "Y: rad follow on the seed failed"
+as laptop rad sync --announce "$RID" --timeout 30sec >/dev/null 2>&1 || true
+wait_for 120 status_lacks "$UNTAKEN" || fail "Y: status still says that no seed has it once the seed follows the user"
+
+# The other computer signs too, and only the seed has that. Refs the other history does not sign
+# are pruned, as heartwood takes no namespace that has one
+stop_carry
+as laptop-other rad issue open --repo "$RID" --title "from the other computer" --description split \
+    --no-announce >/dev/null 2>&1 || fail "Y: rad issue open on the other computer failed"
+git --git-dir "$(storage seed)" fetch --quiet --prune "$(storage laptop-other)" \
+    "+refs/namespaces/${NID[laptop]}/*:refs/namespaces/${NID[laptop]}/*"
+[ "$(sigrefs_of seed)" != "$(sigrefs_of laptop)" ] || { fail "Y: the seed has no other history"; exit 1; }
+y_issue y2
+Y_OWN=$(sigrefs_of laptop)
+rm -f "$ROOT/laptop/carry/log"
+start_carry
+y_told() {
+    log_has "seed ${NID[seed]} has newer work of yours than this computer" || [ "$(sigrefs_of laptop)" != "$Y_OWN" ]
+}
+wait_for 240 y_told || fail "Y: rad carry did not say that the seed has other work"
+[ "$(sigrefs_of laptop)" = "$Y_OWN" ] || fail "Y: rad carry signed over what only the seed has"
+
+# --- Z: a seed whose every fetch fails holds the copy back and is named with the reason ---------
+# The seed gets another history of the delegate alice, which heartwood refuses to fetch
+
+stop_carry
+git --git-dir "$(storage seed)" fetch --quiet --prune "$(storage laptop)" \
+    "+refs/namespaces/${NID[laptop]}/*:refs/namespaces/${NID[laptop]}/*"
+stop_node alice
+cp -a "$ROOT/alice" "$ROOT/alice-other"
+rm -f "$ROOT/alice-other/node/control.sock"
+as alice rad issue open --repo "$RID" --title here --description split --no-announce >/dev/null 2>&1 \
+    || fail "Z: rad issue open failed"
+as alice-other rad issue open --repo "$RID" --title there --description split --no-announce >/dev/null 2>&1 \
+    || fail "Z: rad issue open on the other computer failed"
+git --git-dir "$(storage laptop)" fetch --quiet --prune "$(storage alice)" \
+    "+refs/namespaces/${NID[alice]}/*:refs/namespaces/${NID[alice]}/*"
+git --git-dir "$(storage seed)" fetch --quiet --prune "$(storage alice-other)" \
+    "+refs/namespaces/${NID[alice]}/*:refs/namespaces/${NID[alice]}/*"
+rm -f "$ROOT/laptop/carry/log"
+start_carry
+wait_for 240 log_has "a fetch from ${NID[seed]} failed (" \
+    || fail "Z: rad carry did not say that a fetch from the seed failed"
+log_has "$RID: not copying yet, waiting for an answer from ${NID[seed]}" \
+    && fail "Z: rad carry waits for an answer the seed gave"
+wait_for 60 status_has "so nothing is written here until one works" || fail "Z: status does not say what holds the copy back"
+[ "$(sigrefs_of laptop)" = "$Y_OWN" ] || fail "Z: rad carry wrote though the seed could not be read"
 
 check_isolation
 stop_carry

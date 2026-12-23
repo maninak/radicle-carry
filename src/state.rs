@@ -148,6 +148,15 @@ pub const HELD_CHANGE: &str = "A change held back from your namespace";
 /// error. Tried again every minute, and dropped on start, as the first copy says it again.
 pub const COPY_FAILED: &str = "A copy into your namespace failed";
 
+/// The message of a problem that is a repo whose copies wait for a seed's answer. `status` shows it
+/// as waiting, marked `!`. Tried again and dropped as `COPY_FAILED` is.
+pub const COPY_WAITS: &str = "Not copied yet";
+
+/// The message of a problem that is a repo where what rad carry last pushed or copied is not known
+/// to be out. `status` shows it as waiting, marked `!`. `run` reads it back when it starts
+/// and drops it once a seed announces that work.
+pub const UNTAKEN: &str = "Not known to be on your seeds yet";
+
 /// The message of a problem that is a change a merge push published as yours that no live node
 /// of yours chose, or one it cannot tell. Nothing takes such a change back, so no later push
 /// clears it: it stays, marked `✗`, until `rad carry status --clear` lists it in `cleared`.
@@ -284,6 +293,17 @@ pub fn read_status(dir: &Path) -> Option<Status> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Says the service still runs, where a pass over the repos outlasts a heartbeat. It repeats what
+/// was last written, as the first pass since the start has not judged every merge yet.
+pub fn renew_status(dir: &Path) {
+    if let Some(mut status) = read_status(dir)
+        && now().saturating_sub(status.updated) >= HEARTBEAT.as_secs()
+    {
+        status.updated = now();
+        write_status(dir, &status);
+    }
+}
+
 fn cleared_path(dir: &Path) -> PathBuf {
     dir.join("cleared")
 }
@@ -340,6 +360,21 @@ mod tests {
         let read = read_cleared(dir.path());
         assert!(is_cleared(&cleared, &read));
         assert!(!is_cleared(&later, &read));
+    }
+
+    #[test]
+    fn a_status_older_than_a_heartbeat_is_renewed_with_what_it_said() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let written = Status {
+            updated: now() - 2 * HEARTBEAT.as_secs(),
+            is_node_running: true,
+            ..Status::default()
+        };
+        write_status(dir.path(), &written);
+        renew_status(dir.path());
+        let read = read_status(dir.path()).expect("a status");
+        assert!(read.updated >= written.updated + HEARTBEAT.as_secs());
+        assert!(read.is_node_running);
     }
 
     #[test]

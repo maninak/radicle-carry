@@ -440,9 +440,10 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
-        // A held change waits for the user like a held merge, and is no error
+        // A held change waits for the user like a held merge, and a copy or work no seed has yet
+        // waits for a seed, so none is an error
         let held = match problem.message.as_str() {
-            state::HELD_CHANGE => Some(Mark::Warn),
+            state::HELD_CHANGE | state::COPY_WAITS | state::UNTAKEN => Some(Mark::Warn),
             _ => None,
         };
         let is_held = held.is_some();
@@ -771,7 +772,12 @@ pub struct PausedNode {
 pub struct ReportedNode {
     pub name: String,
     pub nid: String,
+    /// How many repos a seed has its report from.
     pub reached: usize,
+    /// How many repos hold its report on this computer only, as far as is known.
+    pub untaken: usize,
+    /// Who is not known to have it from those, as `node::takers` says.
+    pub takers: &'static str,
     /// How many repos where you are a delegate hold no report of it, with no publish queued.
     pub lacking: usize,
     /// How many repos its publish is still queued for, or `None` for every repo where you are a
@@ -807,6 +813,22 @@ pub fn queued_head(is_node_running: bool) -> &'static str {
     } else {
         "Queued to run when your node starts."
     }
+}
+
+/// What `status` says of a repo with work that `takers` are not known to have. `nid` is your node's.
+pub fn untaken_detail(takers: &str, nid: &str) -> String {
+    format!(
+        "Your latest work here is written on this computer, and {takers} is known to have it yet. Your node offers it to your seeds whenever it is connected to them. If you are no delegate here, a seed that keeps this repository with scope followed takes it only after `rad follow {nid}` there"
+    )
+}
+
+/// What `report` and `status` say of a report written in `count` repos that `takers` are not known
+/// to have from there.
+pub fn untaken_report(count: usize, takers: &str) -> String {
+    format!(
+        "The report is written on this computer in {count} {}, and {takers} is known to have it from there yet, so your other nodes may still use the node it names. Your node offers it to your seeds whenever it is connected to them.",
+        plural(count, "repository", "repositories")
+    )
 }
 
 /// The blocks `status` shows for `standings`.
@@ -881,9 +903,14 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     for reported in standings.reported {
         let name = state::printable(&reported.name);
         let (mark, reach) = match (&reported.queued, reported.reached) {
-            (None, 0) => (
+            (None, 0) if reported.untaken == 0 => (
                 Mark::Neutral,
                 "Its report is queued for every repository where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.".to_owned(),
+            ),
+            // What is written here so far has a note of its own
+            (None, 0) => (
+                Mark::Warn,
+                "Its report is queued for every other repository where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.".to_owned(),
             ),
             // Some went out and the rest wait on a repository rad carry cannot read
             (None, reached) => (
@@ -895,7 +922,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             ),
             (Some(0), 0) => (
                 Mark::Warn,
-                "Its report reached no other node. Report it on each of your other nodes too."
+                "Its report is not known to be out yet. Report it on each of your other nodes too."
                     .to_owned(),
             ),
             (Some(0), reached) => (
@@ -920,6 +947,12 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             notes: vec![reach],
             commands: Vec::new(),
         };
+        if reported.untaken > 0 {
+            block.mark = worse(block.mark, Mark::Warn);
+            block
+                .notes
+                .push(untaken_report(reported.untaken, reported.takers));
+        }
         if reported.lacking > 0 {
             block.notes.push(format!(
                 "Its report is missing from {} {}, so your other nodes may still use it there. Report the node again to publish it.",

@@ -1,0 +1,368 @@
+//! A short-lived node with a throwaway key that asks a seed for the user's newest signed refs in
+//! a public repo. The user's own node cannot, as heartwood never fetches a node's own refs into a
+//! repo it holds.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::DirBuilderExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use radicle::Profile;
+use radicle::crypto::Seed;
+use radicle::crypto::ssh::Keystore;
+use radicle::git::{Oid, raw};
+use radicle::node::policy::Scope;
+use radicle::node::{
+    Address, ConnectOptions, ConnectResult, FetchResult, Handle as _, Node, NodeId,
+};
+use radicle::profile::Home;
+use radicle::storage::git::Repository;
+use radicle::storage::refs::FeatureLevel;
+
+use crate::config;
+use crate::error::{Context as _, Error};
+use crate::hold;
+use crate::node::{FETCH_TIMEOUT, REFUSED};
+use crate::service::{self, Unit};
+
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a node that a killed process had just started may take to open its control socket.
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What one seed showed of the user's signed refs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// The head it has, which heartwood checked the signature of. `None` when it has none, or one
+    /// heartwood does not accept.
+    Head(Option<Oid>),
+    /// It closed the fetch before sending anything, as a seed without the repo does.
+    TurnedAway,
+    /// It could not be connected to, with why.
+    Unreached(String),
+    Failed(String),
+}
+
+/// The running node, in `carry/ask`, which is stopped and deleted when this is dropped. It serves one
+/// ask, as heartwood fetches by itself what a connected seed announces, so its repo must not change
+/// once it is connected.
+pub struct Probe {
+    node: Node,
+    child: Child,
+    home: PathBuf,
+    /// Held until the home is gone, so whoever takes it next knows that what is there was left
+    /// by a process that was killed.
+    _lock: fs::File,
+    storage: PathBuf,
+    user: NodeId,
+}
+
+/// What to do where `radicle-node` cannot be started. `rad carry service install` keeps the `PATH`
+/// it ran with, and refuses under the NixOS module.
+fn missing_node(unit: Unit) -> String {
+    let step = match unit {
+        Unit::TiedToNode | Unit::AtLogin => {
+            "Put it on your PATH and run `rad carry service install` again"
+        }
+        Unit::Missing | Unit::System => "Put it there and run rad carry again",
+    };
+    format!(
+        "radicle-node is missing from the PATH rad carry runs with, and rad carry needs it to ask your seeds for newer work of yours. {step}"
+    )
+}
+
+fn home_in(carry_dir: &Path) -> PathBuf {
+    carry_dir.join("ask")
+}
+
+fn lock_file(carry_dir: &Path) -> Result<fs::File, Error> {
+    fs::create_dir_all(carry_dir).context("creating rad carry's folder")?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(carry_dir.join("ask.lock"))
+        .context("opening carry/ask.lock")
+}
+
+/// Stops and deletes a probe that a killed process left. Hold the lock.
+fn clear(home: &Path) -> Result<(), Error> {
+    const CLEARING: &str = "deleting carry/ask";
+    match fs::symlink_metadata(home) {
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err).context(CLEARING),
+    }
+    let socket = home.join("node").join("control.sock");
+    // A node that was just started has no socket to stop it through yet, and would open one in the
+    // next probe's home once this one is deleted
+    let deadline = Instant::now() + SOCKET_TIMEOUT;
+    while home.join("config.json").exists() && !socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let node = Node::new(socket);
+    if node.is_running() {
+        node.shutdown()
+            .context("stopping the node a killed rad carry left")?;
+    }
+    fs::remove_dir_all(home).context(CLEARING)
+}
+
+/// Clears what a killed process left, unless a probe runs now.
+pub fn clear_leftover(carry_dir: &Path) -> Result<(), Error> {
+    let lock = lock_file(carry_dir)?;
+    match lock.try_lock() {
+        Ok(()) => clear(&home_in(carry_dir)),
+        Err(fs::TryLockError::WouldBlock) => Ok(()),
+        Err(fs::TryLockError::Error(err)) => Err(err).context("locking carry/ask.lock"),
+    }
+}
+
+/// The `node` section of the user's config with everything that names the user or reaches another
+/// node taken out, so that proxy, Tor and network settings still hold.
+fn config_from(users: &str) -> Result<serde_json::Value, Error> {
+    let mut config: serde_json::Value =
+        serde_json::from_str(users).context("reading the node's config")?;
+    let mut node = config["node"].take();
+    let section = node
+        .as_object_mut()
+        .ok_or_else(|| Error::msg("reading the node's config", "it has no node section"))?;
+    // It names the user's own private key
+    section.remove("secret");
+    section.remove("userAgent");
+    // It can set a minimum feature level, below which signed refs are left out in silence
+    section.remove("fetch");
+    for (key, value) in [
+        ("alias", serde_json::json!("rad-carry")),
+        ("listen", serde_json::json!([])),
+        ("externalAddresses", serde_json::json!([])),
+        ("connect", serde_json::json!([])),
+        ("peers", serde_json::json!({"type": "static"})),
+        ("relay", serde_json::json!("never")),
+        ("seedingPolicy", serde_json::json!({"default": "block"})),
+    ] {
+        section.insert(key.to_owned(), value);
+    }
+    Ok(serde_json::json!({"preferredSeeds": [], "node": node}))
+}
+
+/// Writes a repo at `at` with the refs of the one at `storage`, and its objects by reference. Each
+/// ref is a plain one, as a fetch refuses to update the symbolic ones heartwood keeps.
+fn copy_refs(storage: &raw::Repository, at: &Path, left_out: Option<NodeId>) -> Result<(), Error> {
+    const COPYING: &str = "copying the repo's refs";
+    let copy = raw::Repository::init_bare(at).context(COPYING)?;
+    let left_out = left_out.map(|nid| format!("refs/namespaces/{nid}/"));
+    let mut refs = Vec::new();
+    for reference in storage.references().context(COPYING)? {
+        let reference = reference.context(COPYING)?;
+        let name = reference.name().context(COPYING)?.to_owned();
+        if left_out
+            .as_ref()
+            .is_some_and(|prefix| name.starts_with(prefix))
+        {
+            continue;
+        }
+        match reference.resolve() {
+            Ok(target) => refs.extend(target.target().map(|oid| (name, oid))),
+            // A symbolic one that points at nothing
+            Err(err) if err.code() == raw::ErrorCode::NotFound => {}
+            Err(err) => return Err(err).context(COPYING),
+        }
+    }
+    refs.sort();
+    let mut packed = String::new();
+    for (name, oid) in refs {
+        let _ = writeln!(packed, "{oid} {name}");
+    }
+    fs::write(copy.path().join("packed-refs"), packed).context(COPYING)?;
+    let objects = storage.path().join("objects");
+    fs::write(
+        copy.path().join("objects/info/alternates"),
+        format!("{}\n", objects.display()),
+    )
+    .context(COPYING)
+}
+
+impl Probe {
+    /// Starts a node that has no repo and is connected to no one.
+    pub fn start(profile: &Profile) -> Result<Self, Error> {
+        const STARTING: &str = "starting a node to ask your seeds for newer work of yours";
+        let carry_dir = config::dir(profile.home.path());
+        let lock = lock_file(&carry_dir)?;
+        lock.lock().context("locking carry/ask.lock")?;
+        let path = home_in(&carry_dir);
+        clear(&path)?;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .context(STARTING)?;
+        let home = Home::new(&path).context(STARTING)?;
+        let keystore = Keystore::new(&home.keys());
+        let own = keystore
+            .init("rad-carry", None, Seed::new(hold::random_bytes()?))
+            .context(STARTING)?;
+        let users = fs::read_to_string(profile.home.config()).context(STARTING)?;
+        fs::write(home.config(), config_from(&users)?.to_string()).context(STARTING)?;
+        let log = fs::File::create(path.join("node.log")).context(STARTING)?;
+        // Its environment could name the user's private key, passphrase or control socket
+        let child = Command::new("radicle-node")
+            .env_clear()
+            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+            .env("RAD_HOME", home.path())
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().context(STARTING)?)
+            .stderr(log)
+            .spawn()
+            .map_err(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => {
+                    Error::refusal(missing_node(service::unit_from_env()))
+                }
+                _ => Error::msg(STARTING, err.to_string()),
+            })?;
+        let mut probe = Self {
+            node: Node::new(home.socket_default()),
+            child,
+            home: path,
+            _lock: lock,
+            storage: home.storage().to_owned(),
+            user: *profile.id(),
+        };
+        let deadline = Instant::now() + START_TIMEOUT;
+        while !probe.node.is_running() {
+            let has_exited = probe.child.try_wait().context(STARTING)?.is_some();
+            if has_exited || Instant::now() >= deadline {
+                let log = fs::read_to_string(probe.home.join("node.log")).unwrap_or_default();
+                let last = log.lines().last().unwrap_or("it did not answer");
+                return Err(Error::msg(STARTING, crate::state::printable(last)));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if probe.node.nid().context(STARTING)? != own {
+            return Err(Error::msg(
+                STARTING,
+                "it runs with another key than its own",
+            ));
+        }
+        probe
+            .node
+            .follow(probe.user, None)
+            .context("telling that node to follow you")?;
+        Ok(probe)
+    }
+
+    /// Asks the seed `nid`, reached at `address`, for the user's newest signed refs in `repo`. The
+    /// repo must be public, as its id is named to the seed.
+    ///
+    /// With yours in place heartwood names your namespace when the seed's is the same or newer. It
+    /// says nothing of one that is older or split, or fails, and this gives `None`. Then ask with
+    /// `is_yours_left_out`, which gives the head the seed has. Not at once, as that node then
+    /// announces the repo as one it has.
+    pub fn ask(
+        mut self,
+        repo: &Repository,
+        nid: NodeId,
+        address: Address,
+        is_yours_left_out: bool,
+    ) -> Result<Option<Reply>, Error> {
+        const ASKING: &str = "asking a seed for newer work of yours";
+        self.node.seed(repo.id, Scope::Followed).context(ASKING)?;
+        let copy = self.storage.join(repo.id.canonical());
+        copy_refs(&repo.backend, &copy, is_yours_left_out.then_some(self.user))?;
+        let options = ConnectOptions {
+            persistent: false,
+            timeout: CONNECT_TIMEOUT,
+        };
+        match self.node.connect(nid, address, options) {
+            Ok(ConnectResult::Connected) => {}
+            Ok(ConnectResult::Disconnected { reason }) => {
+                return Ok(Some(Reply::Unreached(crate::state::printable(&reason))));
+            }
+            Err(err) => return Ok(Some(Reply::Unreached(err.to_string()))),
+        }
+        let fetched = self
+            .node
+            .fetch(repo.id, nid, FETCH_TIMEOUT, Some(FeatureLevel::None));
+        Ok(match fetched {
+            Ok(FetchResult::Success { namespaces, .. })
+                if is_yours_left_out || namespaces.contains(&self.user) =>
+            {
+                Some(Reply::Head(self.head(&copy)?))
+            }
+            Ok(FetchResult::Failed { reason }) if reason == REFUSED => Some(Reply::TurnedAway),
+            Ok(FetchResult::Failed { reason }) if is_yours_left_out => {
+                Some(Reply::Failed(crate::state::printable(&reason)))
+            }
+            Ok(_) => None,
+            Err(err) => Some(Reply::Failed(err.to_string())),
+        })
+    }
+
+    fn head(&self, copy: &Path) -> Result<Option<Oid>, Error> {
+        const READING: &str = "reading the signed refs a seed showed";
+        let repo = raw::Repository::open_bare(copy).context(READING)?;
+        match repo.refname_to_id(&crate::push::sigrefs_ref(&self.user)) {
+            Ok(head) => Ok(Some(head.into())),
+            Err(err) if err.code() == raw::ErrorCode::NotFound => Ok(None),
+            Err(err) => Err(err).context(READING),
+        }
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        // Nothing of it is kept, so it needs no clean stop
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // What stays is deleted by the next one
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead as _, BufReader, Write as _};
+
+    use super::*;
+
+    #[test]
+    fn a_node_left_while_it_was_starting_is_stopped_before_its_home_is_deleted() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let home = home_in(dir.path());
+        fs::create_dir_all(home.join("node")).expect("a home");
+        fs::write(home.join("config.json"), "{}").expect("a config");
+        let socket = home.join("node").join("control.sock");
+        let node = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let listener = std::os::unix::net::UnixListener::bind(&socket).ok()?;
+            loop {
+                let (mut stream, _) = listener.accept().ok()?;
+                let mut command = String::new();
+                BufReader::new(&stream).read_line(&mut command).ok()?;
+                stream.write_all(b"{\"success\":true}\n").ok()?;
+                if command.contains("shutdown") {
+                    return Some(());
+                }
+            }
+        });
+        clear(&home).expect("it clears");
+        assert!(!home.exists());
+        assert_eq!(node.join().expect("the node's thread"), Some(()));
+    }
+
+    #[test]
+    fn the_nodes_config_keeps_the_users_network_and_not_the_users_key() {
+        let config = config_from(
+            r#"{"preferredSeeds":["a@b:1"],"publicExplorer":"https://me.example/$rid","node":{"alias":"me","secret":"/key","fetch":{"signedReferences":{"featureLevel":{"minimum":"parent"}}},"listen":["0.0.0.0:8776"],
+            "externalAddresses":["me.example:8776"],"connect":["a@b:1"],"network":"test","proxy":"127.0.0.1:9050"}}"#,
+        )
+        .expect("a config");
+        assert_eq!(
+            config,
+            serde_json::json!({"preferredSeeds":[],"node":{"alias":"rad-carry","listen":[],
+                "externalAddresses":[],"connect":[],"network":"test","proxy":"127.0.0.1:9050",
+                "peers":{"type":"static"},"relay":"never","seedingPolicy":{"default":"block"}}})
+        );
+    }
+}

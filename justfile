@@ -97,7 +97,7 @@ cases-drift grove:
     echo "the vendored fixtures are Grove's at $(git -C "{{grove}}" rev-parse --short HEAD)"
 
 # Needs rad, radicle-node and git-remote-rad at the pinned release, jq, ss and sqlite3. A
-# scratch dir keeps the run's nodes and logs there. About ten minutes.
+# scratch dir keeps the run's nodes and logs there. About 25 minutes.
 
 # Run tests/two_nodes.sh, six local nodes on 127.0.0.1
 integration scratch="":

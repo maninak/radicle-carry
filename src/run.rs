@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -50,8 +52,8 @@ const LISTEN_PAUSE: Duration = Duration::from_secs(5);
 const LISTEN_SHORT: Duration = Duration::from_secs(30);
 
 enum Message {
-    /// A subscribe to the node's events succeeded.
-    Connected,
+    /// A subscribe to the node's events succeeded, after this many earlier streams ended.
+    Connected(u64),
     /// The event stream ended, whether or not the node still runs.
     StreamEnded {
         is_node_running: bool,
@@ -163,6 +165,9 @@ struct Service {
     /// Repos whose last copy failed, with its error, which `status` shows. Tried again at each
     /// heartbeat, as nothing else may wake them.
     copy_failed: BTreeMap<RepoId, String>,
+    /// Repos whose copies wait for a seed's answer, with what `status` says. Tried again as the
+    /// failed ones are.
+    copy_waits: BTreeMap<RepoId, String>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
     /// Tips the copy step held back as they redact or edit your work their node did not make,
@@ -170,6 +175,9 @@ struct Service {
     /// its last read of that repo found them. `status` shows each as a problem. Tried again at
     /// each heartbeat, as a change of yours from the Radicle CLI that clears one wakes nothing.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
+    /// The head of your signed refs after rad carry's last push or copy in each repo where it
+    /// is not known to be out yet, which `status` shows. Kept across restarts through the status file.
+    untaken: BTreeMap<RepoId, Oid>,
     /// Seeds turning away every fetch of a repo, so one counts once it has for long enough.
     refusals: node::Refusals,
 }
@@ -179,9 +187,21 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     let dir = config::dir(profile.home.path());
     let (sender, receiver) = mpsc::channel();
     let socket = profile.home.socket_from_env();
-    thread::spawn(move || listen(&socket, &sender));
+    let ended = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&ended);
+    thread::spawn(move || listen(&socket, &sender, &counter));
     let last = state::read_status(&dir).unwrap_or_default();
     let cleared = state::read_cleared(&dir);
+    // The head of now stands for the one of then, which is at most as new
+    let untaken = last
+        .problems
+        .iter()
+        .filter(|problem| problem.message == state::UNTAKEN)
+        .filter_map(|problem| {
+            let rid = problem.rid.parse().ok()?;
+            Some((rid, own_head(&profile, rid).ok()??))
+        })
+        .collect();
     let mut service = Service {
         profile,
         dir,
@@ -197,7 +217,13 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .problems
             .into_iter()
             .filter(|problem| {
-                ![state::HELD_CHANGE, state::COPY_FAILED].contains(&problem.message.as_str())
+                ![
+                    state::HELD_CHANGE,
+                    state::COPY_FAILED,
+                    state::COPY_WAITS,
+                    state::UNTAKEN,
+                ]
+                .contains(&problem.message.as_str())
             })
             .filter(|problem| !state::is_cleared(problem, &cleared))
             .collect(),
@@ -209,11 +235,16 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         notices: Vec::new(),
         logged: BTreeSet::new(),
         copy_failed: BTreeMap::new(),
+        copy_waits: BTreeMap::new(),
         not_yours: std::collections::HashSet::new(),
-        refusals: node::Refusals::default(),
+        refusals: node::Refusals::new(ended),
         copy_held: BTreeMap::new(),
+        untaken,
     };
     state::log(&service.dir, Level::Info, "rad carry started");
+    if let Err(error) = crate::probe::clear_leftover(&service.dir) {
+        state::log(&service.dir, Level::Error, &error.to_string());
+    }
     // Said once at start and as an error, so a key the service cannot use (a wrong passphrase
     // most of all, which the start check lets through) shows in the journal before a merge
     // arrives. It changes nothing else: each merge still waits for the key on its own.
@@ -255,11 +286,13 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .saturating_duration_since(Instant::now());
         // Most node events concern no merge, and come often on a node with peers
         let mut is_idle_event = false;
+        service.refusals.begin_pass();
         match receiver.recv_timeout(timeout) {
-            Ok(Message::Connected) => {
+            Ok(Message::Connected(ended)) => {
                 // Events before this subscribe were not seen, so a stop request may have
                 // arrived unread, and nothing is pushed until every repo is read again
                 service.is_subscribed = true;
+                service.refusals.forget_shown(ended);
                 service.stalled = None;
                 service.sweep = Sweep::Reading;
                 service.sweep_retry = None;
@@ -313,6 +346,11 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                     service.pass_repo(rid, &Wake::Changed(changed));
                 }
             }
+            Ok(Message::Event(Event::RefsSynced { rid, .. }))
+                if service.untaken.contains_key(&rid) =>
+            {
+                service.drop_taken();
+            }
             Ok(Message::Event(_)) => is_idle_event = true,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
@@ -344,8 +382,9 @@ fn no_key_line(fix: view::KeyFix, error: &str) -> String {
 
 /// Forwards the node's events, and says when the node comes and goes. Every subscribe says
 /// Connected, the first and each after a stream ended, because events in the gap are lost
-/// whether or not the node stopped in it.
-fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
+/// whether or not the node stopped in it. `ended` counts the streams that ended, at once, as the
+/// messages wait while a pass runs.
+fn listen(socket: &Path, sender: &mpsc::Sender<Message>, ended: &AtomicU64) {
     let mut is_streaming = false;
     // A node that takes a subscribe and ends the stream at once would otherwise set off a sweep,
     // which fetches every repo, every few seconds
@@ -363,7 +402,10 @@ fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
             return;
         }
         if let Ok(events) = subscribed {
-            if sender.send(Message::Connected).is_err() {
+            if sender
+                .send(Message::Connected(ended.load(Ordering::SeqCst)))
+                .is_err()
+            {
                 return;
             }
             is_streaming = true;
@@ -391,10 +433,11 @@ fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
         // The stream ended: the node stopped, or will answer a fresh subscribe. A failed
         // subscribe after an ended stream says nothing again.
         if is_streaming {
-            let ended = Message::StreamEnded {
+            ended.fetch_add(1, Ordering::SeqCst);
+            let message = Message::StreamEnded {
                 is_node_running: node.is_running(),
             };
-            if sender.send(ended).is_err() {
+            if sender.send(message).is_err() {
                 return;
             }
             is_streaming = false;
@@ -406,6 +449,20 @@ fn listen(socket: &Path, sender: &mpsc::Sender<Message>) {
         }
         thread::sleep(pause);
     }
+}
+
+/// The repo a queued act names, `None` for one that names none.
+fn pending_repo(pending: &config::Pending) -> Option<RepoId> {
+    pending.rid.as_deref()?.parse().ok()
+}
+
+/// Every repo in `due`, those a seed was slow with last, see `Refusals::slow_at`. One order for
+/// publishes, copies and merges, as a seed that lets one time out is not asked again in that pass.
+fn in_order(due: &[&BTreeSet<RepoId>], refusals: &node::Refusals) -> Vec<RepoId> {
+    let rids: BTreeSet<RepoId> = due.iter().copied().flatten().copied().collect();
+    let mut rids: Vec<RepoId> = rids.into_iter().collect();
+    rids.sort_by_key(|rid| refusals.slow_at(*rid));
+    rids
 }
 
 /// The repos in storage, by their directory names. Storage that cannot be listed is an error,
@@ -438,39 +495,50 @@ impl Service {
     fn run_due(&mut self) -> bool {
         let now = Instant::now();
         let is_tick = now >= self.tick;
-        if is_tick {
-            self.tick = now + state::HEARTBEAT;
-        }
         let has_cleared = self.drop_cleared();
+        let is_sweep_due = self.sweep_retry.is_some_and(|(_, due)| due <= now);
+        let mut publishes = BTreeSet::new();
+        let mut copies = BTreeSet::new();
         if is_tick {
-            self.run_pending();
+            self.run_pending(|rid| rid.is_none());
+            if let Some(config) = self.config() {
+                publishes.extend(config.pending.iter().filter_map(pending_repo));
+            }
             // A held repo too, as your own change from the Radicle CLI that clears a hold only
             // announces your refs, which wakes nothing
-            let rids: BTreeSet<RepoId> = self
-                .copy_failed
-                .keys()
-                .chain(self.copy_held.keys())
-                .copied()
-                .collect();
-            for rid in rids {
+            copies.extend(
+                self.copy_failed
+                    .keys()
+                    .chain(self.copy_waits.keys())
+                    .chain(self.copy_held.keys())
+                    .copied(),
+            );
+        }
+        // A sweep judges every merge
+        let merges: BTreeSet<RepoId> = self
+            .tracked
+            .iter()
+            .filter(|(_, tracked)| tracked.retry.is_some_and(|(_, due)| due <= now))
+            .map(|(key, _)| key.rid)
+            .filter(|_| !is_sweep_due)
+            .collect();
+        let mut has_acted = is_tick || has_cleared || is_sweep_due || !merges.is_empty();
+        for rid in in_order(&[&publishes, &copies, &merges], &self.refusals) {
+            if publishes.contains(&rid) {
+                self.run_pending(|named| named == Some(rid));
+            }
+            if merges.contains(&rid) {
+                self.pass_repo(rid, &Wake::Timer);
+            } else if copies.contains(&rid) {
                 self.copy_repo(rid);
             }
+            self.write_status();
         }
-        let mut has_acted = is_tick || has_cleared;
-        if self.sweep_retry.is_some_and(|(_, due)| due <= now) {
+        if is_tick {
+            self.drop_taken();
+        }
+        if is_sweep_due {
             self.pass_all();
-            has_acted = true;
-        } else {
-            let due: BTreeSet<RepoId> = self
-                .tracked
-                .iter()
-                .filter(|(_, tracked)| tracked.retry.is_some_and(|(_, due)| due <= now))
-                .map(|(key, _)| key.rid)
-                .collect();
-            has_acted |= !due.is_empty();
-            for rid in due {
-                self.pass_repo(rid, &Wake::Timer);
-            }
         }
         // `add`, `rm` and `report` tell a running service nothing but the file, and a merge that
         // waits on them may be on a 15 min backoff, so a change judges every merge again. A
@@ -482,16 +550,56 @@ impl Service {
                 self.sweep_again_for(&config);
             }
             match repos(self.profile.storage.path()) {
-                Ok(rids) => {
-                    for rid in rids {
-                        self.pass_repo(rid, &Wake::Config);
-                    }
-                }
+                Ok(rids) => self.pass_each(rids, &Wake::Config),
                 Err(err) => self.log_once(Level::Error, err.to_string()),
             }
             has_acted = true;
         }
+        // After the work, which a silent seed can make longer than a heartbeat
+        if is_tick {
+            self.tick = Instant::now() + state::HEARTBEAT;
+        }
         has_acted
+    }
+
+    /// Keeps the head of your signed refs in `rid` after a push or a copy, until a seed has it. One
+    /// that failed part way may have signed, so only a head still at `before` says it did not.
+    fn note_written(&mut self, rid: RepoId, before: Option<Oid>) {
+        match own_head(&self.profile, rid) {
+            Ok(head) if head == before => {}
+            Ok(Some(head)) => {
+                self.untaken.insert(rid, head);
+                self.drop_taken();
+            }
+            Ok(None) => {}
+            Err(err) => self.log_once(Level::Error, format!("{rid}: {err}")),
+        }
+    }
+
+    /// Forgets each head in `untaken` that a seed has by now, or whose repo is no longer stored or
+    /// seeded, as this node then offers it to none. One that cannot be told stays.
+    fn drop_taken(&mut self) {
+        if self.untaken.is_empty() {
+            return;
+        }
+        let Some(config) = self.config() else {
+            return;
+        };
+        for (rid, head) in self.untaken.clone() {
+            let is_stored = self.profile.storage.contains(&rid).unwrap_or(true);
+            let seeding = node::seeding(&self.profile, &rid);
+            if !is_stored || matches!(seeding, Ok(Seeding::NotSeeded)) {
+                self.untaken.remove(&rid);
+                continue;
+            }
+            match node::is_taken(&self.profile, &config, rid, head) {
+                Ok(true) => {
+                    self.untaken.remove(&rid);
+                }
+                Ok(false) => {}
+                Err(err) => self.log_once(Level::Error, format!("{rid}: {err}")),
+            }
+        }
     }
 
     /// Drops the problems `rad carry status --clear` cleared. Whether any went.
@@ -557,8 +665,18 @@ impl Service {
                 Wake::Start
             }
         };
-        for rid in rids {
-            self.pass_repo(rid, &wake);
+        self.pass_each(rids, &wake);
+    }
+
+    fn pass_each(&mut self, rids: Vec<RepoId>, wake: &Wake) {
+        let is_first = self.tracked.is_empty();
+        for rid in in_order(&[&rids.into_iter().collect()], &self.refusals) {
+            self.pass_repo(rid, wake);
+            if is_first {
+                state::renew_status(&self.dir);
+            } else {
+                self.write_status();
+            }
         }
     }
 
@@ -606,6 +724,7 @@ impl Service {
             }
         }
         let profile = self.profile.clone();
+        let dir = self.dir.clone();
         let unit = self.unit;
         let carriers = match config::load(&self.dir) {
             Ok(config) => Carriers::of(&config),
@@ -626,6 +745,7 @@ impl Service {
             |rid| {
                 let fetched = node::fetch(&mut node, &profile, rid, &mut refusals)
                     .map_err(|err| err.to_string());
+                state::renew_status(&dir);
                 match swept(
                     fetched,
                     || is_only_users(&profile, rid, &user),
@@ -686,7 +806,7 @@ impl Service {
             );
         }
         let unread: Vec<String> = unread.into_iter().map(|(rid, _)| rid.to_string()).collect();
-        self.run_pending();
+        self.run_pending(|_| true);
         if unread.is_empty() {
             state::log(
                 &self.dir,
@@ -712,18 +832,12 @@ impl Service {
 
     /// Replaces each queued publish that names no repo with one per repo where the user is a
     /// delegate and the report is not yet published, under the lock. `None` when the config
-    /// cannot be read or written, which is logged.
+    /// cannot be read or written, which is logged, or while another command holds the lock, as
+    /// `rad carry report` does for as long as it asks your seeds.
     fn spread_publishes(&mut self) -> Option<Config> {
-        let dir = self.dir.clone();
-        let lock = config::lock(&self.dir, || {
-            state::log(
-                &dir,
-                Level::Info,
-                "Waiting for another rad carry command to finish, to queue a report's publishes",
-            );
-        });
-        let _lock = match lock {
-            Ok(took) => took.into_lock(),
+        let _lock = match config::try_lock(&self.dir) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return None,
             Err(err) => {
                 state::log(&self.dir, Level::Error, &err.to_string());
                 return None;
@@ -1002,14 +1116,19 @@ impl Service {
         Ok(())
     }
 
-    /// Runs what `rm` and `report` queued while the node was down. An act that fails stays
-    /// queued, logged, for the next pass. Pushes do not wait on it, because standing is
-    /// already written: what is queued only tells the node and the network.
-    fn run_pending(&mut self) {
+    /// Runs what `rm` and `report` queued while the node was down, of what `is_due` takes, by the
+    /// repo it names. An act that fails stays queued, logged, for the next pass. Pushes do not
+    /// wait on it, because standing is already written: what is queued only tells the node and the
+    /// network.
+    fn run_pending(&mut self, is_due: impl Fn(Option<RepoId>) -> bool) {
         let Some(config) = self.config() else {
             return;
         };
-        if config.pending.is_empty() {
+        if !config
+            .pending
+            .iter()
+            .any(|pending| is_due(pending_repo(pending)))
+        {
             return;
         }
         let Some(mut node) = node::running(&self.profile) else {
@@ -1018,10 +1137,11 @@ impl Service {
         let user = *self.profile.id();
         // A publish queued where the profile did not load names no repo, so it is spread over
         // every repo where the user is a delegate before it runs
-        let config = if config
-            .pending
-            .iter()
-            .any(|pending| pending.act == Act::Publish && pending.rid.is_none())
+        let config = if is_due(None)
+            && config
+                .pending
+                .iter()
+                .any(|pending| pending.act == Act::Publish && pending.rid.is_none())
         {
             // Unspread, those publishes stay queued and the other acts still run, as a Block of
             // a reported node must not wait on a repo that cannot be read
@@ -1030,9 +1150,18 @@ impl Service {
             config
         };
         let mut done = Vec::new();
-        for pending in &config.pending {
+        let mut queued: Vec<_> = config
+            .pending
+            .iter()
+            .filter(|pending| is_due(pending_repo(pending)))
+            .collect();
+        queued.sort_by_key(|pending| {
+            pending_repo(pending).and_then(|rid| self.refusals.slow_at(rid))
+        });
+        for pending in queued {
             let nid = pending.nid;
-            // Only one that `spread_publishes` could not spread, which it logged
+            // Only one that `spread_publishes` could not spread, which it logged, or left for the
+            // next pass as another command holds the lock
             if pending.act == Act::Publish && pending.rid.is_none() {
                 continue;
             }
@@ -1065,20 +1194,28 @@ impl Service {
                     ),
                 ),
                 Act::Unfollow => ran(unfollow_unless_blocked(&self.profile, &mut node, nid)),
+                // The home may have been replaced while the node was stopped, and what seeds showed
+                // of it is only forgotten at the next subscribe
+                Act::Publish if !self.is_subscribed => continue,
                 Act::Publish => match (
                     pending.rid.as_deref().map(str::parse::<RepoId>),
                     config.reported(&nid),
                 ) {
-                    (Some(Ok(rid)), Some(reported)) => ran(hold::publish_report(
+                    (Some(Ok(rid)), Some(reported)) => match hold::publish_report(
                         &self.profile,
                         &self.dir,
                         rid,
                         &config,
                         reported,
                         &mut self.refusals,
-                    )
-                    .map(|()| format!("Published the report of node {nid} in {rid}"))
-                    .map_err(|err| format!("{rid}: {err}"))),
+                    ) {
+                        Err(err) if err.is_wait => Ran::Waits(format!(
+                            "{rid}: the report of node {nid} is not published yet, {err}"
+                        )),
+                        published => ran(published
+                            .map(|()| report_line(&self.profile, &config, rid, &nid))
+                            .map_err(|err| format!("{rid}: {err}"))),
+                    },
                     _ => Ran::Done(
                         Level::Error,
                         format!(
@@ -1092,6 +1229,7 @@ impl Service {
                     state::log(&self.dir, level, &line);
                     done.push(pending.clone());
                 }
+                Ran::Waits(line) => self.log_once(Level::Info, line),
                 Ran::Failed(err) => {
                     self.log_once(
                         Level::Error,
@@ -1099,6 +1237,7 @@ impl Service {
                     );
                 }
             }
+            state::renew_status(&self.dir);
         }
         if done.is_empty() {
             return;
@@ -1274,6 +1413,7 @@ impl Service {
         if self.sweep != Sweep::Done {
             return;
         }
+        self.copy_waits.remove(&rid);
         match node::seeding(&self.profile, &rid) {
             Ok(Seeding::Seeded(_)) => {}
             Ok(Seeding::NotSeeded) => {
@@ -1313,6 +1453,20 @@ impl Service {
         if let Err(error) = self.profile.signer() {
             let why = format!(
                 "not copying into your namespace until your Radicle CLI's private key can sign ({error})"
+            );
+            self.log_once(Level::Error, format!("{rid}: {why}"));
+            self.copy_failed.insert(rid, why);
+            return;
+        }
+        if let Err(refusal) = node::ask_seeds(&self.profile, &config, rid, &mut self.refusals) {
+            if refusal.is_wait {
+                self.log_once(Level::Info, format!("{rid}: not copying yet, {refusal}"));
+                self.copy_failed.remove(&rid);
+                self.copy_waits.insert(rid, refusal.to_string());
+                return;
+            }
+            let why = format!(
+                "not copying into your namespace yet, tried again every minute ({refusal})"
             );
             self.log_once(Level::Error, format!("{rid}: {why}"));
             self.copy_failed.insert(rid, why);
@@ -1374,8 +1528,23 @@ impl Service {
             .map(|copy| copied_line(copy, rid, &config))
             .collect();
         lock.note(&format!("Copying into your namespace in {rid}"));
-        let outcomes = match copy::write(&self.profile, &self.dir, rid, &copies, &config) {
+        let before = own_head(&self.profile, rid).ok().flatten();
+        let outcomes = match copy::write(
+            &self.profile,
+            &self.dir,
+            rid,
+            &copies,
+            &config,
+            &self.refusals,
+        ) {
             Ok(outcomes) => outcomes,
+            Err(err) if err.is_wait => {
+                self.log_once(Level::Info, format!("{rid}: not copying yet, {err}"));
+                lock.note(&format!("Not copied yet in {rid}, {err}"));
+                self.copy_failed.remove(&rid);
+                self.copy_waits.insert(rid, err.to_string());
+                return;
+            }
             Err(err) => vec![Err(err.to_string()); copies.len()],
         };
         let mut failed = 0;
@@ -1398,6 +1567,7 @@ impl Service {
                 }
             }
         }
+        self.note_written(rid, before);
         if failed == 0 {
             self.copy_failed.remove(&rid);
             lock.note(&format!("Copied into your namespace in {rid}"));
@@ -1673,6 +1843,20 @@ impl Service {
         if node::running(&self.profile).is_none() {
             return Outcome::node_stopped(name);
         }
+        // What this brings is read below, as every read for the push comes after it
+        let Some(config) = self.config() else {
+            let failure = Error::msg("reading your carriers", "`rad carry log` says why");
+            return Outcome::error(Some(name), &failure, Retry::Backoff);
+        };
+        if let Err(refusal) = node::ask_seeds(&self.profile, &config, rid, &mut self.refusals) {
+            if refusal.is_wait {
+                return Outcome::unasked(name, &refusal);
+            }
+            return Outcome {
+                message: format!("{name}: {refusal}"),
+                ..Outcome::error(Some(name), &refusal, Retry::Backoff)
+            };
+        }
         // The scope too, as `rad seed --scope followed` may have run during the fetch
         let followed = WaitAbout::of_merge(carried, first_seen);
         match node::seeding(&self.profile, &rid) {
@@ -1698,9 +1882,7 @@ impl Service {
             }
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         }
-        if let Some(config) = self.config()
-            && let Some(wait) = self.unchosen_wait(rid, carried, name, &config)
-        {
+        if let Some(wait) = self.unchosen_wait(rid, carried, name, &config) {
             return wait;
         }
         // Standing is read again under the lock `rm`, `report` and `add` take, so a stop typed
@@ -1782,7 +1964,17 @@ impl Service {
         let pushing = pushing_message(name);
         lock.note(&pushing);
         state::log(&self.dir, Level::Info, &pushing);
-        let outcome = match push::push(&self.profile, &self.dir, rid, carried, &config) {
+        let before = own_head(&self.profile, rid).ok().flatten();
+        let pushed = push::push(
+            &self.profile,
+            &self.dir,
+            rid,
+            carried,
+            &config,
+            &self.refusals,
+        );
+        self.note_written(rid, before);
+        let outcome = match pushed {
             Ok(pushed) => {
                 let outcome = match pushed.after {
                     Ok(after) => after_push(after, name),
@@ -1790,6 +1982,7 @@ impl Service {
                 };
                 with_published(outcome, pushed.published, name)
             }
+            Err(err) if err.is_wait => Outcome::unasked(name, &err),
             Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
         };
         // A command that waited on the lock says how the push it waited for ended
@@ -1860,6 +2053,12 @@ impl Service {
         ))
     }
 
+    /// Who is not known to have rad carry's last work in `rid`, as `status` names them.
+    fn takers(&self, rid: RepoId) -> &'static str {
+        let config = config::load(&self.dir).unwrap_or_default();
+        node::takers(&self.profile, &config, [rid])
+    }
+
     fn write_status(&self) {
         let merges = self
             .tracked
@@ -1912,6 +2111,25 @@ impl Service {
                             ..state::Said::default()
                         },
                     }))
+                    .chain(self.copy_waits.iter().map(|(rid, why)| Problem {
+                        rid: rid.to_string(),
+                        message: state::COPY_WAITS.to_owned(),
+                        said: state::Said {
+                            detail: Some(why.clone()),
+                            ..state::Said::default()
+                        },
+                    }))
+                    .chain(self.untaken.keys().map(|rid| Problem {
+                        rid: rid.to_string(),
+                        message: state::UNTAKEN.to_owned(),
+                        said: state::Said {
+                            detail: Some(view::untaken_detail(
+                                self.takers(*rid),
+                                &self.profile.id().to_string(),
+                            )),
+                            ..state::Said::default()
+                        },
+                    }))
                     .collect(),
                 merges,
                 first_seen: self.first_seen.clone(),
@@ -1921,6 +2139,31 @@ impl Service {
                 stalled: self.stalled.clone(),
             },
         );
+    }
+}
+
+/// The head of your signed refs in `rid`, `None` where you have none.
+fn own_head(profile: &Profile, rid: RepoId) -> Result<Option<Oid>, Error> {
+    let repo = profile
+        .storage
+        .repository(rid)
+        .context("opening the repo")?;
+    let name = format!("refs/namespaces/{}/refs/rad/sigrefs", profile.id());
+    match repo.backend.refname_to_id(&name) {
+        Ok(head) => Ok(Some(head.into())),
+        Err(err) if err.code() == radicle::git::raw::ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(err).context("reading your signed refs"),
+    }
+}
+
+/// The log line of a report written in `rid`, which counts as published once a seed has it.
+fn report_line(profile: &Profile, config: &Config, rid: RepoId, nid: &NodeId) -> String {
+    match node::is_report_taken(profile, config, rid, nid) {
+        Ok(true) => format!("Published the report of node {nid} in {rid}"),
+        Ok(false) | Err(_) => format!(
+            "Wrote the report of node {nid} in {rid} here, and {} is known to have it yet. `rad carry status` will say so until one does",
+            node::takers(profile, config, [rid])
+        ),
     }
 }
 
@@ -1943,6 +2186,8 @@ fn copied_line(copy: &copy::Copy, rid: RepoId, config: &Config) -> String {
 enum Ran {
     /// It ran, or can never run, and leaves the queue with this line.
     Done(Level, String),
+    /// It waits for a seed to answer and stays queued, with the line that says so.
+    Waits(String),
     /// It failed and stays queued.
     Failed(String),
 }
@@ -3003,6 +3248,15 @@ impl Outcome {
         }
     }
 
+    /// A push that waits for what your seeds have of your work, with why.
+    fn unasked(name: &Name, wait: &Error) -> Self {
+        let said = Said {
+            is_user_needed: true,
+            ..said(name, &format!("Not pushed yet, {wait}"), None)
+        };
+        Self::wait(format!("{name}: {wait}"), said, None, Retry::Backoff)
+    }
+
     /// A try that failed. The error is the row's note, so the row says only that it failed.
     fn error(name: Option<&Name>, err: &Error, retry: Retry) -> Self {
         Self {
@@ -3440,6 +3694,57 @@ mod tests {
             repo: Some("carry".to_owned()),
             branch: "master".to_owned(),
         }
+    }
+
+    #[test]
+    fn nothing_is_written_on_answers_from_before_the_nodes_stream_ended() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let home = radicle::profile::Home::new(dir.path()).expect("a home");
+        let alias = "me".parse().expect("an alias");
+        let profile = Profile::init(home, alias, None, radicle::crypto::Seed::new([7; 32]))
+            .expect("a profile");
+        let socket = dir.path().join("fake.sock");
+        let node = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        let ended = Arc::new(AtomicU64::new(0));
+        let mut refusals = node::Refusals::new(Arc::clone(&ended));
+        let (sender, receiver) = mpsc::channel();
+        let counter = Arc::clone(&ended);
+        thread::spawn(move || listen(&socket, &sender, &counter));
+        let stream = node.accept().expect("the subscribe");
+        assert!(matches!(receiver.recv(), Ok(Message::Connected(0))));
+        let config = Config::default();
+        let carry = config::dir(dir.path());
+        let write = |refusals: &mut node::Refusals| {
+            [
+                node::ask_seeds(&profile, &config, rid(1), refusals).err(),
+                copy::write(&profile, &carry, rid(1), &[], &config, refusals).err(),
+            ]
+            .map(|err| err.is_some_and(|err| err.is_wait))
+        };
+        assert_eq!(write(&mut refusals), [false, false]);
+        // The node stops, and the message that says so is not taken, as in a long pass
+        drop(stream);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ended.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(write(&mut refusals), [true, true]);
+        refusals.forget_shown(1);
+        assert_eq!(write(&mut refusals), [false, false]);
+    }
+
+    #[test]
+    fn a_repo_a_seed_was_slow_with_goes_last_whatever_is_due_in_it() {
+        let nid = NodeId::from([1; 32]);
+        let mut refusals = node::Refusals::default();
+        refusals.time_out(rid(3), nid, "timed out");
+        thread::sleep(Duration::from_millis(2));
+        refusals.time_out(rid(1), nid, "timed out");
+        let [publishes, copies, merges] = [1, 2, 3].map(|byte| BTreeSet::from([rid(byte)]));
+        assert_eq!(
+            in_order(&[&publishes, &copies, &merges], &refusals),
+            [rid(2), rid(3), rid(1)]
+        );
     }
 
     /// A reported node's change the push published on the patch `byte` repeated.

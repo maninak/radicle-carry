@@ -5,6 +5,8 @@ pub struct Error {
     /// Ends in `: `, or is empty when the message says it all.
     context: String,
     source: Box<dyn std::error::Error + Send + Sync>,
+    /// Nothing failed, and time alone may clear it.
+    pub is_wait: bool,
 }
 
 impl Error {
@@ -13,6 +15,7 @@ impl Error {
         Self {
             context: format!("{}: ", context.into()),
             source: message.into(),
+            is_wait: false,
         }
     }
 
@@ -22,6 +25,15 @@ impl Error {
         Self {
             context: String::new(),
             source: message.into(),
+            is_wait: false,
+        }
+    }
+
+    /// A refusal that only waits for a seed to answer.
+    pub fn wait(message: impl Into<String>) -> Self {
+        Self {
+            is_wait: true,
+            ..Self::refusal(message)
         }
     }
 }
@@ -38,6 +50,7 @@ where
         self.map_err(|source| Error {
             context: format!("{}: ", context.into()),
             source: source.into(),
+            is_wait: false,
         })
     }
 }

@@ -73,7 +73,7 @@ fn signed_tip(
     }
 }
 
-fn sigrefs_ref(user: &PublicKey) -> String {
+pub fn sigrefs_ref(user: &PublicKey) -> String {
     format!("refs/namespaces/{user}/refs/rad/sigrefs")
 }
 
@@ -151,8 +151,9 @@ pub fn push(
     rid: RepoId,
     carried: &Carried,
     config: &Config,
+    refusals: &node::Refusals,
 ) -> Result<Pushed, Error> {
-    node::refuse_fork(profile, config, rid)?;
+    node::refuse_fork(profile, config, rid, refusals)?;
     let user = *profile.id();
     let repo = profile
         .storage
