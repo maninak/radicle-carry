@@ -139,12 +139,12 @@ rad carry service install|uninstall  # the systemd user unit
 
 A bare `rad carry` prints the status and never pushes anything.
 
-`rm`, `report`, `list` and `status` work with the Radicle CLI's node stopped, and `add` needs it running. What needs that node is queued and will run when it starts, before anything is pushed. Only the publishing of a report can come later, as it waits for your seeds to answer, like every push and copy.
+`rm`, `report`, `list` and `status` work with the Radicle CLI's node stopped, and `add` needs it running. What needs that node is queued and will run when it starts, before anything is pushed. Only the publishing of a report can come later.
 
 Exit codes: 0 success, 1 failure, 2 usage error, 3 when you are needed:
 
 - `rad carry status` shows a `!` or `✗`.
-- `rad carry report` wrote the report in a repository where none of your seeds is known to have it yet, or still has part of it queued while your node runs or when you run it again ([every case](docs/formats.md#exit-code-3)).
+- `rad carry report` wrote a report that none of your seeds is known to have yet, or part of it is still queued ([every case](docs/formats.md#exit-code-3)).
 - `rad carry report` lists a private repository the reported node can still read, a revision it pushed that is still open, or a change it signed as you that your namespace lacks.
 - `rad carry service install` finishes but the service cannot reach your ssh-agent.
 
@@ -194,43 +194,19 @@ An issue or patch whose history here and a carrier's, or two carriers', have div
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running, so the two start and stop together. Otherwise the service starts at every login and waits while the Radicle CLI's node is down, which suits a node started with `rad node start`. Run `rad carry service install` again after you enable or disable `radicle-node.service`, or after you start `radicle-node.service` if it was stopped when you installed, so the service follows.
 
-After you restore a backup of the Radicle CLI's node, read [After you restore a backup](#after-you-restore-a-backup) before you start that node or `rad carry`.
-
 `rad carry` reads your Radicle CLI's private key as `rad` does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in. To push before you log in, as after a reboot with lingering on, see [docs/push-before-login.md](docs/push-before-login.md).
 
 ### After you restore a backup
 
-Restore with [`rad backup`](https://github.com/maninak/radicle-backup) 0.7.0 or newer. It compares each repository with your seeds, installs the copy that has more of your work, and names each repository you still have to check. [Step 4 of its RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository) shows how to check one.
+Restore with [`rad backup`](https://github.com/maninak/radicle-backup) 0.7.0 or newer. It installs the copy that has more of your work and names each repository you still have to check. [Step 4 of its RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository) shows how to check one.
 
-If you restored your home another way, check every repository as in that step before you start its node or `rad carry`. The restored copy may lack changes you made after the backup, and the Radicle CLI's node never fetches your own changes into a repository it already has. If it lacks some, the next change signed there, by the node, `rad`, `git push` or `rad carry`, splits your history for good, and seeds then refuse your later changes.
+If you restored your home another way, check every repository as in that step before you start its node or `rad carry`. If the restored copy lacks changes you made after the backup, the next change signed there, even by the node itself, splits your history for good, and seeds then refuse your later changes.
 
 If you reported a node after the backup was made, run `rad carry report <NID>` again before you start `rad carry`. The restored copy does not know of that report.
 
-`rad carry` also checks by itself. After each start of the Radicle CLI's node or of `rad carry`, and before its first push, copy or report in a public repository, it asks your seeds which signed changes of yours they have there. It writes nothing in the repository until each seed in `preferredSeeds` of your `config.json` has answered, and each node in `node.connect` that is up or known to have the repository, and none of them has newer work of yours. `rad carry status` names the seed it waits for. For a report, `rad carry log` does. It holds back only what it writes itself, not what the node, `rad` or `git push` sign there.
+After each start of the node or of `rad carry`, before `rad carry` first writes in a public repository, it asks your seeds for newer work of yours, and writes nothing there while one has some or has not answered. It does not hold back what the node, `rad` or `git push` sign. It can't ask about a private repository, so check those as above. If your config names no seed, which is how `rad auth` leaves it, `rad carry` does not check before a push or a copy, so add a seed you use to `preferredSeeds` before you start the node.
 
-A preferred seed that doesn't have a repository holds back the first push, copy or report there after each start for 10 to 20 minutes, so keep `rad carry` running, also after `rad carry report`.
-
-To ask your seeds, `rad carry` runs a second `radicle-node` for a few seconds with a throwaway key. Other nodes keep an entry for it named `rad-carry`, and may list it for the repository for a while.
-
-A virtual machine rolled back to a snapshot that was taken while it ran restarts nothing, so `rad carry` does not ask again. After such a rollback, restart the Radicle CLI's node and `rad carry` first.
-
-If your config names no seed, which is how `rad auth` leaves it, `rad carry` does not check for newer work of yours before a push or a copy, and a report needs only one node that has the repository to answer. Add a seed you use to `preferredSeeds`, then restart the node.
-
-After a restore, check each private repository yourself. `rad carry`'s second node can't ask about those, because a seed shows a private repository only to nodes on its allow list. `rad carry` still waits for each of your seeds known to have the repository, and writes nothing while one has announced newer work of yours. That can miss newer work, because your node keeps only the last thing each seed announced there, which may be someone else's change. On a home restored without `node.db`, it also cannot know of a seed that is down.
-
-In a public repository, `rad carry` cannot know of newer work that only a `node.connect` node has, if that node is off and the restored `node.db` does not name it as having the repository. So start such a node first and check with `rad node status` that yours is connected to it, or put it in `preferredSeeds`.
-
-When `rad carry` says a seed has newer work of yours:
-
-If the named node is not in `preferredSeeds` or `node.connect`, its claim is unproven. Check the repository as in step 2. If nothing is missing, run `rad block <NID>`, unless it is one of your own nodes.
-
-1. If you never restored a backup and only one node runs with your Radicle CLI's private key, a stolen node may have that key. Report the stolen node (see [If you lose a phone](#if-you-lose-a-phone)), on each of your other nodes too, as its report waits here with everything else in that repository. Your Radicle CLI's private key may be exposed, so move to a new identity.
-2. Otherwise stop `rad carry` and the Radicle CLI's node, and stop for good a node any other computer runs with the same private key. Check the repository as in [step 4 of RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository), with the named seed first. Then start both again.
-3. If `rad carry` then still names that seed, write nothing in the repository and do step 2 again. If it names the seed once more after the check said KEEP a second time, or after you put that seed's own copy in place, the seed announces a split or false history. Only then, take it out of `preferredSeeds` and `node.connect`, put another in its place, and restart the node.
-
-When `rad carry` waits for a seed that is gone for good, check the repository against your other seeds as in step 2. If nothing is missing, take that seed out of `preferredSeeds` and `node.connect`, put another in its place, and restart the node.
-
-When `rad carry` says a fetch from a seed failed, it writes nothing in that repository until one works, as the seed may hold newer work or a stop request it could not read. If the reason says that a delegate's `rad/sigrefs` has diverged, that delegate's own history is split between this computer and the seed, so ask that delegate to repair it. Otherwise run `rad sync --fetch --seed <NID> <RID>` to see whether the failure lasts, and check the seed if it is yours. You cannot leave a seed out for one repository only. Taking it out of `preferredSeeds` and `node.connect` drops it for every repository, so do that only after you checked the repository as in step 2.
+Before you start the node, read [what `rad carry` can't check](docs/after-a-restore.md#what-it-cant-check) if you use a `node.connect` node that is often off, or rolled back a virtual machine. The same page says what to do when `rad carry` names a seed.
 
 ## If you lose a phone
 
@@ -240,7 +216,7 @@ If you never protected that key on the carrier, treat your Radicle CLI's private
 
 A report is public and permanent. It publishes a final report in every repository you are a delegate of, and `rad carry add` refuses that node from then on, so a found phone needs a new carrier node. Whether or not you protected the key, report a lost carrier first, because an added carrier can ask for a fast-forward of your default branch to any commit a patch's newest revision names. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after, and works with the Radicle CLI's node stopped. What was already copied into your namespace stays published, as a change others fetched cannot be pulled back. `rad carry report` lists each issue and patch where the node signed changes as you that your namespace lacks.
 
-Where one of your seeds has newer work of yours, or has not answered yet, the report waits, and `rad carry log` names that seed. Once the report is written here, `rad carry report` and `rad carry status` say so until one of your seeds is known to have it. If a seed took it while your node was stopped, they keep saying so until your next change in that repository. A seed that keeps the repository with scope `followed`, where you are no delegate, never takes your work unless it follows you, so run `rad follow <your Node ID>` on it. Until the report is out, report the node on your other nodes too. [After you restore a backup](#after-you-restore-a-backup) says what to do about a seed that has newer work of yours or doesn't answer.
+Where one of your seeds has newer work of yours, or has not answered yet, the report waits, and `rad carry log` names that seed. Once the report is written here, `rad carry report` and `rad carry status` say so until one of your seeds is known to have it. Until the report is out, report the node on your other nodes too. [docs/after-a-restore.md](docs/after-a-restore.md) says what to do about that seed, or when the report still doesn't get out.
 
 `rad carry report` also blocks the node, and its final report makes your other nodes stop trusting it too. A report does not take the node off the allow list of a private repository, so `rad carry report` prints the `rad id update` command that removes it, for each private repository whose identity lets that node read it.
 

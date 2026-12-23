@@ -391,9 +391,10 @@ pub fn fetched(
     }
 }
 
-/// Where the README says what to do about newer signed refs elsewhere, or about a seed that does
+/// The page that says what to do about newer signed refs elsewhere, or about a seed that does
 /// not answer, by full URL, as a user who installed from a package has no README.
-const RESTORED: &str = "https://github.com/maninak/radicle-carry#after-you-restore-a-backup";
+const RESTORED: &str =
+    "https://github.com/maninak/radicle-carry/blob/master/docs/after-a-restore.md";
 
 /// Why a report waits in a repo only this computer has, as a private one can be. See
 /// `is_quiet` in `src/main.rs` for when it needs the user.
