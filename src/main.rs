@@ -1389,8 +1389,9 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     let reached = delegate.len() - failed.len();
                     if reached > 0 {
                         lines.push(format!(
-                            "Published the report in {reached} {}, so your other nodes will stop using {shown}.",
-                            plural(reached, "repository", "repositories")
+                            "Published the report in {reached} {}, so your other nodes that have {} will stop using {shown}.",
+                            plural(reached, "repository", "repositories"),
+                            plural(reached, "it", "them")
                         ));
                     }
                     let reached_ever = config
