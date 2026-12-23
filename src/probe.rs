@@ -78,7 +78,7 @@ fn home_in(carry_dir: &Path) -> PathBuf {
 }
 
 fn lock_file(carry_dir: &Path) -> Result<fs::File, Error> {
-    fs::create_dir_all(carry_dir).context("creating rad carry's folder")?;
+    config::make_dir(carry_dir).context("creating rad carry's folder")?;
     fs::OpenOptions::new()
         .write(true)
         .create(true)

@@ -7,7 +7,9 @@ After=gnome-keyring-ssh.service ssh-agent.service
 # `rad carry service install` rewrites this path to the binary it runs from
 ExecStart=/usr/bin/rad-carry run
 # rad carry exits when it has no key source at all, and a restart reads the manager's
-# environment again, which picks up an agent that started later
+# environment again, which picks up an agent that started later. It exits too when your home was
+# replaced by one with a different key, or your profile does not load once your node starts again,
+# and a restart reads both anew
 Restart=on-failure
 RestartSec=30
 # Nothing it runs gains privileges, and its /tmp is its own where systemd applies that to user

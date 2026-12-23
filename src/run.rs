@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use radicle::Profile;
 use radicle::cob::patch::PatchId;
+use radicle::crypto::ssh::Keystore;
 use radicle::git::Oid;
 use radicle::identity::RepoId;
 use radicle::node::{Event, Handle as _, Node, NodeId};
@@ -176,8 +177,9 @@ struct Service {
     /// each heartbeat, as a change of yours from the Radicle CLI that clears one wakes nothing.
     copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
     /// The head of your signed refs after rad carry's last push or copy in each repo where it
-    /// is not known to be out yet, which `status` shows. Kept across restarts through the status file.
-    untaken: BTreeMap<RepoId, Oid>,
+    /// is not known to be out yet, which `status` shows. Kept across restarts through the status
+    /// file, `None` while the head could not be read since.
+    untaken: BTreeMap<RepoId, Option<Oid>>,
     /// Seeds turning away every fetch of a repo, so one counts once it has for long enough.
     refusals: node::Refusals,
 }
@@ -192,13 +194,12 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     thread::spawn(move || listen(&socket, &sender, &counter));
     let last = state::read_status(&dir).unwrap_or_default();
     let cleared = state::read_cleared(&dir);
-    let untaken = heads_now(
-        &profile,
-        last.problems
-            .iter()
-            .filter(|problem| problem.message == state::UNTAKEN)
-            .filter_map(|problem| problem.rid.parse().ok()),
-    );
+    let untaken: Vec<RepoId> = last
+        .problems
+        .iter()
+        .filter(|problem| problem.message == state::UNTAKEN)
+        .filter_map(|problem| problem.rid.parse().ok())
+        .collect();
     let mut service = Service {
         profile,
         dir,
@@ -236,9 +237,10 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         not_yours: std::collections::HashSet::new(),
         refusals: node::Refusals::new(ended),
         copy_held: BTreeMap::new(),
-        untaken,
+        untaken: BTreeMap::new(),
     };
     state::log(&service.dir, Level::Info, "rad carry started");
+    service.read_heads(untaken);
     if let Err(error) = crate::probe::clear_leftover(&service.dir) {
         state::log(&service.dir, Level::Error, &error.to_string());
     }
@@ -284,29 +286,24 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         // Most node events concern no merge, and come often on a node with peers
         let mut is_idle_event = false;
         service.refusals.begin_pass();
-        match receiver.recv_timeout(timeout) {
+        let woken = receiver.recv_timeout(timeout);
+        // Before anything is written, as the home may have been replaced since the last look
+        service.check_home()?;
+        match woken {
             Ok(Message::Connected(ended)) => {
+                service.profile = match reloaded(&service.profile, load_profile()) {
+                    Ok(profile) => profile,
+                    Err(why) => return Err(service.stopped(&why)),
+                };
                 // Events before this subscribe were not seen, so a stop request may have
                 // arrived unread, and nothing is pushed until every repo is read again
                 service.stalled = None;
                 service.sweep = Sweep::Reading;
                 service.sweep_retry = None;
-                match reloaded(&service.profile, Profile::load()) {
-                    Ok(profile) => {
-                        service.profile = profile;
-                        service.untaken =
-                            heads_now(&service.profile, service.untaken.keys().copied());
-                        service.is_subscribed = true;
-                        service.refusals.forget_shown(ended);
-                        service.pass_all();
-                    }
-                    // Without `is_subscribed` nothing is signed or pushed until the next subscribe
-                    Err(why) => {
-                        state::log(&service.dir, Level::Error, &format!("Not writing: {why}"));
-                        service.is_node_running = true;
-                        service.stalled = Some(why);
-                    }
-                }
+                service.read_heads(service.untaken.keys().copied().collect());
+                service.is_subscribed = true;
+                service.refusals.forget_shown(ended);
+                service.pass_all();
             }
             Ok(Message::StreamEnded { is_node_running }) => {
                 // Nothing is pushed until the next subscribe has read every repo again, also
@@ -373,6 +370,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         }
         // Timers run whatever woke the loop, as a busy node's events would otherwise keep
         // the timeout from ever firing
+        service.check_home()?;
         let has_acted = service.run_due();
         if !is_idle_event || has_acted {
             service.write_status();
@@ -380,21 +378,45 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     }
 }
 
+const OTHER_HOME: &str = "your Radicle home is not the one rad carry started with. If no service runs rad carry, start it again";
+
+/// Whether the home of `keystore` now holds a different key than that of `user`, so what is there is
+/// not for this run to write. A key file that is missing or cannot be read does not say so.
+fn has_other_key(keystore: &Keystore, user: &NodeId) -> bool {
+    matches!(keystore.public_key(), Ok(Some(key)) if key != *user)
+}
+
+/// Writes `status`, unless the home of `keystore` was replaced by one with a different key. A pass
+/// can outlast the home it began in, and the run loop looks only between passes.
+fn write_status_of(keystore: &Keystore, user: &NodeId, dir: &Path, status: &state::Status) {
+    if !has_other_key(keystore, user) {
+        state::write_status(dir, status);
+    }
+}
+
+/// The profile, tried for two seconds, as a save under way can leave config.json half written.
+fn load_profile() -> Result<Profile, radicle::profile::Error> {
+    for _ in 0..4 {
+        if let Ok(profile) = Profile::load() {
+            return Ok(profile);
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    Profile::load()
+}
+
 /// The profile as the node that just came up has it, whose config.json may name other seeds than at
 /// the last subscribe. The event thread, the status and the log stay with the home rad carry
-/// started with, so another home, or another key in it, needs a restart of rad carry.
+/// started with, so rad carry stops for another home, or a different key in it.
 fn reloaded(
     held: &Profile,
     loaded: Result<Profile, radicle::profile::Error>,
 ) -> Result<Profile, String> {
     let profile = loaded.map_err(|err| {
-        format!("your Radicle profile does not load ({err}), so restart rad carry once it does")
+        format!("your Radicle profile does not load ({err}). If no service runs rad carry, start it again once it loads")
     })?;
     if profile.id() != held.id() || profile.home.path() != held.home.path() {
-        return Err(
-            "your Radicle home is not the one rad carry started with, so restart rad carry"
-                .to_owned(),
-        );
+        return Err(OTHER_HOME.to_owned());
     }
     Ok(profile)
 }
@@ -598,11 +620,39 @@ impl Service {
         match own_head(&self.profile, rid) {
             Ok(head) if head == before => {}
             Ok(Some(head)) => {
-                self.untaken.insert(rid, head);
+                self.untaken.insert(rid, Some(head));
                 self.drop_taken();
             }
             Ok(None) => {}
-            Err(err) => self.log_once(Level::Error, format!("{rid}: {err}")),
+            Err(err) => {
+                self.untaken.insert(rid, None);
+                self.log_once(Level::Error, format!("{rid}: {err}"));
+            }
+        }
+    }
+
+    /// Reads the head of your signed refs in each of `rids`, repos with work not known to be out yet,
+    /// again after a start of rad carry or of the node. It stands for the head of then, which is at
+    /// most as new. One that cannot be read keeps the head held, if any, and its row in `status`.
+    fn read_heads(&mut self, rids: Vec<RepoId>) {
+        for rid in rids {
+            match own_head(&self.profile, rid) {
+                Ok(Some(head)) => {
+                    self.untaken.insert(rid, Some(head));
+                }
+                Ok(None) => {
+                    self.untaken.remove(&rid);
+                }
+                Err(err) => {
+                    self.untaken.entry(rid).or_insert(None);
+                    self.log_once(
+                        Level::Error,
+                        format!(
+                            "{rid}: couldn't tell whether your last change there is out: {err}"
+                        ),
+                    );
+                }
+            }
         }
     }
 
@@ -622,6 +672,12 @@ impl Service {
                 self.untaken.remove(&rid);
                 continue;
             }
+            if head.is_none() {
+                self.read_heads(vec![rid]);
+            }
+            let Some(Some(head)) = self.untaken.get(&rid).copied() else {
+                continue;
+            };
             match node::is_taken(&self.profile, &config, rid, head) {
                 Ok(true) => {
                     self.untaken.remove(&rid);
@@ -861,12 +917,13 @@ impl Service {
     }
 
     /// The lock, `None` at once while another command holds it, or where it cannot be taken, which is
-    /// logged.
+    /// logged, or in a home that now holds a different key, whose config is not for this run to save.
     fn try_lock(&self) -> Option<config::Lock> {
-        config::try_lock(&self.dir).unwrap_or_else(|err| {
+        let lock = config::try_lock(&self.dir).unwrap_or_else(|err| {
             state::log(&self.dir, Level::Error, &err.to_string());
             None
-        })
+        });
+        lock.filter(|_| !self.is_home_replaced())
     }
 
     /// Replaces each queued publish that names no repo with one per repo where the user is a
@@ -1001,43 +1058,22 @@ impl Service {
         if read.requests.is_empty() {
             return Ok(());
         }
-        // Applied to a copy first, as most are recorded already and need no lock, which
-        // `rad carry report` can hold for minutes
-        const UNREAD: &str = "cannot read your carriers to record a pause";
-        let mut seen = self.config().ok_or(UNREAD)?;
-        let applied = apply_requests(&mut seen, rid, read.requests.clone(), state::now());
-        for by in &applied.from_reported {
-            self.log_once(
-                Level::Info,
-                format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
-            );
-        }
-        if !applied.has_changed {
-            return Ok(());
-        }
-        let dir = self.dir.clone();
-        let lock = config::lock(&self.dir, || {
-            state::log(
-                &dir,
-                Level::Info,
-                "Waiting for another rad carry command to finish, to record a pause",
-            );
-        });
-        let _lock = match lock {
-            Ok(took) => took.into_lock(),
+        let config = self.config().ok_or("cannot read your carriers")?;
+        let is_replaced = || self.is_home_replaced();
+        let applied = match record_requests(&self.dir, config, rid, read.requests, is_replaced) {
+            Ok(Some(applied)) => applied,
+            // The run loop logs it, and stops
+            Ok(None) => return Err(OTHER_HOME.to_owned()),
             Err(err) => {
                 state::log(&self.dir, Level::Error, &err.to_string());
                 return Err(err.to_string());
             }
         };
-        let mut config = self.config().ok_or(UNREAD)?;
-        let applied = apply_requests(&mut config, rid, read.requests, state::now());
-        if !applied.has_changed {
-            return Ok(());
-        }
-        if let Err(error) = config::save(&self.dir, &config) {
-            state::log(&self.dir, Level::Error, &error.to_string());
-            return Err(error.to_string());
+        for by in &applied.from_reported {
+            self.log_once(
+                Level::Info,
+                format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
+            );
         }
         for (nid, name) in &applied.reported {
             self.log_reported(rid, nid, name);
@@ -1081,6 +1117,10 @@ impl Service {
     /// an error and marks the sweep unread, because a request in it could name the node about
     /// to be pushed for.
     fn apply_stored_stops(&mut self, config: &mut Config) -> Result<(), Error> {
+        // The home may have been replaced while the caller waited for the lock
+        if self.is_home_replaced() {
+            return Err(Error::refusal(OTHER_HOME));
+        }
         let profile = self.profile.clone();
         let rids = match repos(profile.storage.path()) {
             Ok(rids) => rids,
@@ -1158,8 +1198,13 @@ impl Service {
     /// wait on it, because standing is already written: what is queued only tells the node and the
     /// network. Once the sweep is done, nothing runs while another command holds the lock, as
     /// `rad carry report` holds it for as long as it asks your seeds, and what ran is recorded
-    /// under it.
+    /// under it. The sweep itself does not wait for the lock and tries them all the same, because
+    /// each is tried before the first push.
     fn run_pending(&mut self, is_due: impl Fn(Option<RepoId>) -> bool) {
+        // What a home with a different key has queued is for its own node and user
+        if self.is_home_replaced() {
+            return;
+        }
         let Some(config) = self.config() else {
             return;
         };
@@ -1178,8 +1223,8 @@ impl Service {
         };
         let user = *self.profile.id();
         // A publish queued where the profile did not load names no repo, so it is spread over
-        // every repo where the user is a delegate before it runs. Without a subscription this may be
-        // the profile of a home that was replaced since
+        // every repo where the user is a delegate before it runs. Not before a subscribe has loaded
+        // the profile again, as a key file missing until then does not tell whose home this is
         let config = if self.is_subscribed
             && is_due(None)
             && config
@@ -1194,6 +1239,7 @@ impl Service {
             config
         };
         let mut done = Vec::new();
+        let mut said = Vec::new();
         let mut queued: Vec<_> = config
             .pending
             .iter()
@@ -1209,14 +1255,12 @@ impl Service {
                 continue;
             }
             if nid == user {
-                state::log(
-                    &self.dir,
-                    Level::Error,
-                    &format!(
-                        "Dropped a queued {:?} naming the Radicle CLI's node, which rad carry never acts on",
-                        pending.act
-                    ),
+                let line = format!(
+                    "Dropped a queued {:?} naming the Radicle CLI's node, which rad carry never acts on",
+                    pending.act
                 );
+                self.log_once(Level::Error, line.clone());
+                said.push(line);
                 done.push(pending.clone());
                 continue;
             }
@@ -1269,7 +1313,8 @@ impl Service {
             };
             match ran {
                 Ran::Done(level, line) => {
-                    state::log(&self.dir, level, &line);
+                    self.log_once(level, line.clone());
+                    said.push(line);
                     done.push(pending.clone());
                 }
                 Ran::Waits(line) => self.log_once(Level::Info, line),
@@ -1285,7 +1330,8 @@ impl Service {
         if done.is_empty() {
             return;
         }
-        // Unrecorded, what ran runs again in the next pass, which changes nothing
+        // Unrecorded, what ran stays queued and runs again, unlogged. An Unfollow then undoes a
+        // `rad follow` typed in between
         let Some(_lock) = self.try_lock() else {
             return;
         };
@@ -1307,6 +1353,11 @@ impl Service {
         }
         if let Err(error) = config::save(&self.dir, &config) {
             state::log(&self.dir, Level::Error, &error.to_string());
+            return;
+        }
+        // Queued anew, it is logged anew
+        for line in said {
+            self.logged.remove(&line);
         }
     }
 
@@ -2093,6 +2144,24 @@ impl Service {
         node::takers(&self.profile, &config, [rid])
     }
 
+    fn is_home_replaced(&self) -> bool {
+        has_other_key(&self.profile.keystore, self.profile.id())
+    }
+
+    /// An error that stops the run where the home now holds a different key.
+    fn check_home(&self) -> Result<(), Error> {
+        if self.is_home_replaced() {
+            return Err(self.stopped(OTHER_HOME));
+        }
+        Ok(())
+    }
+
+    /// Stops the run. `main` prints the error, so only the log file is left.
+    fn stopped(&self, why: &str) -> Error {
+        state::record(&self.dir, Level::Error, &format!("Stopped: {why}"));
+        Error::msg("reading your Radicle profile again", why)
+    }
+
     fn write_status(&self) {
         let merges = self
             .tracked
@@ -2116,7 +2185,9 @@ impl Service {
                 said: tracked.said.clone(),
             })
             .collect();
-        state::write_status(
+        write_status_of(
+            &self.profile.keystore,
+            self.profile.id(),
             &self.dir,
             &state::Status {
                 updated: state::now(),
@@ -2174,13 +2245,6 @@ impl Service {
             },
         );
     }
-}
-
-/// The head of your signed refs now in each of `rids`, for work not known to be out yet that was
-/// noted before a restart. It stands for the head of then, which is at most as new.
-fn heads_now(profile: &Profile, rids: impl Iterator<Item = RepoId>) -> BTreeMap<RepoId, Oid> {
-    rids.filter_map(|rid| Some((rid, own_head(profile, rid).ok()??)))
-        .collect()
 }
 
 /// The head of your signed refs in `rid`, `None` where you have none.
@@ -2724,6 +2788,48 @@ struct Applied {
     from_reported: Vec<NodeId>,
     /// Whether the config changed, so it is saved.
     has_changed: bool,
+}
+
+/// Applies `requests`, read in `rid`, to `config` as last read, and saves what they change under
+/// the lock. That a report is in one more repo is left for a later read while another command
+/// holds the lock, as `rad carry report` holds it for as long as it publishes, and notes that
+/// itself. A pause or a report the config lacks waits for the lock. `None`, with nothing saved,
+/// where the home `is_replaced` by the time the lock is taken.
+fn record_requests(
+    dir: &Path,
+    mut config: Config,
+    rid: RepoId,
+    requests: Vec<hold::Request>,
+    is_replaced: impl Fn() -> bool,
+) -> Result<Option<Applied>, config::Error> {
+    let applied = apply_requests(&mut config, rid, requests.clone(), state::now());
+    if !applied.has_changed {
+        return Ok(Some(applied));
+    }
+    let _lock = if applied.paused.is_empty() && applied.reported.is_empty() {
+        match config::try_lock(dir)? {
+            Some(lock) => lock,
+            None => return Ok(Some(applied)),
+        }
+    } else {
+        config::lock(dir, || {
+            state::log(
+                dir,
+                Level::Info,
+                "Waiting for another rad carry command to finish, to record a pause or a report",
+            );
+        })?
+        .into_lock()
+    };
+    if is_replaced() {
+        return Ok(None);
+    }
+    let mut config = config::load(dir)?;
+    let applied = apply_requests(&mut config, rid, requests, state::now());
+    if applied.has_changed {
+        config::save(dir, &config)?;
+    }
+    Ok(Some(applied))
 }
 
 /// Pauses the node each of `requests`, read in `rid`, names, unless its writer or that node was
@@ -3950,6 +4056,74 @@ mod tests {
         assert_eq!(config.reported[0].published, found);
         assert_eq!(config.pending, queued);
         assert!(!apply_requests(&mut config, rid(2), vec![report], 30).has_changed);
+    }
+
+    #[test]
+    fn a_held_lock_keeps_a_pause_waiting_but_not_the_note_that_a_report_is_in_one_more_repo() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let report = hold::Request {
+            is_final: true,
+            ..request(9, 2, 1, 1)
+        };
+        let mut config = Config::default();
+        apply_requests(&mut config, rid(1), vec![report.clone()], 10);
+        config::save(dir.path(), &config).expect("it saves");
+        let record = |request: hold::Request| {
+            let (sender, receiver) = mpsc::channel();
+            let dir = dir.path().to_owned();
+            thread::spawn(move || {
+                let config = config::load(&dir).expect("a config");
+                let applied = record_requests(&dir, config, rid(2), vec![request], || false);
+                sender.send(applied.is_ok())
+            });
+            receiver
+        };
+        let read = || config::load(dir.path()).expect("a config");
+        let lock = config::try_lock(dir.path()).expect("a lock file");
+        assert!(lock.is_some());
+        let noted = record(report.clone()).recv_timeout(Duration::from_secs(10));
+        assert_eq!(noted, Ok(true));
+        assert_eq!(read().reported[0].published, [rid(1).to_string()]);
+        let paused = record(request(3, 4, 2, 2));
+        let early = paused.recv_timeout(Duration::from_millis(500));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        drop(lock);
+        assert_eq!(paused.recv_timeout(Duration::from_secs(10)), Ok(true));
+        assert_eq!(read().standing(&nid(4)), Standing::Held);
+        let noted = record(report).recv_timeout(Duration::from_secs(10));
+        assert_eq!(noted, Ok(true));
+        let both = [rid(1), rid(2)].map(|rid| rid.to_string());
+        assert_eq!(read().reported[0].published, both);
+    }
+
+    #[test]
+    fn a_home_with_a_different_key_once_the_lock_is_taken_gets_no_pause() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let requests = vec![request(3, 4, 2, 2)];
+        let applied = record_requests(dir.path(), Config::default(), rid(1), requests, || true);
+        assert!(matches!(applied, Ok(None)));
+        let config = config::load(dir.path()).expect("a config");
+        assert_eq!(config.standing(&nid(4)), Standing::NotAdded);
+    }
+
+    #[test]
+    fn only_a_key_that_was_read_can_say_that_the_home_was_replaced() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let keystore = Keystore::new(&dir.path());
+        assert!(!has_other_key(&keystore, &nid(1)));
+        let user = keystore
+            .init("user", None, radicle::crypto::Seed::new([1; 32]))
+            .expect("a key");
+        assert!(!has_other_key(&keystore, &user));
+        assert!(has_other_key(&keystore, &nid(1)));
+        let written = |user: &NodeId| {
+            write_status_of(&keystore, user, dir.path(), &state::Status::default());
+            state::read_status(dir.path()).is_some()
+        };
+        assert!(!written(&nid(1)));
+        assert!(written(&user));
+        std::fs::write(dir.path().join("radicle.pub"), "").expect("it writes");
+        assert!(!has_other_key(&keystore, &nid(1)));
     }
 
     /// An empty list would read as a storage holding no stop request.
