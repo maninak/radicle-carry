@@ -241,7 +241,7 @@ pub fn install_from_env() -> Result<Installed, Error> {
         ));
     }
     let path = absolute_path(&env::var("PATH").context("reading PATH")?);
-    for needed in ["git", "git-remote-rad"] {
+    for needed in ["git", "git-remote-rad", "radicle-node"] {
         if !on_path(needed, &path) {
             return Err(Error::msg(
                 "installing the service",

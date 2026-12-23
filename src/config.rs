@@ -88,7 +88,7 @@ pub struct Reported {
     pub at: u64,
     /// The report's id, 16 random bytes as hex, the same in every repo.
     pub id: String,
-    /// The repos the final report was published in.
+    /// The repos the final report is written in here. A seed may not have it from there yet.
     #[serde(default)]
     pub published: Vec<String>,
 }
@@ -341,9 +341,7 @@ fn lock_path(dir: &Path) -> PathBuf {
     dir.join("lock")
 }
 
-/// Takes the lock, calling `on_wait` once when it is still held after ten seconds, then waiting
-/// on, because a stop that skipped the lock could miss the push it should stop.
-pub fn lock(dir: &Path, on_wait: impl FnOnce()) -> Result<Took, Error> {
+fn open_lock(dir: &Path) -> Result<fs::File, Error> {
     let path = lock_path(dir);
     let open = || -> io::Result<fs::File> {
         fs::create_dir_all(dir)?;
@@ -354,10 +352,27 @@ pub fn lock(dir: &Path, on_wait: impl FnOnce()) -> Result<Took, Error> {
             .truncate(false)
             .open(&path)
     };
-    let mut file = open().map_err(|source| Error::Write {
-        path: path.clone(),
-        source,
-    })?;
+    open().map_err(|source| Error::Write { path, source })
+}
+
+/// Takes the lock, or gives `None` at once where something holds it.
+pub fn try_lock(dir: &Path) -> Result<Option<Lock>, Error> {
+    let file = open_lock(dir)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock { file })),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(source)) => Err(Error::Write {
+            path: lock_path(dir),
+            source,
+        }),
+    }
+}
+
+/// Takes the lock, calling `on_wait` once when it is still held after ten seconds, then waiting
+/// on, because a stop that skipped the lock could miss the push it should stop.
+pub fn lock(dir: &Path, on_wait: impl FnOnce()) -> Result<Took, Error> {
+    let path = lock_path(dir);
+    let mut file = open_lock(dir)?;
     let started = Instant::now();
     // Filesystems round mtimes down to their clock tick, so a note written in the tick the
     // wait began would read as older than the wait without this slack

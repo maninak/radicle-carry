@@ -7,6 +7,7 @@ mod credits;
 mod error;
 mod hold;
 mod node;
+mod probe;
 mod push;
 mod rule;
 mod run;
@@ -1117,6 +1118,30 @@ fn lacking_report(profile: &Profile, nid: &NodeId) -> Vec<RepoId> {
         .collect()
 }
 
+/// In how many repos of those that hold the report of `reported` a seed has it, and in how many
+/// none is known to, with who `node::takers` says that is. A repo among `lacking`, gone from storage or no longer seeded counts in
+/// neither, as this node offers it to none, and one that cannot be read as not known.
+fn report_reach(
+    profile: &Profile,
+    config: &config::Config,
+    reported: &config::Reported,
+    lacking: &[String],
+) -> (usize, usize, &'static str) {
+    let (taken, untaken): (Vec<RepoId>, Vec<RepoId>) = reported
+        .published
+        .iter()
+        .filter(|rid| !lacking.contains(rid))
+        .filter_map(|rid| rid.parse::<RepoId>().ok())
+        .filter(|rid| profile.storage.contains(rid).unwrap_or(true))
+        .filter(|rid| !matches!(node::seeding(profile, rid), Ok(node::Seeding::NotSeeded)))
+        .partition(|rid| {
+            node::is_report_taken(profile, config, *rid, &reported.nid).unwrap_or(false)
+        });
+    let count = untaken.len();
+    let takers = node::takers(profile, config, untaken);
+    (taken.len(), count, takers)
+}
+
 /// Why each queued publish of a report waits though the node runs, asked now.
 fn unpublished(profile: &Profile, config: &config::Config) -> Vec<(RepoId, String)> {
     let rids: BTreeSet<RepoId> = config
@@ -1200,7 +1225,34 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                 style.bold(&reported_who(reported))
             );
             let shown = state::printable(&reported.name);
-            return Ok(if print_allowing(style, &nid, &shown) {
+            let queued: Vec<&config::Pending> = config
+                .pending
+                .iter()
+                .filter(|pending| pending.nid == nid)
+                .collect();
+            let (mut quiet, mut untaken, mut takers) = (0, 0, "");
+            if let Ok(profile) = &profile {
+                let reach = report_reach(profile, &config, reported, &[]);
+                (untaken, takers) = (reach.1, reach.2);
+                quiet = unpublished(profile, &config)
+                    .iter()
+                    .filter(|(rid, reason)| {
+                        let rid = Some(rid.to_string());
+                        is_quiet(reason, reach.0) && queued.iter().any(|entry| entry.rid == rid)
+                    })
+                    .count();
+            }
+            if !queued.is_empty() {
+                println!(
+                    "  {}",
+                    style.dim("Part of that report is still queued. `rad carry status` says what it waits for.")
+                );
+            }
+            if untaken > 0 {
+                println!("  {}", style.dim(&view::untaken_report(untaken, takers)));
+            }
+            let is_allowed = print_allowing(style, &nid, &shown);
+            return Ok(if is_allowed || queued.len() > quiet || untaken > 0 {
                 ExitCode::from(EXIT_NEEDS_USER)
             } else {
                 ExitCode::SUCCESS
@@ -1277,6 +1329,8 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     let mut has_unpublished = false;
     // Set when a repo waits as `is_quiet` says, all such being one line of `queued`
     let mut has_alone = false;
+    // Set when the report is not known to be out from a repo it is written in
+    let mut is_untaken = false;
     let mut lines = Vec::new();
     match &profile {
         Err(err) => {
@@ -1364,13 +1418,22 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                                 }
                             }
                             Err(err) => {
-                                state::record(
-                                    &dir,
-                                    Level::Error,
-                                    &format!(
-                                        "{rid}: couldn't publish the report of node {nid}, so it stays queued: {err}"
-                                    ),
-                                );
+                                let (level, line) = if err.is_wait {
+                                    (
+                                        Level::Info,
+                                        format!(
+                                            "{rid}: the report of node {nid} is not published yet, {err}"
+                                        ),
+                                    )
+                                } else {
+                                    (
+                                        Level::Error,
+                                        format!(
+                                            "{rid}: couldn't publish the report of node {nid}, so it stays queued: {err}"
+                                        ),
+                                    )
+                                };
+                                state::record(&dir, level, &line);
                                 failed.push((*rid, err.to_string()));
                             }
                         }
@@ -1387,7 +1450,10 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                             nid,
                             rid: Some(rid.to_string()),
                         }));
-                    let reached = delegate.len() - failed.len();
+                    let (reached, untaken, takers) =
+                        config.reported(&nid).map_or((0, 0, ""), |reported| {
+                            report_reach(profile, &config, reported, &[])
+                        });
                     if reached > 0 {
                         lines.push(format!(
                             "Published the report in {reached} {}, so your other nodes that have {} will stop using {shown}.",
@@ -1395,12 +1461,13 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                             plural(reached, "it", "them")
                         ));
                     }
-                    let reached_ever = config
-                        .reported(&nid)
-                        .map_or(0, |reported| reported.published.len());
-                    let is_alone = |(_, reason): &(RepoId, String)| is_quiet(reason, reached_ever);
+                    if untaken > 0 {
+                        lines.push(view::untaken_report(untaken, takers));
+                    }
+                    let is_alone = |(_, reason): &(RepoId, String)| is_quiet(reason, reached);
                     has_alone = failed.iter().any(is_alone);
-                    has_unpublished = !failed.iter().all(is_alone);
+                    has_unpublished = untaken > 0 || !failed.iter().all(is_alone);
+                    is_untaken = untaken > 0;
                     queued.extend(
                         by_reason(failed)
                             .into_iter()
@@ -1449,6 +1516,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     for line in &lines {
         println!("  {}", style.dim(line));
     }
+    is_needing_user |= is_untaken;
     if !queued.is_empty() {
         is_needing_user |= is_node_running && queued.len() > usize::from(has_alone);
         println!(
@@ -1923,14 +1991,17 @@ fn status() -> Result<ExitCode, Failure> {
                 }
                 _ => Vec::new(),
             };
+            let (reached, untaken, takers) = match &profile {
+                Ok(profile) => report_reach(profile, &config, reported, &lacking),
+                // Storage was not read, which has a line of its own
+                Err(_) => (reported.published.len(), 0, ""),
+            };
             view::ReportedNode {
                 name: reported.name.clone(),
                 nid: reported.nid.to_string(),
-                reached: reported
-                    .published
-                    .iter()
-                    .filter(|rid| !lacking.contains(rid))
-                    .count(),
+                reached,
+                untaken,
+                takers,
                 lacking: lacking
                     .iter()
                     .filter(|rid| {

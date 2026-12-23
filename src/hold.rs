@@ -457,12 +457,17 @@ pub fn hold_json(by: &NodeId, id: &str, node: &NodeId) -> String {
 
 /// 16 random bytes as hex, a report's id.
 pub fn new_id() -> Result<String, Error> {
+    let bytes = random_bytes::<16>()?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub fn random_bytes<const COUNT: usize>() -> Result<[u8; COUNT], Error> {
     use std::io::Read as _;
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; COUNT];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut random| random.read_exact(&mut bytes))
-        .context("reading random bytes for the report's id")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+        .context("reading random bytes")?;
+    Ok(bytes)
 }
 
 /// Writes a final report's commit into `repo`: no parent, one blob `hold` naming `node`, the
@@ -623,6 +628,7 @@ pub fn publish_report(
     }
     crate::node::refuse_report(profile, config, rid, Some(refusals))?;
     drop(repo);
+    crate::node::refuse_fork(profile, config, rid, refusals)?;
     publish(&scratch, rid, &user, &reported.nid, commit)
 }
 
