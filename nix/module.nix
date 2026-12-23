@@ -37,6 +37,12 @@ let
     exec ${lib.getExe cfg.package} run
   '';
   systemctl = lib.getExe' config.systemd.package "systemctl";
+  # `git` for the push, and `git-remote-rad` and `radicle-node` from the node's own package, because
+  # both have to be the release the node runs
+  runtimePath = [
+    pkgs.gitMinimal
+    config.services.radicle.package
+  ];
   # Runs `rad-carry` in the namespaces of `rad-carry.service`, which holds the profile's files
   # (`services.radicle` mounts config.json and the public key into its own units only, so the
   # host's `/var/lib/radicle` has neither). The same idea as nixpkgs' `rad-system`, which enters
@@ -48,6 +54,7 @@ let
       RAD_HOME = radHome;
       HOME = radHome;
       RAD_CARRY_SYSTEM_UNIT = "1";
+      PATH = lib.makeBinPath runtimePath;
     }}
     pid="$(${systemctl} show -P MainPID rad-carry.service)"
     if [ "$pid" = 0 ]; then
@@ -59,7 +66,7 @@ let
           # before rad-carry pushes anything.
           echo "rad-carry.service is not running, so this ran directly." >&2
           exec ${lib.getExe' pkgs.util-linux "runuser"} -u ${config.users.users.radicle.name} -- \
-            ${lib.getExe' pkgs.coreutils "env"} RAD_HOME="$RAD_HOME" HOME="$HOME" \
+            ${lib.getExe' pkgs.coreutils "env"} RAD_HOME="$RAD_HOME" HOME="$HOME" PATH="$PATH" \
             RAD_CARRY_SYSTEM_UNIT=1 ${lib.getExe cfg.package} "$@"
           ;;
       esac
@@ -145,12 +152,7 @@ in
       after = [ "radicle-node.service" ];
       partOf = [ "radicle-node.service" ];
       wantedBy = [ "radicle-node.service" ];
-      # `git` for the push, and `git-remote-rad` from the node's own package, because the
-      # remote helper has to be the release the node runs
-      path = [
-        pkgs.gitMinimal
-        config.services.radicle.package
-      ];
+      path = runtimePath;
       environment = {
         RAD_HOME = radHome;
         # git fails if it cannot stat $HOME/.gitconfig

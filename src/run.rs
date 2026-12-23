@@ -192,16 +192,13 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     thread::spawn(move || listen(&socket, &sender, &counter));
     let last = state::read_status(&dir).unwrap_or_default();
     let cleared = state::read_cleared(&dir);
-    // The head of now stands for the one of then, which is at most as new
-    let untaken = last
-        .problems
-        .iter()
-        .filter(|problem| problem.message == state::UNTAKEN)
-        .filter_map(|problem| {
-            let rid = problem.rid.parse().ok()?;
-            Some((rid, own_head(&profile, rid).ok()??))
-        })
-        .collect();
+    let untaken = heads_now(
+        &profile,
+        last.problems
+            .iter()
+            .filter(|problem| problem.message == state::UNTAKEN)
+            .filter_map(|problem| problem.rid.parse().ok()),
+    );
     let mut service = Service {
         profile,
         dir,
@@ -291,12 +288,25 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             Ok(Message::Connected(ended)) => {
                 // Events before this subscribe were not seen, so a stop request may have
                 // arrived unread, and nothing is pushed until every repo is read again
-                service.is_subscribed = true;
-                service.refusals.forget_shown(ended);
                 service.stalled = None;
                 service.sweep = Sweep::Reading;
                 service.sweep_retry = None;
-                service.pass_all();
+                match reloaded(&service.profile, Profile::load()) {
+                    Ok(profile) => {
+                        service.profile = profile;
+                        service.untaken =
+                            heads_now(&service.profile, service.untaken.keys().copied());
+                        service.is_subscribed = true;
+                        service.refusals.forget_shown(ended);
+                        service.pass_all();
+                    }
+                    // Without `is_subscribed` nothing is signed or pushed until the next subscribe
+                    Err(why) => {
+                        state::log(&service.dir, Level::Error, &format!("Not writing: {why}"));
+                        service.is_node_running = true;
+                        service.stalled = Some(why);
+                    }
+                }
             }
             Ok(Message::StreamEnded { is_node_running }) => {
                 // Nothing is pushed until the next subscribe has read every repo again, also
@@ -368,6 +378,25 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             service.write_status();
         }
     }
+}
+
+/// The profile as the node that just came up has it, whose config.json may name other seeds than at
+/// the last subscribe. The event thread, the status and the log stay with the home rad carry
+/// started with, so another home, or another key in it, needs a restart of rad carry.
+fn reloaded(
+    held: &Profile,
+    loaded: Result<Profile, radicle::profile::Error>,
+) -> Result<Profile, String> {
+    let profile = loaded.map_err(|err| {
+        format!("your Radicle profile does not load ({err}), so restart rad carry once it does")
+    })?;
+    if profile.id() != held.id() || profile.home.path() != held.home.path() {
+        return Err(
+            "your Radicle home is not the one rad carry started with, so restart rad carry"
+                .to_owned(),
+        );
+    }
+    Ok(profile)
 }
 
 /// What start logs when the key cannot sign, with the fix a waiting merge names later.
@@ -831,19 +860,20 @@ impl Service {
         }
     }
 
+    /// The lock, `None` at once while another command holds it, or where it cannot be taken, which is
+    /// logged.
+    fn try_lock(&self) -> Option<config::Lock> {
+        config::try_lock(&self.dir).unwrap_or_else(|err| {
+            state::log(&self.dir, Level::Error, &err.to_string());
+            None
+        })
+    }
+
     /// Replaces each queued publish that names no repo with one per repo where the user is a
     /// delegate and the report is not yet published, under the lock. `None` when the config
-    /// cannot be read or written, which is logged, or while another command holds the lock, as
-    /// `rad carry report` does for as long as it asks your seeds.
+    /// cannot be read or written, which is logged, or while another command holds the lock.
     fn spread_publishes(&mut self) -> Option<Config> {
-        let _lock = match config::try_lock(&self.dir) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => return None,
-            Err(err) => {
-                state::log(&self.dir, Level::Error, &err.to_string());
-                return None;
-            }
-        };
+        let _lock = self.try_lock()?;
         let mut config = self.config()?;
         let (delegate, unknown) = match delegate_repos(&self.profile) {
             Ok(found) => found,
@@ -971,6 +1001,20 @@ impl Service {
         if read.requests.is_empty() {
             return Ok(());
         }
+        // Applied to a copy first, as most are recorded already and need no lock, which
+        // `rad carry report` can hold for minutes
+        const UNREAD: &str = "cannot read your carriers to record a pause";
+        let mut seen = self.config().ok_or(UNREAD)?;
+        let applied = apply_requests(&mut seen, rid, read.requests.clone(), state::now());
+        for by in &applied.from_reported {
+            self.log_once(
+                Level::Info,
+                format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
+            );
+        }
+        if !applied.has_changed {
+            return Ok(());
+        }
         let dir = self.dir.clone();
         let lock = config::lock(&self.dir, || {
             state::log(
@@ -986,16 +1030,8 @@ impl Service {
                 return Err(err.to_string());
             }
         };
-        let Some(mut config) = self.config() else {
-            return Err("cannot read your carriers to record a pause".to_owned());
-        };
+        let mut config = self.config().ok_or(UNREAD)?;
         let applied = apply_requests(&mut config, rid, read.requests, state::now());
-        for by in &applied.from_reported {
-            self.log_once(
-                Level::Info,
-                format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
-            );
-        }
         if !applied.has_changed {
             return Ok(());
         }
@@ -1120,7 +1156,9 @@ impl Service {
     /// Runs what `rm` and `report` queued while the node was down, of what `is_due` takes, by the
     /// repo it names. An act that fails stays queued, logged, for the next pass. Pushes do not
     /// wait on it, because standing is already written: what is queued only tells the node and the
-    /// network.
+    /// network. Once the sweep is done, nothing runs while another command holds the lock, as
+    /// `rad carry report` holds it for as long as it asks your seeds, and what ran is recorded
+    /// under it.
     fn run_pending(&mut self, is_due: impl Fn(Option<RepoId>) -> bool) {
         let Some(config) = self.config() else {
             return;
@@ -1132,13 +1170,18 @@ impl Service {
         {
             return;
         }
+        if self.sweep == Sweep::Done && self.try_lock().is_none() {
+            return;
+        }
         let Some(mut node) = node::running(&self.profile) else {
             return;
         };
         let user = *self.profile.id();
         // A publish queued where the profile did not load names no repo, so it is spread over
-        // every repo where the user is a delegate before it runs
-        let config = if is_due(None)
+        // every repo where the user is a delegate before it runs. Without a subscription this may be
+        // the profile of a home that was replaced since
+        let config = if self.is_subscribed
+            && is_due(None)
             && config
                 .pending
                 .iter()
@@ -1161,8 +1204,7 @@ impl Service {
         });
         for pending in queued {
             let nid = pending.nid;
-            // Only one that `spread_publishes` could not spread, which it logged, or left for the
-            // next pass as another command holds the lock
+            // Only one that could not be spread, or is left for the next pass
             if pending.act == Act::Publish && pending.rid.is_none() {
                 continue;
             }
@@ -1243,20 +1285,9 @@ impl Service {
         if done.is_empty() {
             return;
         }
-        let dir = self.dir.clone();
-        let lock = config::lock(&self.dir, || {
-            state::log(
-                &dir,
-                Level::Info,
-                "Waiting for another rad carry command to finish, to record what ran",
-            );
-        });
-        let _lock = match lock {
-            Ok(took) => took.into_lock(),
-            Err(err) => {
-                state::log(&self.dir, Level::Error, &err.to_string());
-                return;
-            }
+        // Unrecorded, what ran runs again in the next pass, which changes nothing
+        let Some(_lock) = self.try_lock() else {
+            return;
         };
         let Some(mut config) = self.config() else {
             return;
@@ -2143,6 +2174,13 @@ impl Service {
             },
         );
     }
+}
+
+/// The head of your signed refs now in each of `rids`, for work not known to be out yet that was
+/// noted before a restart. It stands for the head of then, which is at most as new.
+fn heads_now(profile: &Profile, rids: impl Iterator<Item = RepoId>) -> BTreeMap<RepoId, Oid> {
+    rids.filter_map(|rid| Some((rid, own_head(profile, rid).ok()??)))
+        .collect()
 }
 
 /// The head of your signed refs in `rid`, `None` where you have none.
@@ -3737,6 +3775,31 @@ mod tests {
         assert_eq!(write(&mut refusals), [true, true]);
         refusals.forget_shown(1);
         assert_eq!(write(&mut refusals), [false, false]);
+    }
+
+    #[test]
+    fn the_profile_is_replaced_only_by_the_one_of_the_same_home_and_node_id() {
+        let profile = |byte: u8, dir: &Path| {
+            Profile::init(
+                radicle::profile::Home::new(dir).expect("a home"),
+                "me".parse().expect("an alias"),
+                None,
+                radicle::crypto::Seed::new([byte; 32]),
+            )
+            .expect("a profile")
+        };
+        let dirs = [(); 3].map(|()| tempfile::tempdir().expect("a temp dir"));
+        let held = profile(7, dirs[0].path());
+        let mut changed = held.clone();
+        changed.config.node.alias = "changed".parse().expect("an alias");
+        let taken = reloaded(&held, Ok(changed)).expect("the same home");
+        assert_eq!(taken.config.node.alias.as_str(), "changed");
+        assert!(reloaded(&held, Ok(profile(7, dirs[1].path()))).is_err());
+        let mut rekeyed = held.clone();
+        rekeyed.public_key = *profile(8, dirs[2].path()).id();
+        assert!(reloaded(&held, Ok(rekeyed)).is_err());
+        let missing = radicle::profile::Error::NotFound(dirs[0].path().to_owned());
+        assert!(reloaded(&held, Err(missing)).is_err());
     }
 
     #[test]

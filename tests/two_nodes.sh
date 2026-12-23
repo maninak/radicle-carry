@@ -14,6 +14,7 @@
 # A copy waits for those seeds too, and nothing counts as out before a seed has it.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
+# A seed added to config.json counts once the node starts again, with rad carry left running.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
@@ -1018,6 +1019,36 @@ log_has "$RID: not copying yet, waiting for an answer from ${NID[seed]}" \
     && fail "Z: rad carry waits for an answer the seed gave"
 wait_for 60 status_has "so nothing is written here until one works" || fail "Z: status does not say what holds the copy back"
 [ "$(sigrefs_of laptop)" = "$Y_OWN" ] || fail "Z: rad carry wrote though the seed could not be read"
+
+# --- J: a seed added to config.json counts once the node starts again, with rad carry left running ---
+
+stop_carry
+RID=$MAIN
+# X signed as the observer in a copy of its home, and the laptop takes only what builds on that
+git --git-dir "$(storage observer)" fetch --quiet --prune "$(storage seed)" \
+    "+refs/namespaces/${NID[observer]}/*:refs/namespaces/${NID[observer]}/*"
+stop_node seed
+stop_node laptop
+cp "$ROOT/laptop/config.json" "$ROOT/both-seeds.json"
+jq --arg observer "${NID[observer]}@127.0.0.1:${PORT[observer]}" '.node.connect = [$observer]' \
+    "$ROOT/both-seeds.json" >"$ROOT/laptop/config.json"
+rm -f "$ROOT/laptop/carry/log"
+start_node laptop
+start_carry
+wait_for 60 log_has "Reading the stop requests in every repository" || fail "J: rad carry never reached the node"
+stop_node laptop
+cp "$ROOT/both-seeds.json" "$ROOT/laptop/config.json"
+start_node laptop
+wait_for 240 observer_up || { fail "J: the laptop never reached the observer"; exit 1; }
+carry_issue j observer
+wait_for 120 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
+    || { fail "J: the laptop never got the observer's issue, so nothing is due"; exit 1; }
+j_told() {
+    log_has "$RID: not copying yet, waiting for an answer from ${NID[seed]}" \
+        || has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")"
+}
+wait_for 240 j_told || fail "J: rad carry did not say that it waits for the seed"
+has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" && fail "J: rad carry copied without asking the seed added to config.json"
 
 check_isolation
 stop_carry

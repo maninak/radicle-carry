@@ -804,7 +804,7 @@ fn is_silence(why: &str) -> bool {
 fn waiting(nid: &NodeId, why: &str) -> String {
     if why == TURNED_AWAY {
         return format!(
-            "seed {nid} says it does not have this repository. Keep rad carry running, as it writes here once the seed has said so for 10 to 15 minutes"
+            "seed {nid} says it does not have this repository. Keep rad carry running, as it writes here once the seed has said so for 10 to 20 minutes"
         );
     }
     if is_silence(why) {
@@ -894,7 +894,7 @@ fn unanswered(
         let silent: Vec<String> = silent.iter().map(ToString::to_string).collect();
         return Some(awaiting(&silent.join(" and "), None));
     }
-    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds and restart the node".to_owned())
+    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds, then restart the node and rad carry".to_owned())
 }
 
 /// Which nodes can say that your work in `rid` got out, as `telling` picks them, whether they are

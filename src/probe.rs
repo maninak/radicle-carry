@@ -91,7 +91,9 @@ fn lock_file(carry_dir: &Path) -> Result<fs::File, Error> {
 fn clear(home: &Path) -> Result<(), Error> {
     const CLEARING: &str = "deleting carry/ask";
     match fs::symlink_metadata(home) {
-        Ok(_) => {}
+        Ok(found) if found.is_dir() => {}
+        // A link leads to a home that is not the probe's
+        Ok(_) => return fs::remove_file(home).context(CLEARING),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err).context(CLEARING),
     }
@@ -349,6 +351,20 @@ mod tests {
         clear(&home).expect("it clears");
         assert!(!home.exists());
         assert_eq!(node.join().expect("the node's thread"), Some(()));
+    }
+
+    #[test]
+    fn a_link_in_place_of_the_home_is_deleted_and_the_node_it_leads_to_is_left_alone() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (other, home) = (dir.path().join("other"), home_in(dir.path()));
+        fs::create_dir_all(other.join("node")).expect("a home");
+        let node = std::os::unix::net::UnixListener::bind(other.join("node/control.sock"))
+            .expect("a socket");
+        node.set_nonblocking(true).expect("non-blocking");
+        std::os::unix::fs::symlink(&other, &home).expect("a link");
+        clear(&home).expect("it clears");
+        assert!(fs::symlink_metadata(&home).is_err());
+        assert!(node.accept().is_err());
     }
 
     #[test]

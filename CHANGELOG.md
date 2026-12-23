@@ -20,7 +20,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - `rad carry report` and `rad carry status` no longer count a report, a push or a copy as out before one of your seeds is known to have it. Until then they say so and exit 3. A seed that keeps the repository with scope `followed`, where you are no delegate, takes it only after `rad follow <your Node ID>` there.
 - `rad carry` prints a Node ID at the start of a message as it is. It began with a capital Z, so it could not be copied into a command.
 - `rad carry status` marks a push or a copy that only waits for a seed to answer with `!`, not as failed. Where a fetch from the seed failed, it says why.
-- A seed that does not answer is asked once per pass over your repositories, and `rad carry status` no longer calls the service stopped while a long pass runs. It still can while `rad carry report` runs for minutes, as the service waits for that command before it pushes or copies.
+- A seed that does not answer is asked once per pass over your repositories, and `rad carry status` no longer calls the service stopped while a long pass runs. It still can while the service waits for a long `rad carry report` to finish.
+- `rad carry` reads your `config.json` again each time your node starts, so a seed you added there counts from then on.
 - The NixOS docs say that only one running node may have your Radicle CLI's private key as its own.
 
 ## [0.2.0] - 2026-12-17
