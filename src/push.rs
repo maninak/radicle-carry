@@ -152,6 +152,7 @@ pub fn push(
     carried: &Carried,
     config: &Config,
 ) -> Result<Pushed, Error> {
+    node::refuse_fork(profile, config, rid)?;
     let user = *profile.id();
     let repo = profile
         .storage

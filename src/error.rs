@@ -1,7 +1,8 @@
 /// A failure with what rad carry was doing when it happened.
 #[derive(Debug, thiserror::Error)]
-#[error("{context}: {source}")]
+#[error("{context}{source}")]
 pub struct Error {
+    /// Ends in `: `, or is empty when the message says it all.
     context: String,
     source: Box<dyn std::error::Error + Send + Sync>,
 }
@@ -10,7 +11,16 @@ impl Error {
     pub fn msg(context: impl Into<String>, message: impl Into<String>) -> Self {
         let message: String = message.into();
         Self {
-            context: context.into(),
+            context: format!("{}: ", context.into()),
+            source: message.into(),
+        }
+    }
+
+    /// A refusal that needs no word on what rad carry was doing.
+    pub fn refusal(message: impl Into<String>) -> Self {
+        let message: String = message.into();
+        Self {
+            context: String::new(),
             source: message.into(),
         }
     }
@@ -26,7 +36,7 @@ where
 {
     fn context(self, context: impl Into<String>) -> Result<T, Error> {
         self.map_err(|source| Error {
-            context: context.into(),
+            context: format!("{}: ", context.into()),
             source: source.into(),
         })
     }

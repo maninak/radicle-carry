@@ -193,7 +193,25 @@ An issue or patch whose history here and a carrier's, or two carriers', have div
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running, so the two start and stop together. Otherwise the service starts at every login and waits while the Radicle CLI's node is down, which suits a node started with `rad node start`. Run `rad carry service install` again after you enable or disable `radicle-node.service`, or after you start `radicle-node.service` if it was stopped when you installed, so the service follows.
 
+After you restore a backup of the Radicle CLI's node, read [After you restore a backup](#after-you-restore-a-backup) before you start that node or `rad carry`.
+
 `rad carry` reads your Radicle CLI's private key as `rad` does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in. To push before you log in, as after a reboot with lingering on, see [docs/push-before-login.md](docs/push-before-login.md).
+
+### After you restore a backup
+
+The Radicle CLI's node never fetches your own changes into a repository it already has. So if you changed a repository after the backup, the restored copy stays behind, and the next change signed on it splits your history for good. Seeds then refuse your later changes.
+
+Restore with [`rad backup`](https://github.com/maninak/radicle-backup) 0.6.2 or newer. It compares each repository with your seeds, installs the copy that has more of your work, and names each repository you still have to check. [Step 4 of its RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository) shows how to check one. Run `export RAD_HOME=~/.radicle` before it, with the path of the home you restored.
+
+`rad carry` cannot make that comparison. If you restored your home another way, do not start its node or `rad carry` before you check each repository as in that step.
+
+As a second net, `rad carry` writes nothing in a repository while one of your seeds, in `preferredSeeds` or `node.connect` of your `config.json`, is known to have newer work of yours than this computer, and `rad carry status` names that seed. If your config names no seed, as `rad auth` leaves it since heartwood 1.10.3, pushes and copies are not checked at all, so add a seed you use to `preferredSeeds`. The check can miss newer work, because it knows at most what a seed announced since this node last ran, and on a home restored without `node.db` it cannot know of a seed that is down. Only the check above is sure.
+
+When `rad carry` says a seed has newer work of yours:
+
+1. If you never restored a backup and run one node with that private key, a stolen node may have it. Report the stolen node (see [If you lose a phone](#if-you-lose-a-phone)). Everything in that repository but the report stays queued here. Your Radicle CLI's private key is exposed, so move to a new identity, and report the node on each of your other nodes yourself.
+2. Otherwise stop `rad carry` and the Radicle CLI's node. If another computer runs a node with the same private key, stop that one for good. Check the repository as in [step 4 of RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository), with the named seed first. Then start the node and `rad carry` again.
+3. If `rad carry` then still names that seed, write nothing in the repository and do step 2 again. If it names the seed once more after the check said KEEP a second time, or after you put that seed's own copy in place, the seed announces a split or false history. Only then take it out of `preferredSeeds` and `node.connect` in your `config.json`, and restart the node and `rad carry`. Your work in every repository can then stop reaching that seed, so if it was your only one, put another in its place.
 
 ## If you lose a phone
 

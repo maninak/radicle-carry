@@ -1346,7 +1346,7 @@ impl Service {
             .map(|copy| copied_line(copy, rid, &config))
             .collect();
         lock.note(&format!("Copying into your namespace in {rid}"));
-        let outcomes = match copy::write(&self.profile, &self.dir, rid, &copies) {
+        let outcomes = match copy::write(&self.profile, &self.dir, rid, &copies, &config) {
             Ok(outcomes) => outcomes,
             Err(err) => vec![Err(err.to_string()); copies.len()],
         };

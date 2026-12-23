@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - A takeover notice is shown as taking effect a day after the notice, not within a day.
 - `rad carry report` says how to revoke the reported node's access to a private repository.
 
+### Fixed
+
+- `rad carry` no longer writes in a repository while one of your seeds is known to have newer work of yours than this computer, as after you restore a backup. Writing there split your history for good, and seeds then refused it. The check can miss newer work, so restore with `rad backup` 0.6.2 or newer, which compares each repository with your seeds ([details](./README.md#after-you-restore-a-backup)).
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
