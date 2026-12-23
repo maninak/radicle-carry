@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- `rad carry` now needs `radicle-node` on its `PATH`. It starts a second one for a few seconds with a throwaway key to ask your seeds for newer work of yours, and other nodes keep an entry for it named `rad-carry` for a while. If `rad carry status` says `radicle-node` is missing, run `rad carry service install` again.
+- After each start of your node or of `rad carry`, `rad carry` asks your seeds for newer work of yours before it first writes in a public repository. If one of your preferred seeds doesn't have the repository, that first write waits 10 to 20 minutes. `rad carry` runs `radicle-node` to ask, so if `rad carry status` says it is missing, follow the step it names.
 - Messages say "the Radicle CLI's node" in place of "this node" and "your node", which could also mean a carrier.
 - `rad carry status` says a change is not copied where it said the change stays held.
 - A takeover notice is shown as taking effect a day after the notice, not within a day.
@@ -14,15 +14,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- `rad carry` no longer writes in a repository while one of your seeds is known to have newer work of yours than this computer, as after you restore a backup, or while a seed of yours known to have the repository has not answered. Writing there split your history for good, and seeds then refused it. Restore with `rad backup` 0.7.0 or newer, and see [what `rad carry` checks and what it cannot](./README.md#after-you-restore-a-backup).
-- A node you reported stays reported when a restored backup lost your carriers' config but your own report is in storage. `rad carry status` counts the repositories that lack the report, and `rad carry report <NID>` run again publishes it there.
-- `rad carry report` now waits to publish in a repository until your seeds that have it have answered, and while one of them has newer work of yours. `rad carry status` says why it waits.
+- `rad carry` no longer writes in a repository while one of your seeds is known to have newer work of yours than this computer, as after you restore a backup. Writing there split your history for good, and seeds then refused your later changes. Pushes, copies and reports now wait until your seeds have answered, and `rad carry status` says why. If your config names no seed, pushes and copies are not checked for newer work. Your node, `rad` and `git push` are not held back. Restore with `rad backup` 0.7.0 or newer, and see [what `rad carry` checks and what it cannot](./README.md#after-you-restore-a-backup).
+- A node you reported now stays reported after you restore a backup made after the report that has your repositories but not `rad carry`'s own settings. `rad carry status` counts the repositories that lack the report, and running `rad carry report <NID>` again publishes it there.
 - `rad carry report` and `rad carry status` no longer count a report, a push or a copy as out before one of your seeds is known to have it. Until then they say so and exit 3. A seed that keeps the repository with scope `followed`, where you are no delegate, takes it only after `rad follow <your Node ID>` there.
 - `rad carry` prints a Node ID at the start of a message as it is. It began with a capital Z, so it could not be copied into a command.
-- `rad carry status` marks a push or a copy that only waits for a seed to answer with `!`, not as failed. Where a fetch from the seed failed, it says why.
-- A seed that does not answer is asked once per pass over your repositories, and `rad carry status` no longer calls the service stopped while a long pass runs. It still can while the service waits for a long `rad carry report` to finish.
-- `rad carry` reads your `config.json` again each time your node starts, so a seed you added there counts from then on. If your profile does not load at that point, `rad carry` stops. It also stops if your Radicle home is replaced by one with a different key. Its log says why. The service starts again by itself. If you run `rad carry run` yourself, start it again.
-- The NixOS docs say that only one running node may have your Radicle CLI's private key as its own.
+- A seed that doesn't answer no longer slows down every repository in turn, and `rad carry status` no longer says the service stopped while it is still working through them.
+- A seed you add to `config.json` now counts from the next time your node starts, without restarting `rad carry`. `rad carry` stops, and its log says why, if your profile doesn't load at that point or your Radicle home was replaced by one with a different key. The service starts again by itself. If you run `rad carry run` yourself, start it again.
+- On NixOS, don't give `services.radicle` a copy of a private key that a node on another computer runs with ([details](./docs/nixos.md)). Two such nodes split your history, and seeds then refuse one of them. The docs didn't warn about it.
 
 ## [0.2.0] - 2026-12-17
 
