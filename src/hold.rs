@@ -578,7 +578,9 @@ pub fn publish_report(
     profile: &radicle::Profile,
     carry_dir: &Path,
     rid: RepoId,
+    config: &crate::config::Config,
     reported: &crate::config::Reported,
+    refusals: &mut crate::node::Refusals,
 ) -> Result<(), Error> {
     use radicle::storage::{ReadRepository as _, ReadStorage as _};
     let user = *profile.id();
@@ -619,6 +621,7 @@ pub fn publish_report(
     if held == Some(commit) {
         return Ok(());
     }
+    crate::node::refuse_report(profile, config, rid, Some(refusals))?;
     drop(repo);
     publish(&scratch, rid, &user, &reported.nid, commit)
 }

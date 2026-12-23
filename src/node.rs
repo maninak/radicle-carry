@@ -170,8 +170,21 @@ pub fn fetch(
         .filter(|nid| nid != profile.id())
         .chain(known.iter().copied().filter(|nid| preferred.contains(nid)))
         .collect();
+    let answers = ask(node, profile, rid, &seeds, &asked, refusals)?;
+    Ok(fetched(&preferred, &known, &answers))
+}
+
+/// Fetches `rid` from each of `asked`, one after the other. `seeds` was read just before.
+fn ask(
+    node: &mut Node,
+    profile: &Profile,
+    rid: RepoId,
+    seeds: &Seeds,
+    asked: &BTreeSet<NodeId>,
+    refusals: &mut Refusals,
+) -> Result<BTreeMap<NodeId, Answer>, Error> {
     let mut replies = BTreeMap::new();
-    for nid in &asked {
+    for nid in asked {
         let reply = match node.fetch(rid, *nid, FETCH_TIMEOUT, None) {
             Ok(FetchResult::Success { .. }) => Ok(()),
             Ok(FetchResult::Failed { reason }) => Err(reason),
@@ -193,11 +206,11 @@ pub fn fetch(
         None
     };
     let now = Instant::now();
-    let answers = replies
+    Ok(replies
         .into_iter()
         .map(|(nid, reply)| {
             let same_session = after.as_ref().is_some_and(|after| {
-                session(&seeds, &nid).is_some_and(|before| session(after, &nid) == Some(before))
+                session(seeds, &nid).is_some_and(|before| session(after, &nid) == Some(before))
             });
             let refusing_for = if same_session && reply.as_ref().err().is_some_and(|w| w == REFUSED)
             {
@@ -210,8 +223,7 @@ pub fn fetch(
             };
             (nid, answer(reply, refusing_for))
         })
-        .collect();
-    Ok(fetched(&preferred, &known, &answers))
+        .collect())
 }
 
 /// When the node's session with `nid` began, if it is connected now.
@@ -280,22 +292,40 @@ pub fn fetched(
 /// installed from a package has no README.
 const RESTORED: &str = "https://github.com/maninak/radicle-carry#after-you-restore-a-backup";
 
-/// Whether what a node says of your signed refs counts. One you reported, blocked or
-/// added never counts, or a stolen node could hold back its own report.
-fn is_counted(standing: rule::Standing, is_blocked: bool) -> bool {
+/// What to do about a seed that does not answer, for one that may be gone for good.
+const SEED_GONE: &str = "https://github.com/maninak/radicle-carry#if-you-lose-a-phone";
+
+/// Why a report waits in a repo only this computer has, as a private one can be. See
+/// `is_quiet` in `src/main.rs` for when it needs the user.
+pub const NO_HOLDER: &str = "no other node is known to have this repository yet, so the report waits until one does. If a seed of yours has it, check that the seed is running";
+
+/// What rad carry is about to sign in a repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Signing {
+    /// A merge or a copy.
+    Work,
+    Report,
+}
+
+/// Whether what a node says of your signed refs counts before `signing`. One you reported or
+/// blocked never counts, or a stolen node could hold back its own report. One you added counts
+/// only for a report, as a report signed over newer work of yours costs more than one that waits.
+fn is_counted(signing: Signing, standing: rule::Standing, is_blocked: bool) -> bool {
     use rule::Standing;
     !is_blocked
         && match standing {
-            Standing::Reported | Standing::Live | Standing::Held => false,
+            Standing::Reported => false,
+            Standing::Live | Standing::Held => signing == Signing::Report,
             Standing::NotAdded | Standing::Forgotten => true,
         }
 }
 
-/// Those of `nids` that count, as `is_counted` says, without this node, whose
+/// Those of `nids` that count before `signing`, as `is_counted` says, without this node, whose
 /// own row says nothing its storage does not.
 fn counted(
     profile: &Profile,
     config: &Config,
+    signing: Signing,
     nids: impl IntoIterator<Item = NodeId>,
 ) -> Result<BTreeSet<NodeId>, Error> {
     let policies = profile
@@ -306,7 +336,7 @@ fn counted(
         let is_blocked = policies
             .is_blocked(&nid)
             .context("reading the node's follow policies")?;
-        if nid != *profile.id() && is_counted(config.standing(&nid), is_blocked) {
+        if nid != *profile.id() && is_counted(signing, config.standing(&nid), is_blocked) {
             counted.insert(nid);
         }
     }
@@ -334,8 +364,72 @@ fn configured(profile: &Profile) -> BTreeSet<NodeId> {
 /// without one, so a restored home that has started before can miss what a seed announced
 /// earlier.
 pub fn refuse_fork(profile: &Profile, config: &Config, rid: RepoId) -> Result<(), Error> {
-    let seeds = counted(profile, config, configured(profile))?;
+    let seeds = counted(profile, config, Signing::Work, configured(profile))?;
     refuse_behind(profile, rid, &seeds)
+}
+
+/// Refuses to publish a report in `rid` as `refuse_fork` does a push, and until the nodes that
+/// may hold newer work of yours answered a fetch of it, which a push and a copy follow anyway.
+/// Those are each seed in your config known to hold it, and at least one node. Where none of
+/// your seeds is known to hold it, what every node that answered says counts too. Without
+/// `refusals`, as for `status`, nothing is fetched, so it always says what the report waits for.
+pub fn refuse_report(
+    profile: &Profile,
+    config: &Config,
+    rid: RepoId,
+    refusals: Option<&mut Refusals>,
+) -> Result<(), Error> {
+    let mut node = Node::new(profile.home.socket_from_env());
+    let seeds = node
+        .seeds_for(rid, [*profile.id()])
+        .context("asking the node for seeds")?;
+    let mut compared = counted(profile, config, Signing::Report, configured(profile))?;
+    let known = seeds.iter().map(|seed| seed.nid);
+    let holders = counted(profile, config, Signing::Report, known)?;
+    if holders.is_empty() {
+        return Err(Error::refusal(NO_HOLDER));
+    }
+    let awaited: BTreeSet<NodeId> = compared.intersection(&holders).copied().collect();
+    let connected: BTreeSet<NodeId> = holders
+        .into_iter()
+        .filter(|nid| seeds.is_connected(nid))
+        .collect();
+    if awaited.is_empty() {
+        compared.extend(&connected);
+    }
+    // Before the fetch too, so that a repo that is behind is not fetched on every try
+    refuse_behind(profile, rid, &compared)?;
+    let answers = match refusals {
+        // Nothing is fetched while a seed to wait for is not connected, as it cannot answer
+        Some(refusals) if awaited.is_subset(&connected) => {
+            let answers = ask(&mut node, profile, rid, &seeds, &connected, refusals)?;
+            refuse_behind(profile, rid, &compared)?;
+            answers
+        }
+        _ => BTreeMap::new(),
+    };
+    match unanswered(&awaited, &answers) {
+        Some(why) => Err(Error::refusal(why)),
+        None => Ok(()),
+    }
+}
+
+/// Why a report still waits for an answer, if it does. A seed that turned the fetch away for
+/// long enough to count as not having the repo has answered for itself only.
+fn unanswered(awaited: &BTreeSet<NodeId>, answers: &BTreeMap<NodeId, Answer>) -> Option<String> {
+    let silent: Vec<String> = awaited
+        .iter()
+        .filter(|nid| !matches!(answers.get(*nid), Some(Answer::Fetched | Answer::Refused)))
+        .map(ToString::to_string)
+        .collect();
+    if !silent.is_empty() {
+        return Some(format!(
+            "waiting for an answer from {}, which may have newer work of yours. See {SEED_GONE}",
+            silent.join(" and ")
+        ));
+    }
+    let is_answered = answers.values().any(|answer| *answer == Answer::Fetched);
+    (!is_answered).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds and restart the node".to_owned())
 }
 
 /// Refuses while one of `seeds` announces signed refs of yours that yours in `rid` do not build
@@ -487,14 +581,36 @@ mod tests {
         assert_eq!(seen(&[other]), Some(nid(1)));
     }
 
-    /// A stolen node must not hold back the report of it.
+    /// A report signed over newer work of yours splits your history for good, so a seed that did
+    /// not answer holds it back, and one that dropped the repo speaks for itself only.
     #[test]
-    fn a_seed_counts_and_not_once_it_is_added_reported_or_blocked() {
+    fn a_report_waits_for_each_awaited_seed_and_for_one_node_that_has_the_repo() {
+        let awaited: BTreeSet<NodeId> = [nid(1)].into();
+        let waits = |answers: &[(NodeId, Answer)]| {
+            unanswered(&awaited, &answers.iter().cloned().collect()).is_some()
+        };
+        assert!(waits(&[
+            (nid(1), failed("timed out")),
+            (nid(2), Answer::Fetched)
+        ]));
+        assert!(!waits(&[
+            (nid(1), Answer::Refused),
+            (nid(2), Answer::Fetched)
+        ]));
+        assert!(waits(&[(nid(1), Answer::Refused)]));
+    }
+
+    /// A stolen node must not hold back the report of it, but one you added can be the only
+    /// seed that has your newer work.
+    #[test]
+    fn a_seed_you_added_counts_for_a_report_only_and_a_reported_or_blocked_one_never() {
         use rule::Standing;
-        assert!(is_counted(Standing::NotAdded, false));
-        assert!(!is_counted(Standing::NotAdded, true));
-        for standing in [Standing::Live, Standing::Held, Standing::Reported] {
-            assert!(!is_counted(standing, false));
+        assert!(is_counted(Signing::Work, Standing::NotAdded, false));
+        assert!(!is_counted(Signing::Work, Standing::Live, false));
+        assert!(is_counted(Signing::Report, Standing::Live, false));
+        for signing in [Signing::Work, Signing::Report] {
+            assert!(!is_counted(signing, Standing::Reported, false));
+            assert!(!is_counted(signing, Standing::NotAdded, true));
         }
     }
 

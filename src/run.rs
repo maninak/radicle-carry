@@ -1070,13 +1070,16 @@ impl Service {
                     pending.rid.as_deref().map(str::parse::<RepoId>),
                     config.reported(&nid),
                 ) {
-                    (Some(Ok(rid)), Some(reported)) => {
-                        ran(
-                            hold::publish_report(&self.profile, &self.dir, rid, reported)
-                                .map(|()| format!("Published the report of node {nid} in {rid}"))
-                                .map_err(|err| err.to_string()),
-                        )
-                    }
+                    (Some(Ok(rid)), Some(reported)) => ran(hold::publish_report(
+                        &self.profile,
+                        &self.dir,
+                        rid,
+                        &config,
+                        reported,
+                        &mut self.refusals,
+                    )
+                    .map(|()| format!("Published the report of node {nid} in {rid}"))
+                    .map_err(|err| format!("{rid}: {err}"))),
                     _ => Ran::Done(
                         Level::Error,
                         format!(
