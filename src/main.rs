@@ -719,6 +719,15 @@ fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<hold::Request>
     Ok(requests)
 }
 
+/// How a message names a reported node at its start: its name, or `Node <NID>` when it had none.
+fn reported_who(reported: &config::Reported) -> String {
+    if reported.name == reported.nid.to_string() {
+        format!("Node {}", reported.nid)
+    } else {
+        state::printable(&reported.name)
+    }
+}
+
 fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     let profile = profile()?;
     let dir = config::dir(profile.home.path());
@@ -733,7 +742,16 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     if let Some(reported) = config.reported(&nid) {
         return Err(refused(format!(
             "{} was reported stolen, and a report is final. Reset that node and add its new Node ID",
-            state::printable(&reported.name)
+            reported_who(reported)
+        )));
+    }
+    // The report is still in storage when a restored home lost the config that named it. A
+    // storage this cannot read holds every push, so the error shows there
+    if requests_naming(&profile, &nid)
+        .is_ok_and(|requests| requests.iter().any(|request| request.is_final))
+    {
+        return Err(refused(format!(
+            "Node {nid} was reported stolen, and a report is final. Reset that node and list its new Node ID"
         )));
     }
     let held = config.held(&nid).cloned();
@@ -1068,6 +1086,24 @@ fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String)
     }
 }
 
+/// The repos where the user is a delegate that hold no final report of `nid`, as after a restored
+/// backup or in a repo made since. One that cannot be read is left out, as the start sweep names
+/// it.
+fn lacking_report(profile: &Profile, nid: &NodeId) -> Vec<RepoId> {
+    let (delegate, _) = run::delegate_repos(profile).unwrap_or_default();
+    delegate
+        .into_iter()
+        .filter(|rid| {
+            run::read_repo_stops(profile, *rid).is_ok_and(|read| {
+                !read
+                    .requests
+                    .iter()
+                    .any(|request| request.is_final && request.node == *nid)
+            })
+        })
+        .collect()
+}
+
 /// Asks the user to type `name`, or takes `--confirm`. A report cannot be undone, so nothing
 /// changes until the name matches exactly. A name that does not print as itself cannot be typed
 /// from what is shown, so then it asks for the Node ID.
@@ -1112,24 +1148,30 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     let dir = config::dir(&rad_home_from_env()?);
     let style = Style::for_stdout_from_env();
     let profile = try_profile();
-    let (nid, name) = {
-        let config = config::load(&dir).context("reading your carriers")?;
-        let target = report_target(&config, node)?;
-        if let Some(reported) = config.reported(&target.0) {
+    let config = config::load(&dir).context("reading your carriers")?;
+    let (nid, name) = report_target(&config, node)?;
+    // Of a node already reported, the repos its report is still to go to
+    let mut lacking = None;
+    if let Some(reported) = config.reported(&nid) {
+        let repos = match &profile {
+            Ok(profile) => lacking_report(profile, &nid),
+            Err(_) => Vec::new(),
+        };
+        if repos.is_empty() {
             println!(
                 "{} {} was already reported stolen.",
                 style.dot_mark(),
-                style.bold(&state::printable(&reported.name))
+                style.bold(&reported_who(reported))
             );
             let shown = state::printable(&reported.name);
-            return Ok(if print_allowing(style, &target.0, &shown) {
+            return Ok(if print_allowing(style, &nid, &shown) {
                 ExitCode::from(EXIT_NEEDS_USER)
             } else {
                 ExitCode::SUCCESS
             });
         }
-        target
-    };
+        lacking = Some(repos);
+    }
     if let Ok(profile) = &profile
         && nid == *profile.id()
     {
@@ -1137,7 +1179,9 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             "That is the Node ID of the Radicle CLI's node, which rad carry never reports",
         ));
     }
-    confirm_report(&name, &nid, confirm)?;
+    if lacking.is_none() {
+        confirm_report(&name, &nid, confirm)?;
+    }
 
     let (_lock, after_push) = take_lock(&dir)?;
     let mut config = config::load(&dir).context("reading your carriers")?;
@@ -1156,20 +1200,35 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         nid,
         rid: None,
     });
-    let reported = config::Reported {
-        nid,
-        name: name.clone(),
-        at: state::now(),
-        id,
-        published: Vec::new(),
+    // The same report again where it is already made, so every repo holds one commit
+    let reported = match config.reported.iter_mut().find(|entry| entry.nid == nid) {
+        Some(reported) => {
+            let lacking = lacking.as_deref().unwrap_or_default();
+            reported
+                .published
+                .retain(|rid| !lacking.iter().any(|lacks| lacks.to_string() == *rid));
+            reported.clone()
+        }
+        None => {
+            let reported = config::Reported {
+                nid,
+                name: name.clone(),
+                at: state::now(),
+                id,
+                published: Vec::new(),
+            };
+            config.reported.push(reported.clone());
+            reported
+        }
     };
-    config.reported.push(reported.clone());
     config::save(&dir, &config).context("writing your carriers")?;
-    state::record(
-        &dir,
-        Level::Info,
-        &format!("Reported {} stolen", log_who(&name, &nid)),
-    );
+    if lacking.is_none() {
+        state::record(
+            &dir,
+            Level::Info,
+            &format!("Reported {} stolen", log_who(&name, &nid)),
+        );
+    }
     let shown = state::printable(&name);
 
     // The parts that need the profile and the node run now when they can, else stay queued
@@ -1195,10 +1254,13 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         Ok(profile) => {
             // A repo that could not be told keeps the publish that names no repo queued, and
             // the service spreads it once every repo can be told
-            let (delegate, unknown) = match run::delegate_repos(profile) {
+            let (mut delegate, unknown) = match run::delegate_repos(profile) {
                 Ok(found) => found,
                 Err(error) => (Vec::new(), vec![error.to_string()]),
             };
+            if let Some(lacking) = &lacking {
+                delegate.retain(|rid| lacking.contains(rid));
+            }
             for reason in &unknown {
                 state::record(
                     &dir,
@@ -1789,9 +1851,32 @@ fn status() -> Result<ExitCode, Failure> {
                     pending.nid == reported.nid && pending.act == config::Act::Publish
                 })
                 .collect();
+            // A publish that names no repo stands for every one that lacks it
+            let lacking: Vec<String> = match &profile {
+                Ok(profile) if publishes.iter().all(|pending| pending.rid.is_some()) => {
+                    lacking_report(profile, &reported.nid)
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
             view::ReportedNode {
                 name: reported.name.clone(),
-                reached: reported.published.len(),
+                nid: reported.nid.to_string(),
+                reached: reported
+                    .published
+                    .iter()
+                    .filter(|rid| !lacking.contains(rid))
+                    .count(),
+                lacking: lacking
+                    .iter()
+                    .filter(|rid| {
+                        !publishes
+                            .iter()
+                            .any(|pending| pending.rid.as_ref() == Some(rid))
+                    })
+                    .count(),
                 queued: if publishes.iter().any(|pending| pending.rid.is_none()) {
                     None
                 } else {

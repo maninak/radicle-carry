@@ -875,19 +875,22 @@ impl Service {
         let Some(mut config) = self.config() else {
             return Err("cannot read your carriers to record a pause".to_owned());
         };
-        let applied = apply_requests(&mut config, read.requests, state::now());
-        for by in applied.from_reported {
+        let applied = apply_requests(&mut config, rid, read.requests, state::now());
+        for by in &applied.from_reported {
             self.log_once(
                 Level::Info,
                 format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
             );
         }
-        if applied.paused.is_empty() {
+        if !applied.has_changed {
             return Ok(());
         }
         if let Err(error) = config::save(&self.dir, &config) {
             state::log(&self.dir, Level::Error, &error.to_string());
             return Err(error.to_string());
+        }
+        for (nid, name) in &applied.reported {
+            self.log_reported(rid, nid, name);
         }
         for (nid, by, name) in applied.paused {
             let who = name.map_or_else(
@@ -905,6 +908,22 @@ impl Service {
             );
         }
         Ok(())
+    }
+
+    /// Logs a node taken as reported because the user's own report in `rid` names it.
+    fn log_reported(&self, rid: RepoId, nid: &NodeId, name: &str) {
+        state::log(
+            &self.dir,
+            Level::Error,
+            &format!(
+                "{} was reported stolen before this restore, as your own report in {rid} says. Nothing it signed is pushed or copied",
+                if name == nid.to_string() {
+                    format!("Node {nid}")
+                } else {
+                    crate::log_who(&state::printable(name), nid)
+                }
+            ),
+        );
     }
 
     /// Reads the stop refs of every repo in storage and applies their requests to `config`,
@@ -950,15 +969,22 @@ impl Service {
         };
         let now = state::now();
         let mut paused = Vec::new();
+        let mut reported = Vec::new();
+        let mut has_changed = false;
         for (rid, requests) in requests {
-            let applied = apply_requests(config, requests, now);
+            let applied = apply_requests(config, rid, requests, now);
+            has_changed |= applied.has_changed;
+            reported.extend(applied.reported.into_iter().map(|report| (rid, report)));
             paused.extend(applied.paused.into_iter().map(|pause| (rid, pause)));
         }
-        if paused.is_empty() {
+        if !has_changed {
             return Ok(());
         }
         config::save(&self.dir, config)
             .map_err(|err| Error::msg("recording a pause", err.to_string()))?;
+        for (rid, (nid, name)) in reported {
+            self.log_reported(rid, &nid, &name);
+        }
         for (rid, (nid, by, name)) in paused {
             let who = name.map_or_else(
                 || format!("node {nid}"),
@@ -2406,21 +2432,71 @@ fn sweep(
 struct Applied {
     /// Each node paused, the node that asked, and its `add` name.
     paused: Vec<(NodeId, NodeId, Option<String>)>,
+    /// Each node newly taken as reported, from a final report of the user's, and its name.
+    reported: Vec<(NodeId, String)>,
     /// The writers of requests ignored, as they were reported stolen.
     from_reported: Vec<NodeId>,
+    /// Whether the config changed, so it is saved.
+    has_changed: bool,
 }
 
-/// Pauses the node each request names, unless its writer or that node was reported, the node
-/// is paused already, or `add` answered the request. Nothing here lifts a pause, so a request
-/// that is dropped or rewound leaves its node paused until `add` or `report`.
-fn apply_requests(config: &mut Config, requests: Vec<hold::Request>, now: u64) -> Applied {
+/// Pauses the node each of `requests`, read in `rid`, names, unless its writer or that node was
+/// reported, the node is paused already, or `add` answered the request. Nothing here lifts a
+/// pause, so a request that is dropped or rewound leaves its node paused until `add` or
+/// `report`. The user's own final report reports its node again where the config lost it, as
+/// after a restored backup. It is not queued for the repos that lack it, because a restored copy
+/// can be behind and nobody asked for a signature there. `status` counts them for the user.
+fn apply_requests(
+    config: &mut Config,
+    rid: RepoId,
+    requests: Vec<hold::Request>,
+    now: u64,
+) -> Applied {
     let mut applied = Applied::default();
+    let here = rid.to_string();
     for request in requests {
         if config.reported(&request.by).is_some() {
             applied.from_reported.push(request.by);
             continue;
         }
         let id = request.answer_id();
+        if request.is_final {
+            let nid = request.node;
+            if let Some(reported) = config
+                .reported
+                .iter_mut()
+                .find(|reported| reported.nid == nid)
+            {
+                if reported.id == id && !reported.published.contains(&here) {
+                    reported.published.push(here.clone());
+                    applied.has_changed = true;
+                }
+                continue;
+            }
+            let name = config
+                .name_of(&nid)
+                .map_or_else(|| nid.to_string(), str::to_owned);
+            config.carriers.retain(|carrier| carrier.nid != nid);
+            // Its own stop requests are void, as when `report` ran
+            config.held.retain(|held| held.nid != nid && held.by != nid);
+            config.pending.retain(|pending| pending.nid != nid);
+            config.pending.push(config::Pending {
+                act: Act::Block,
+                nid,
+                rid: None,
+            });
+            config.reported.push(config::Reported {
+                nid,
+                name: name.clone(),
+                // The report's own time, so writing it again gives the commit already published
+                at: request.time.unwrap_or(now),
+                id,
+                published: vec![here.clone()],
+            });
+            applied.has_changed = true;
+            applied.reported.push((nid, name));
+            continue;
+        }
         let answered = Answered {
             nid: request.node,
             id: id.clone(),
@@ -2443,6 +2519,7 @@ fn apply_requests(config: &mut Config, requests: Vec<hold::Request>, now: u64) -
             seen: now,
             is_unread: request.is_unread,
         });
+        applied.has_changed = true;
     }
     applied
 }
@@ -3456,8 +3533,52 @@ mod tests {
             tree,
             id: Some(format!("{id:02x}").repeat(16)),
             commit: tree,
+            time: Some(5),
             is_unread: false,
+            is_final: false,
         }
+    }
+
+    fn rid(repo: u8) -> RepoId {
+        RepoId::from(Oid::from_str(&format!("{repo:02x}").repeat(20)).expect("an oid"))
+    }
+
+    /// A restored home can hold a config from before the report, or none, beside a storage that
+    /// holds the report, and the stolen node would push again.
+    #[test]
+    fn your_own_final_report_reports_its_node_again_and_signs_nothing() {
+        let mut config = Config::default();
+        config.carriers.push(config::Carrier {
+            nid: nid(2),
+            name: "lost".to_owned(),
+            added: 0,
+            was_followed_before: false,
+            other: BTreeMap::new(),
+        });
+        let report = hold::Request {
+            is_final: true,
+            ..request(9, 2, 1, 1)
+        };
+        let applied = apply_requests(&mut config, rid(1), vec![report.clone()], 10);
+        assert_eq!(applied.reported, vec![(nid(2), "lost".to_owned())]);
+        assert_eq!(config.standing(&nid(2)), Standing::Reported);
+        assert!(config.carriers.is_empty());
+        // A publish would sign in repositories a restore can have left behind
+        let queued = [config::Pending {
+            act: Act::Block,
+            nid: nid(2),
+            rid: None,
+        }];
+        assert_eq!(config.pending, queued);
+        // The report's own time, or writing it again would replace the commit published before
+        assert_eq!(config.reported[0].at, 5);
+        // Found in the next repository, it counts as published there
+        let again = apply_requests(&mut config, rid(2), vec![report.clone()], 20);
+        assert!(again.reported.is_empty() && again.has_changed);
+        let found = [rid(1), rid(2)].map(|rid| rid.to_string());
+        assert_eq!(config.reported[0].published, found);
+        assert_eq!(config.pending, queued);
+        assert!(!apply_requests(&mut config, rid(2), vec![report], 30).has_changed);
     }
 
     /// An empty list would read as a storage holding no stop request.
@@ -3491,8 +3612,8 @@ mod tests {
         };
         let requests = stored_requests(&[one, two], read).expect("both read");
         let mut config = Config::default();
-        for (_, requests) in requests {
-            apply_requests(&mut config, requests, 10);
+        for (rid, requests) in requests {
+            apply_requests(&mut config, rid, requests, 10);
         }
         assert_eq!(config.standing(&nid(2)), Standing::Held);
 
@@ -3512,24 +3633,24 @@ mod tests {
     #[test]
     fn a_stop_request_pauses_until_add_and_a_reported_writer_or_an_answered_one_pauses_nothing() {
         let mut config = Config::default();
-        let applied = apply_requests(&mut config, vec![request(1, 2, 1, 1)], 10);
+        let applied = apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 10);
         assert_eq!(applied.paused.len(), 1);
         assert_eq!(config.standing(&nid(2)), Standing::Held);
 
         // The request dropped or rewound: nothing read lifts the pause
-        apply_requests(&mut config, Vec::new(), 20);
+        apply_requests(&mut config, rid(1), Vec::new(), 20);
         assert_eq!(config.standing(&nid(2)), Standing::Held);
 
         // `add` lifted it and answered it, so the same request replayed pauses nothing, while
         // a new report of the same node does
         answer(&mut config, &nid(2), &[]);
         assert!(
-            apply_requests(&mut config, vec![request(1, 2, 1, 1)], 30)
+            apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 30)
                 .paused
                 .is_empty()
         );
         assert_eq!(
-            apply_requests(&mut config, vec![request(1, 2, 2, 2)], 40)
+            apply_requests(&mut config, rid(1), vec![request(1, 2, 2, 2)], 40)
                 .paused
                 .len(),
             1
@@ -3544,10 +3665,10 @@ mod tests {
             id: "00".repeat(16),
             published: Vec::new(),
         });
-        let applied = apply_requests(&mut config, vec![request(1, 3, 2, 2)], 50);
+        let applied = apply_requests(&mut config, rid(1), vec![request(1, 3, 2, 2)], 50);
         assert!(applied.paused.is_empty());
         assert_eq!(applied.from_reported, vec![nid(1)]);
-        apply_requests(&mut config, vec![request(3, 1, 1, 1)], 60);
+        apply_requests(&mut config, rid(1), vec![request(3, 1, 1, 1)], 60);
         assert_eq!(config.standing(&nid(1)), Standing::Reported);
     }
 
@@ -3556,17 +3677,17 @@ mod tests {
     #[test]
     fn an_answered_request_written_again_by_another_writer_pauses_nothing() {
         let mut config = Config::default();
-        apply_requests(&mut config, vec![request(1, 2, 1, 1)], 10);
+        apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 10);
         answer(&mut config, &nid(2), &[request(1, 2, 1, 1)]);
         assert!(
-            apply_requests(&mut config, vec![request(3, 2, 3, 1)], 20)
+            apply_requests(&mut config, rid(1), vec![request(3, 2, 3, 1)], 20)
                 .paused
                 .is_empty()
         );
         assert!(config.held.is_empty());
         // The answer is the paused node's alone, so the same id naming another node pauses it
         assert_eq!(
-            apply_requests(&mut config, vec![request(3, 4, 3, 1)], 30)
+            apply_requests(&mut config, rid(1), vec![request(3, 4, 3, 1)], 30)
                 .paused
                 .len(),
             1

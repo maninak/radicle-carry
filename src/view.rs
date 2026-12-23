@@ -770,7 +770,10 @@ pub struct PausedNode {
 /// A reported node, as `status` names it.
 pub struct ReportedNode {
     pub name: String,
+    pub nid: String,
     pub reached: usize,
+    /// How many repos where you are a delegate hold no report of it, with no publish queued.
+    pub lacking: usize,
     /// Repos where its publish is still queued, or `None` for every repo where you are a
     /// delegate, not yet listed.
     pub queued: Option<Vec<String>>,
@@ -897,12 +900,23 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
                 ),
             ),
         };
-        blocks.push(Block {
+        let mut block = Block {
             mark,
             text: format!("Reported {name} stolen. rad carry pushes nothing {name} signed."),
             notes: vec![reach],
             commands: Vec::new(),
-        });
+        };
+        if reported.lacking > 0 {
+            block.notes.push(format!(
+                "Its report is missing from {} {}, so your other nodes may still use it there. Report the node again to publish it.",
+                reported.lacking,
+                plural(reported.lacking, "repository", "repositories")
+            ));
+            block
+                .commands
+                .push(carry_command(unit, &format!("report {}", reported.nid)));
+        }
+        blocks.push(block);
     }
     if !standings.signed.is_empty() {
         let mut notes: Vec<String> = standings
