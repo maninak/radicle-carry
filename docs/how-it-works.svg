@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 451 449" width="555" height="553" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 453 449" width="558" height="553" role="img" aria-labelledby="t d">
 <title id="t">How rad carry works</title>
-<desc id="d">You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against its rules, then runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.</desc>
+<desc id="d">You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge with your Radicle CLI's private key, but Grove cannot advance the default branch without rad carry. Seed nodes replicate the Merge to the Radicle CLI's node on your computer, and rad carry checks it against its rules, then runs git push rad. The default branch advances and is announced to the other nodes seeding the repository. If a Merge waits or is refused, rad carry status says why.</desc>
 <!-- Generated so every card's padding comes from the font's real glyph bounds.
      Font: Recursive, Copyright 2020 The Recursive Project Authors (https://github.com/arrowtype/recursive),
      licensed under the SIL Open Font License 1.1, see docs/recursive-OFL.txt. Embedded as subset static
@@ -22,30 +22,30 @@ text{font-family:"RC Recursive";font-size:13px;font-weight:400;font-kerning:norm
 .arrow{fill:none;stroke:var(--accent);stroke-width:1.5}
 .head{fill:var(--accent)}
 </style>
-<rect class="bg" width="451" height="449" rx="8"/>
-<rect class="card" x="28.34" y="20.00" width="394.31" height="101.40" rx="6"/>
-<text class="t" x="41.90" y="44.80">Grove</text>
-<text class="s" x="88.70" y="44.80">your carrier, in a phone or laptop browser</text>
-<text class="b" x="41.90" y="66.80">You merge a patch, and Grove signs the Merge</text>
-<text class="b" x="41.90" y="85.80">with your Radicle CLI's private key.</text>
-<text class="b" x="41.90" y="104.80">Grove cannot move the default branch without rad carry.</text>
-<rect class="card" x="19.83" y="165.40" width="411.33" height="83.50" rx="6"/>
-<text class="t" x="32.92" y="190.65">Seed nodes</text>
-<text class="b" x="32.92" y="212.65">replicate the Merge to the Radicle CLI's node,</text>
-<text class="b" x="32.92" y="231.65">and the moved branch to the other nodes seeding the repo.</text>
-<rect class="card" x="48.26" y="292.90" width="354.47" height="135.75" rx="6"/>
-<text class="t" x="61.89" y="317.40">Your computer</text>
-<text class="s" x="174.09" y="317.40">with the Radicle CLI's node</text>
-<text class="c" x="61.89" y="343.40">rad carry</text>
-<text class="b" x="61.89" y="362.40">checks the Merge</text>
-<text class="b" x="61.89" y="381.40">against its rules</text>
-<text class="c" x="216.83" y="343.40">git push rad</text>
-<text class="k" x="216.83" y="362.40">the default branch moves</text>
-<text class="s" x="61.89" y="411.40">Waiting or refused?</text>
-<text class="c" x="198.78" y="411.40">rad carry status</text>
-<text class="s" x="327.48" y="411.40">says why.</text>
-<path class="arrow" d="M183.29 340.75 H200.29"/>
-<path class="head" d="M207.29 340.75 L199.29 336.25 L199.29 345.25 Z"/>
+<rect class="bg" width="453" height="449" rx="8"/>
+<rect class="card" x="19.92" y="20.00" width="413.16" height="101.40" rx="6"/>
+<text class="t" x="33.48" y="44.80">Grove</text>
+<text class="s" x="80.28" y="44.80">your carrier, in a phone or laptop browser</text>
+<text class="b" x="33.48" y="66.80">You merge a patch, and Grove signs the Merge</text>
+<text class="b" x="33.48" y="85.80">with your Radicle CLI's private key.</text>
+<text class="b" x="33.48" y="104.80">Grove cannot advance the default branch without rad carry.</text>
+<rect class="card" x="23.04" y="165.40" width="406.91" height="83.50" rx="6"/>
+<text class="t" x="36.13" y="190.65">Seed nodes</text>
+<text class="b" x="36.13" y="212.65">replicate the Merge to the Radicle CLI's node,</text>
+<text class="b" x="36.13" y="231.65">and the new commits to the other nodes seeding the repo.</text>
+<rect class="card" x="43.70" y="292.90" width="365.61" height="135.75" rx="6"/>
+<text class="t" x="57.32" y="317.40">Your computer</text>
+<text class="s" x="169.52" y="317.40">with the Radicle CLI's node</text>
+<text class="c" x="57.32" y="343.40">rad carry</text>
+<text class="b" x="57.32" y="362.40">checks the Merge</text>
+<text class="b" x="57.32" y="381.40">against its rules</text>
+<text class="c" x="212.26" y="343.40">git push rad</text>
+<text class="k" x="212.26" y="362.40">the default branch advances</text>
+<text class="s" x="57.32" y="411.40">Waiting or refused?</text>
+<text class="c" x="194.21" y="411.40">rad carry status</text>
+<text class="s" x="322.91" y="411.40">says why.</text>
+<path class="arrow" d="M178.72 340.75 H195.72"/>
+<path class="head" d="M202.72 340.75 L194.72 336.25 L194.72 345.25 Z"/>
 <path class="arrow" d="M162.75 121.9 V157.9"/>
 <path class="head" d="M162.75 164.9 L158.25 156.9 L167.25 156.9 Z"/>
 <text class="s" x="68.74" y="146.81">signed Merge</text>

@@ -118,7 +118,7 @@ has_any_ref() { ref_of "$1" "$2" >/dev/null; }
 log_has() { grep -qF -- "$1" "$ROOT/laptop/carry/log"; }
 
 # Waits for main to reach the patch commit and for rad carry's own Pushed line. The line matters
-# because main moves part way through the push, and stopping rad carry there would cut the push
+# because main advances part way through the push, and stopping rad carry there would cut the push
 # off before it announces.
 pushed() {
     local label=$1 secs=$2
@@ -284,7 +284,7 @@ if wait_for 60 bash -c "RAD_HOME='$ROOT/observer' rad patch show $PATCH --repo $
 else
     fail "A: the observer's rad patch show never read merged"
 fi
-wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observer's canonical main did not move"
+wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observer's canonical main did not advance"
 wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $U_PATCH --repo $RID 2>/dev/null | grep -qi merged" \
     || fail "A: the unrelated patch whose head main now holds was not marked merged"
 say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
@@ -337,7 +337,7 @@ else
     start_carry
     wait_for 60 log_has "R1 of \"patch b\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (newer-revision)" \
         || fail "B: rad carry did not refuse the merge of R1 after its fetch brought R2"
-    [ "$(laptop_main)" = "$main_b" ] || fail "B: main moved to the older revision"
+    [ "$(laptop_main)" = "$main_b" ] || fail "B: main advanced to the older revision"
     say "B: the fetch before the push brought R2 and R1's merge was refused"
 fi
 
@@ -367,7 +367,7 @@ wait_for 60 has_ref laptop "$(patch_ref "${NID[tablet]}" "$PATCH")" "$newer" \
 start_carry
 wait_for 60 log_has "R1 of \"patch r\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (newer-revision)" \
     || fail "B2: rad carry did not refuse R1's merge with a newer revision in the tablet's namespace"
-[ "$(laptop_main)" = "$main_r" ] || fail "B2: main moved to the older revision"
+[ "$(laptop_main)" = "$main_r" ] || fail "B2: main advanced to the older revision"
 
 # --- C: scope followed waits, and the backoff pushes it once scope is all --------
 
@@ -400,7 +400,7 @@ start_carry
 wait_for 30 bash -c "grep -c 'Not writing: the Radicle CLI' '$ROOT/laptop/carry/log' | grep -qv '^0$'" \
     || fail "D: no error line with the node stopped"
 sleep 5
-[ "$(laptop_main)" = "$main_d" ] || fail "D: main moved while the node was stopped"
+[ "$(laptop_main)" = "$main_d" ] || fail "D: main advanced while the node was stopped"
 status_has "Your node is stopped" || fail "D: status does not say the node is not running"
 start_node laptop
 check_isolation
@@ -445,7 +445,7 @@ if wait_for 60 log_has "R1 of \"patch k\" in $RID from phone (node ${NID[phone]:
 else
     fail "F: no key wait line with the wrong passphrase"
 fi
-[ "$(laptop_main)" = "$main_k" ] || fail "F: main moved with your Radicle CLI's private key out of reach"
+[ "$(laptop_main)" = "$main_k" ] || fail "F: main advanced with your Radicle CLI's private key out of reach"
 stop_carry
 start_carry
 pushed k 60 || fail "F: the merge was not pushed once your Radicle CLI's private key was reachable"
@@ -466,11 +466,11 @@ wait_for 30 laptop_fetched_phone || { fail "G: the laptop's node never finished 
 # The node may hold the cache's write lock for a moment, so wait it out
 sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
 start_carry
-wait_for 60 log_has "R1 of \"patch g\" in $RID from phone (node ${NID[phone]: -8}): the master branch moved to the revision's head but no Merge" \
+wait_for 60 log_has "R1 of \"patch g\" in $RID from phone (node ${NID[phone]: -8}): the master branch advanced to the revision's head but no Merge" \
     || fail "G: no error for a push that wrote no Merge"
 stop_carry
 start_carry
-wait_for 30 status_has "R1 \"patch g\" from phone. The master branch moved" \
+wait_for 30 status_has "R1 \"patch g\" from phone. The master branch advanced" \
     || fail "G: status dropped the push problem after a restart"
 
 # --- E0: a never-added node's merge is never pushed, even once an added carrier writes on top ---

@@ -155,3 +155,34 @@ if [ -n "$key_hits" ]; then
 	echo "$key_hits" | sed 's/$/: name the key by its owner, since a carrier node holds two private keys/' | complain
 	exit 1
 fi
+
+# A branch that goes forward advances. "move" stays for one put back or gone elsewhere, and for
+# one whose direction is unknown, so only the phrases that say forward are matched
+named='(default|main|master|\{branch\}) branch'
+move_phrase="mov(e|es|ed|ing) (the|your|a) default branch|not move the $named|$named (did not move|moves|moved (to|past))|default branch moved"
+move_allowed='default branch (moved )?(back|elsewhere)'
+# The lines on stdin that say "move" of a branch going forward
+move_lines() { grep -Ei "$move_phrase" | grep -Eiv "$move_allowed" || [ $? -eq 1 ]; }
+for planted in 'but it does not move your default branch.' 'allowed to move the default branch' \
+	'The default branch moves and is announced.' 'the default branch moved past it' \
+	'The push did not move the {branch} branch' 'the {branch} branch moved to the head' \
+	'the main branch moved past the base'; do
+	if [ -z "$(printf '%s\n' "$planted" | move_lines)" ]; then
+		echo "the advance check no longer catches a line it was written for: $planted" | complain
+		exit 1
+	fi
+done
+for allowed_line in 'moved your default branch back to its signed value' \
+	'the default branch moved back below it' 'the push moved the {branch} branch to {to}' \
+	'the {branch} branch moved unsigned' 'the default branch advances'; do
+	if [ -n "$(printf '%s\n' "$allowed_line" | move_lines)" ]; then
+		echo "the advance check flags a line it must allow: $allowed_line" | complain
+		exit 1
+	fi
+done
+move_hits=$(git grep -n -I -i -E "$move_phrase" -- . ':!ci/messages.sh' ':!*.vendored' || [ $? -eq 1 ])
+move_hits=$(printf '%s\n' "$move_hits" | move_lines)
+if [ -n "$move_hits" ]; then
+	echo "$move_hits" | cut -c1-200 | sed 's/$/: say a branch advances/' | complain
+	exit 1
+fi

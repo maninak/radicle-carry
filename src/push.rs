@@ -24,15 +24,15 @@ use crate::rule::Objects as _;
 /// What one push did, judged after it whatever git reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterPush {
-    /// main moved to the commit, signed, with a fresh Merge by the user of the revision.
+    /// main advanced to the commit, signed, with a fresh Merge by the user of the revision.
     Pushed,
-    /// main moved to the commit and is signed, but the push wrote no Merge by the user.
+    /// main advanced to the commit and is signed, but the push wrote no Merge by the user.
     PushedWithoutMerge,
-    /// main did not move. `push_error` is git's error when the push failed.
-    NotMoved { push_error: Option<String> },
+    /// main did not advance. `push_error` is git's error when the push failed.
+    NotAdvanced { push_error: Option<String> },
     /// main moved somewhere other than the commit and is signed there.
     MovedElsewhere { to: Oid },
-    /// main moved unsigned and went back to its signed value.
+    /// main advanced unsigned and went back to its signed value.
     Restored { push_error: Option<String> },
     /// main moved unsigned and was left as is, for the reason given.
     LeftUnsigned { reason: &'static str },
@@ -250,7 +250,7 @@ fn after_push(
 ) -> Result<AfterPush, Error> {
     let after = carried::branch_tip(repo, &user, branch)?;
     if after == before.branch {
-        return Ok(AfterPush::NotMoved { push_error });
+        return Ok(AfterPush::NotAdvanced { push_error });
     }
     let signed = signed_tip(repo, &user, branch, before.sigrefs)?;
     let Some(moved) = after else {
@@ -289,7 +289,7 @@ fn after_push(
     Ok(signed_push(wrote_merge, before))
 }
 
-/// Names a push that moved main to the commit, signed.
+/// Names a push that advanced main to the commit, signed.
 fn signed_push(wrote_merge: bool, before: &Before) -> AfterPush {
     // A push onto a canonical head that already holds the commit has an empty range, so it
     // writes no Merge, and the carrier's own Merge counts once main holds the commit
@@ -306,7 +306,7 @@ struct Refs {
     branch: String,
 }
 
-/// Where an unsigned push left main, and what it was asked to move it to.
+/// Where an unsigned push left main, and the commit it was asked to advance main to.
 struct Moved {
     to: Oid,
     commit: Oid,
@@ -321,9 +321,9 @@ fn settle_unsigned(
     moved: Moved,
     is_node_running: impl FnOnce() -> bool,
 ) -> Result<AfterPush, Error> {
-    // Only a move this push made, from a main that was signed, is put back. Anything else may
-    // be the user's own push that has not signed yet, or a move already unsigned before this
-    // push, and putting it back would throw that away.
+    // Only an advance this push made, from a main that was signed, is put back. Anything else
+    // may be the user's own push that has not signed yet, or a move already unsigned before
+    // this push, and putting it back would throw that away.
     if moved.to != moved.commit || before.branch != before.signed {
         return Ok(AfterPush::LeftUnsigned {
             reason: "not by this push alone from a signed value",
@@ -360,7 +360,7 @@ fn last_lines(text: &str, count: usize) -> String {
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
-/// What became of a main that moved without being signed.
+/// What became of a main that advanced without being signed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Restore {
     Restored,
@@ -370,21 +370,21 @@ pub enum Restore {
 
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
-/// Puts `branch` back from `moved` to its `signed` value (deleting it when nothing signed it)
+/// Puts `branch` back from `advanced` to its `signed` value (deleting it when nothing signed it)
 /// in one ref transaction that first verifies `sigrefs` still holds `sigrefs_before`, because
-/// a write that signed the moved branch meanwhile would be left naming a branch that is gone.
+/// a write that signed the advanced branch meanwhile would be left naming a branch that is gone.
 pub fn restore_unsigned(
     git_dir: &Path,
     sigrefs: &str,
     sigrefs_before: Option<Oid>,
     branch: &str,
-    moved: Oid,
+    advanced: Oid,
     signed: Option<Oid>,
 ) -> Result<Restore, Error> {
     let expected = sigrefs_before.map_or(ZERO.to_owned(), |oid| oid.to_string());
     let update = match signed {
-        Some(signed) => format!("update {branch} {signed} {moved}\n"),
-        None => format!("delete {branch} {moved}\n"),
+        Some(signed) => format!("update {branch} {signed} {advanced}\n"),
+        None => format!("delete {branch} {advanced}\n"),
     };
     let script = format!("start\nverify {sigrefs} {expected}\n{update}prepare\ncommit\n");
     // Hooks are off, as for the push, because a reference-transaction hook would run here too
@@ -466,7 +466,7 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
-    /// A bare repo with main moved from a signed commit to an unsigned one, and sigrefs set.
+    /// A bare repo with main advanced from a signed commit to an unsigned one, and sigrefs set.
     fn repo() -> (tempfile::TempDir, Oid, Oid, Oid) {
         let scratch = tempfile::tempdir().expect("a temp dir");
         let dir = scratch.path();
@@ -476,12 +476,12 @@ mod tests {
         );
         let tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         let signed = git(dir, &["commit-tree", tree, "-m", "signed"]);
-        let moved = git(dir, &["commit-tree", tree, "-p", &signed, "-m", "moved"]);
+        let advanced = git(dir, &["commit-tree", tree, "-p", &signed, "-m", "advanced"]);
         let sigrefs = git(dir, &["commit-tree", tree, "-m", "sigrefs"]);
-        git(dir, &["update-ref", MAIN, &moved]);
+        git(dir, &["update-ref", MAIN, &advanced]);
         git(dir, &["update-ref", SIGREFS, &sigrefs]);
         let oid = |hex: &str| hex.parse::<Oid>().expect("an oid");
-        (scratch, oid(&signed), oid(&moved), oid(&sigrefs))
+        (scratch, oid(&signed), oid(&advanced), oid(&sigrefs))
     }
 
     fn refs() -> Refs {
@@ -491,7 +491,7 @@ mod tests {
         }
     }
 
-    /// What was read before a push that moved main from `branch`, signed as `signed`.
+    /// What was read before a push that advanced main from `branch`, signed as `signed`.
     fn before(branch: Oid, signed: Oid, sigrefs: Oid) -> Before {
         Before {
             branch: Some(branch),
@@ -504,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_push_onto_a_canonical_head_holding_the_commit_counts_the_carrier_merge() {
-        let (_dir, signed, _moved, sigrefs) = repo();
+        let (_dir, signed, _advanced, sigrefs) = repo();
         let no_branch = Before {
             branch: None,
             signed: None,
@@ -512,7 +512,7 @@ mod tests {
             patch_changes: HashSet::new(),
             is_held_by_canonical: true,
         };
-        // A branch the push moved but wrote no Merge on stays a problem
+        // A branch the push advanced but wrote no Merge on stays a problem
         assert_eq!(
             [
                 signed_push(false, &no_branch),
@@ -523,15 +523,15 @@ mod tests {
     }
 
     #[test]
-    fn a_main_this_push_alone_moved_unsigned_goes_back_to_its_signed_value() {
-        let (dir, signed, moved, sigrefs) = repo();
+    fn a_main_this_push_alone_advanced_unsigned_goes_back_to_its_signed_value() {
+        let (dir, signed, advanced, sigrefs) = repo();
         let outcome = settle_unsigned(
             dir.path(),
             &refs(),
             &before(signed, signed, sigrefs),
             Moved {
-                to: moved,
-                commit: moved,
+                to: advanced,
+                commit: advanced,
                 push_error: None,
             },
             || true,
@@ -542,25 +542,25 @@ mod tests {
     }
 
     #[test]
-    fn a_main_this_push_did_not_alone_move_from_signed_or_with_the_node_stopped_is_left_as_is() {
+    fn a_main_this_push_did_not_alone_advance_from_signed_or_with_the_node_stopped_is_left_as_is() {
         for case in [
             "main was unsigned before",
             "moved elsewhere",
             "the node stopped",
         ] {
-            let (dir, signed, moved, sigrefs) = repo();
+            let (dir, signed, advanced, sigrefs) = repo();
             // The sigrefs commit stands in for any commit other than the two
             let (branch, commit, is_running) = match case {
-                "main was unsigned before" => (sigrefs, moved, true),
+                "main was unsigned before" => (sigrefs, advanced, true),
                 "moved elsewhere" => (signed, sigrefs, true),
-                _ => (signed, moved, false),
+                _ => (signed, advanced, false),
             };
             let outcome = settle_unsigned(
                 dir.path(),
                 &refs(),
                 &before(branch, signed, sigrefs),
                 Moved {
-                    to: moved,
+                    to: advanced,
                     commit,
                     push_error: None,
                 },
@@ -573,7 +573,7 @@ mod tests {
             );
             assert_eq!(
                 git(dir.path(), &["rev-parse", MAIN]),
-                moved.to_string(),
+                advanced.to_string(),
                 "{case}"
             );
         }
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn an_unsigned_main_is_left_as_is_once_sigrefs_moved_since_the_read() {
-        let (dir, signed, moved, sigrefs) = repo();
+        let (dir, signed, advanced, sigrefs) = repo();
         let tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         let resigned = git(
             dir.path(),
@@ -593,11 +593,11 @@ mod tests {
             SIGREFS,
             Some(sigrefs),
             MAIN,
-            moved,
+            advanced,
             Some(signed),
         )
         .expect("the restore runs");
         assert_eq!(restore, Restore::SigrefsMoved);
-        assert_eq!(git(dir.path(), &["rev-parse", MAIN]), moved.to_string());
+        assert_eq!(git(dir.path(), &["rev-parse", MAIN]), advanced.to_string());
     }
 }

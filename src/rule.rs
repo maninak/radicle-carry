@@ -426,7 +426,7 @@ where
         return Ok(Verdict::Wait(Wait::NoBase));
     };
     // Up to date is asked first and only of the user's branch, so a branch already at the commit is
-    // not pushed again, which would move nothing and retry forever
+    // not pushed again, which would advance nothing and retry forever
     if let Some(tip) = &facts.branch_tip
         && objects.is_ancestor(&merge.commit, tip)?
     {

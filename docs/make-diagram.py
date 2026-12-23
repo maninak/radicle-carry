@@ -147,12 +147,12 @@ A = Block([
     (0, 0, [("t", "Grove"), ("s", "your carrier, in a phone or laptop browser")]),
     (0, TITLE_GAP, [("b", "You merge a patch, and Grove signs the Merge")]),
     (0, TITLE_GAP + LH, [("b", "with your Radicle CLI's private key.")]),
-    (0, TITLE_GAP + 2 * LH, [("b", "Grove cannot move the default branch without rad carry.")]),
+    (0, TITLE_GAP + 2 * LH, [("b", "Grove cannot advance the default branch without rad carry.")]),
 ])
 B = Block([
     (0, 0, [("t", "Seed nodes")]),
     (0, TITLE_GAP, [("b", "replicate the Merge to the Radicle CLI's node,")]),
-    (0, TITLE_GAP + LH, [("b", "and the moved branch to the other nodes seeding the repo.")]),
+    (0, TITLE_GAP + LH, [("b", "and the new commits to the other nodes seeding the repo.")]),
 ])
 
 # Your computer: a header line, two steps side by side joined by an arrow, and the side note
@@ -164,7 +164,7 @@ s1 = Block([
 ])
 s2 = Block([
     (0, 0, [("c", "git push rad")]),
-    (0, LH, [("k", "the default branch moves")]),
+    (0, LH, [("k", "the default branch advances")]),
 ])
 head = Block([(0, 0, [("t", "Your computer"), ("s", "with the Radicle CLI's node")])])
 note = Block([(0, 0, [("s", "Waiting or refused?"), ("c", "rad carry status"), ("s", "says why.")])])
@@ -291,9 +291,9 @@ for name, (fam, wght, _) in FACES.items():
                   f'src:url(data:font/woff2;base64,{base64.b64encode(data).decode()}) format("woff2")}}\n')
 
 desc = ("You merge a patch in Grove, your carrier, in a phone or laptop browser. Grove signs the Merge "
-        "with your Radicle CLI's private key, but Grove cannot move the default branch without rad carry. Seed nodes replicate the Merge to "
+        "with your Radicle CLI's private key, but Grove cannot advance the default branch without rad carry. Seed nodes replicate the Merge to "
         "the Radicle CLI's node on your computer, and rad carry checks it against its rules, then "
-        "runs git push rad. The default branch moves and is announced to the other nodes seeding the repository. If a Merge "
+        "runs git push rad. The default branch advances and is announced to the other nodes seeding the repository. If a Merge "
         "waits or is refused, rad carry status says why.")
 
 css = f"""{faces_css}svg{{--bg:#e8eee9;--panel:#f5f8f5;--line:#bdcbc1;--fg:#182019;--dim:#4f6258;--code:#0f4560;--accent:#0c6844}}

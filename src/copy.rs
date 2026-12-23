@@ -62,8 +62,8 @@ impl Kind {
 /// What your ref of one object needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Your ref moves forward to this tip, which holds everything your ref held.
-    Forward(Oid),
+    /// Your ref advances to this tip, which holds everything your ref held.
+    Advance(Oid),
     /// No one tip holds every other and your ref, so nothing is copied.
     Diverged,
 }
@@ -73,7 +73,7 @@ pub enum Step {
 pub struct Copy {
     pub kind: Kind,
     pub object: Oid,
-    /// The tip your ref moves forward to.
+    /// The tip your ref advances to.
     pub to: Oid,
     /// The nodes whose stamps the copied tips carry.
     pub nodes: Vec<NodeId>,
@@ -136,7 +136,7 @@ pub fn decide(own: Option<Oid>, tips: &[Oid], holds: impl Fn(Oid, Oid) -> bool) 
         })
         .collect();
     match newest.as_slice() {
-        [tip] => Some(Step::Forward(*tip)),
+        [tip] => Some(Step::Advance(*tip)),
         _ => Some(Step::Diverged),
     }
 }
@@ -671,7 +671,7 @@ fn patch_tips(repo: &Repository, user: &PublicKey) -> Result<Tips, Error> {
 }
 
 /// What a merge push published as yours that no live node of yours chose, on each patch whose
-/// ref of yours moved from `before`: the first change of yours your ref gained there that
+/// ref of yours advanced from `before`: the first change of yours your ref gained there that
 /// another namespace holds, as heartwood's Merge takes every namespace's tip in, or one this
 /// node cannot read or verify. The Merge heartwood wrote is in your namespace alone, so it is
 /// not judged. `merge_would_publish` holds the push back before it, and this names what a
@@ -1112,7 +1112,7 @@ fn plan(
     let to = match decide(own, &copied_tips, |a, b| {
         histories.get(&a).is_some_and(|held| held.contains(&b))
     })? {
-        Step::Forward(to) => to,
+        Step::Advance(to) => to,
         // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
         Step::Diverged => {
             // Ahead only by merges your default branch holds, the patch is merged, so it gets
@@ -1187,7 +1187,7 @@ fn only_pushed_merges_ahead(
 ) -> Option<Oid> {
     let main = main?;
     let own_history = histories.get(&own?)?;
-    let Some(Step::Forward(newest)) = decide(None, copied, |a, b| {
+    let Some(Step::Advance(newest)) = decide(None, copied, |a, b| {
         histories.get(&a).is_some_and(|held| held.contains(&b))
     }) else {
         return None;
@@ -1338,12 +1338,12 @@ fn diverged_why(kind: Kind) -> String {
     )
 }
 
-/// The ref a copy moves, as the push names it.
+/// The ref a copy advances, as the push names it.
 fn copy_ref(kind: Kind, object: Oid) -> String {
     format!("refs/cobs/{}/{object}", kind.type_name())
 }
 
-/// The refspec that moves your ref of `object` to `target`. No `+`, so git refuses any move
+/// The refspec that advances your ref of `object` to `target`. No `+`, so git refuses any move
 /// that is not a fast-forward.
 pub fn refspec(kind: Kind, object: Oid, target: Oid) -> String {
     format!("{target}:{}", copy_ref(kind, object))
@@ -1484,17 +1484,17 @@ mod tests {
         let graph: &[(u8, &[u8])] = &[(2, &[1]), (3, &[2])];
         assert_eq!(
             decide(Some(oid(2)), &[oid(3)], holds(graph)),
-            Some(Step::Forward(oid(3)))
+            Some(Step::Advance(oid(3)))
         );
         assert_eq!(decide(Some(oid(3)), &[oid(2)], holds(graph)), None);
         assert_eq!(
             decide(None, &[oid(1), oid(3)], holds(graph)),
-            Some(Step::Forward(oid(3)))
+            Some(Step::Advance(oid(3)))
         );
     }
 
     #[test]
-    fn your_ref_and_a_tip_that_both_moved_on_have_diverged() {
+    fn your_ref_and_a_tip_that_both_advanced_have_diverged() {
         // 2 is yours and 3 a carrier's, both on the root 1, and 4 a second carrier's on 3
         let graph: &[(u8, &[u8])] = &[(2, &[1]), (3, &[1]), (4, &[3])];
         assert_eq!(
@@ -2813,7 +2813,7 @@ mod tests {
             [(*id, Publishes::Unknown)]
         );
         set(7, merge);
-        // Nothing moved, so nothing was published
+        // Nothing advanced, so nothing was published
         let found = published(
             &repo,
             &public(7),
