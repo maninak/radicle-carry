@@ -4,10 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use radicle::Profile;
+use radicle::crypto::PublicKey;
+use radicle::git::{Oid, raw};
 use radicle::identity::RepoId;
 use radicle::node::policy::{Scope as PolicyScope, SeedingPolicy};
-use radicle::node::{FetchResult, Handle as _, Node, NodeId, Seeds, State};
+use radicle::node::seed::Store as _;
+use radicle::node::{Address, FetchResult, Handle as _, Node, NodeId, Seeds, State};
+use radicle::storage::ReadStorage as _;
 
+use crate::config::Config;
 use crate::error::{Context as _, Error};
 use crate::rule;
 use crate::service::Unit;
@@ -271,6 +276,126 @@ pub fn fetched(
     }
 }
 
+/// Where the README says what to do about newer signed refs elsewhere, by full URL, as a user who
+/// installed from a package has no README.
+const RESTORED: &str = "https://github.com/maninak/radicle-carry#after-you-restore-a-backup";
+
+/// Whether what a node says of your signed refs counts. One you reported, blocked or
+/// added never counts, or a stolen node could hold back its own report.
+fn is_counted(standing: rule::Standing, is_blocked: bool) -> bool {
+    use rule::Standing;
+    !is_blocked
+        && match standing {
+            Standing::Reported | Standing::Live | Standing::Held => false,
+            Standing::NotAdded | Standing::Forgotten => true,
+        }
+}
+
+/// Those of `nids` that count, as `is_counted` says, without this node, whose
+/// own row says nothing its storage does not.
+fn counted(
+    profile: &Profile,
+    config: &Config,
+    nids: impl IntoIterator<Item = NodeId>,
+) -> Result<BTreeSet<NodeId>, Error> {
+    let policies = profile
+        .policies()
+        .context("opening the node's follow policies")?;
+    let mut counted = BTreeSet::new();
+    for nid in nids {
+        let is_blocked = policies
+            .is_blocked(&nid)
+            .context("reading the node's follow policies")?;
+        if nid != *profile.id() && is_counted(config.standing(&nid), is_blocked) {
+            counted.insert(nid);
+        }
+    }
+    Ok(counted)
+}
+
+/// The seeds your config names. Only these count for a push, as anyone can announce refs of
+/// yours that never existed, and what a seed says ends when you take it out of the config.
+fn configured(profile: &Profile) -> BTreeSet<NodeId> {
+    let connect = &profile.config.node.connect;
+    preferred(profile)
+        .into_iter()
+        .chain(
+            connect
+                .iter()
+                .map(|peer| <(NodeId, Address)>::from(peer.clone()).0),
+        )
+        .collect()
+}
+
+/// Refuses to sign in `rid` while one of your seeds announces signed refs of yours that yours
+/// here do not build on, as after a restored backup or with a second Radicle CLI's node running
+/// as you. A pass is not proof. The node asks seeds only for what came after the newest
+/// announcement in its own `node.db` when it started, its own included, or in the last day
+/// without one, so a restored home that has started before can miss what a seed announced
+/// earlier.
+pub fn refuse_fork(profile: &Profile, config: &Config, rid: RepoId) -> Result<(), Error> {
+    let seeds = counted(profile, config, configured(profile))?;
+    refuse_behind(profile, rid, &seeds)
+}
+
+/// Refuses while one of `seeds` announces signed refs of yours that yours in `rid` do not build
+/// on. Signing over them forks your history for good, and seeds then refuse it. heartwood never
+/// fetches a node's own refs into a repo it holds, so no fetch catches up.
+fn refuse_behind(profile: &Profile, rid: RepoId, seeds: &BTreeSet<NodeId>) -> Result<(), Error> {
+    const READING: &str = "reading which of your signed refs each node has";
+    let database = profile.database().context("opening the node's database")?;
+    let mut announced = Vec::new();
+    for row in database.seeds_for(&rid).context(READING)? {
+        let row = row.context(READING)?;
+        if seeds.contains(&row.nid) {
+            announced.push((row.nid, row.synced_at.oid));
+        }
+    }
+    let repo = profile
+        .storage
+        .repository(rid)
+        .context("opening the repo")?;
+    let Some(seed) = ahead(&repo.backend, profile.id(), &announced)? else {
+        return Ok(());
+    };
+    Err(Error::refusal(format!(
+        "seed {seed} has newer work of yours than this computer, so nothing is written here yet. This happens after restoring a backup, when two computers run a node with the same private key, or when a stolen node has your Radicle CLI's private key. See {RESTORED}"
+    )))
+}
+
+/// The first of `announced`, each a node and the head of the user's signed refs it announced,
+/// whose head the user's signed refs in `repo` do not build on. One they do build on is only
+/// behind. A head `repo` lacks cannot be one they build on.
+fn ahead(
+    repo: &raw::Repository,
+    user: &PublicKey,
+    announced: &[(NodeId, Oid)],
+) -> Result<Option<NodeId>, Error> {
+    let own = match repo.refname_to_id(&format!("refs/namespaces/{user}/refs/rad/sigrefs")) {
+        Ok(own) => Some(own),
+        Err(err) if err.code() == raw::ErrorCode::NotFound => None,
+        Err(err) => return Err(err).context("reading your signed refs"),
+    };
+    for (nid, head) in announced {
+        let head = raw::Oid::from(*head);
+        let is_held = match (own, repo.find_commit(head)) {
+            (None, _) => false,
+            (Some(own), Ok(_)) => {
+                own == head
+                    || repo
+                        .graph_descendant_of(own, head)
+                        .context("walking your signed refs")?
+            }
+            (Some(_), Err(err)) if err.code() == raw::ErrorCode::NotFound => false,
+            (Some(_), Err(err)) => return Err(err).context("reading your signed refs"),
+        };
+        if !is_held {
+            return Ok(Some(*nid));
+        }
+    }
+    Ok(None)
+}
+
 /// The Node IDs of your preferred seeds, as `rad` reads them from the profile's config.
 fn preferred(profile: &Profile) -> BTreeSet<NodeId> {
     profile
@@ -313,6 +438,64 @@ mod tests {
 
     fn failed(why: &str) -> Answer {
         Answer::Failed(why.to_owned())
+    }
+
+    /// Signing over signed refs only a seed has forks the user's history for good, while a seed
+    /// that is only behind must not stop a push.
+    #[test]
+    fn a_seed_with_signed_refs_yours_do_not_build_on_is_ahead_and_one_behind_is_not() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let repo = raw::Repository::init_bare(dir.path()).expect("a repo");
+        let who = raw::Signature::new("t", "t@t", &raw::Time::new(1, 0)).expect("who");
+        let tree = repo.treebuilder(None).expect("a tree").write();
+        let tree = repo.find_tree(tree.expect("a tree")).expect("a tree");
+        let commit = |message: &str, parents: &[raw::Oid]| {
+            let parents = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).expect("a parent"))
+                .collect::<Vec<_>>();
+            repo.commit(
+                None,
+                &who,
+                &who,
+                message,
+                &tree,
+                &parents.iter().collect::<Vec<_>>(),
+            )
+            .expect("a commit")
+        };
+        let old = commit("old", &[]);
+        let own = commit("own", &[old]);
+        let other = commit("other", &[old]);
+        let lacking = raw::Oid::from_str(&"ab".repeat(20)).expect("an oid");
+        let user = PublicKey::from([7; 32]);
+        let seen = |heads: &[raw::Oid]| {
+            let announced = heads
+                .iter()
+                .zip(1..)
+                .map(|(head, byte)| (nid(byte), Oid::from(*head)))
+                .collect::<Vec<_>>();
+            ahead(&repo, &user, &announced).expect("compared")
+        };
+        // No signed refs of the user's here, while a seed has some
+        assert_eq!(seen(&[]), None);
+        assert_eq!(seen(&[old]), Some(nid(1)));
+        let name = format!("refs/namespaces/{user}/refs/rad/sigrefs");
+        repo.reference(&name, own, true, "test").expect("a ref");
+        assert_eq!(seen(&[own, old]), None);
+        assert_eq!(seen(&[own, lacking]), Some(nid(2)));
+        assert_eq!(seen(&[other]), Some(nid(1)));
+    }
+
+    /// A stolen node must not hold back the report of it.
+    #[test]
+    fn a_seed_counts_and_not_once_it_is_added_reported_or_blocked() {
+        use rule::Standing;
+        assert!(is_counted(Standing::NotAdded, false));
+        assert!(!is_counted(Standing::NotAdded, true));
+        for standing in [Standing::Live, Standing::Held, Standing::Reported] {
+            assert!(!is_counted(standing, false));
+        }
     }
 
     /// A stop request may sit only at one of your preferred seeds, so one that seeds the repo

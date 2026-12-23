@@ -1408,7 +1408,9 @@ pub fn write(
     carry_dir: &Path,
     rid: RepoId,
     copies: &[Copy],
+    config: &Config,
 ) -> Result<Vec<Result<(), String>>, Error> {
+    crate::node::refuse_fork(profile, config, rid)?;
     let user = *profile.id();
     let repo = profile
         .storage

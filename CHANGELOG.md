@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `rad carry` no longer writes in a repository while one of your seeds is known to have newer work of yours than this computer, as after you restore a backup. Writing there split your history for good, and seeds then refused it. The check can miss newer work, so restore with `rad backup` 0.6.2 or newer, which compares each repository with your seeds ([details](./README.md#after-you-restore-a-backup)).
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

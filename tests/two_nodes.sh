@@ -7,6 +7,7 @@
 # fetches only the delegates, and what a paused or reported node signed does not, not even through
 # heartwood's merge push, whose Merge takes every namespace's tip as a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
+# A home restored from a backup is not written in while a seed of the user's has newer work of the user's.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
 #
@@ -688,6 +689,46 @@ turned_away() {
 }
 wait_for 60 turned_away \
     || fail "S: rad carry did not tell the preferred seed that turned the fetch away from one that is down"
+
+# --- V: a restored home is not written in while a seed of the user's says it is behind --------
+
+stop_carry
+# While the seed turns S's repo away, rad carry copies nothing anywhere, so nothing would be due here
+as seed rad unblock "$DROPPED" >/dev/null || fail "V: rad unblock failed"
+sigrefs_of() { ref_of "$1" "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs"; }
+# Signed before the lost work, as a seed's later fetch would replace what it announces of that
+carry_issue v tablet
+wait_for 60 has_ref laptop "$(issue_ref "${NID[tablet]}" "$ISSUE")" "$ISSUE" \
+    || { fail "V: the laptop never got the tablet's issue, so nothing is due"; exit 1; }
+stop_node laptop
+cp -a "$ROOT/laptop" "$ROOT/laptop-backup"
+start_node laptop
+as laptop rad issue open --repo "$RID" --title "after the backup" --description lost >/dev/null 2>&1 \
+    || fail "V: rad issue open failed"
+V_NEW=$(sigrefs_of laptop)
+# After a restart heartwood can refuse the laptop until the old session times out, and the laptop
+# dials again ever later, over 2 minutes in all, so the first wait after each is long
+wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$V_NEW" \
+    || { fail "V: the seed never got the work the backup lacks"; exit 1; }
+stop_node laptop
+mv "$ROOT/laptop" "$ROOT/laptop-lost"
+mv "$ROOT/laptop-backup" "$ROOT/laptop"
+# As `rad backup` leaves it
+rm -f "$ROOT/laptop/node/node.db"* "$ROOT/laptop/node/control.sock"
+start_node laptop
+seed_names_new() {
+    [ "$(sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/node/node.db" \
+        "select head from 'repo-sync-status' where repo = '$RID' and node = '${NID[seed]}'")" = "$V_NEW" ]
+}
+wait_for 240 seed_names_new \
+    || { fail "V: the seed never announced the lost work, so the case shows nothing"; exit 1; }
+V_BEHIND=$(sigrefs_of laptop)
+start_carry
+wait_for 120 log_has "seed ${NID[seed]} has newer work of yours than this computer" \
+    || fail "V: rad carry did not say that the seed has newer work"
+wait_for 30 status_has "has newer work of yours than this computer" \
+    || fail "V: status does not say why nothing is copied"
+[ "$(sigrefs_of laptop)" = "$V_BEHIND" ] || fail "V: rad carry signed over the backup, which split the history"
 
 check_isolation
 stop_carry
