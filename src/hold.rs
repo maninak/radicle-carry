@@ -629,7 +629,7 @@ pub fn publish_report(
     crate::node::refuse_report(profile, config, rid, Some(refusals))?;
     drop(repo);
     if crate::node::running(profile).is_none() {
-        return Err(Error::wait("your node is not running"));
+        return Err(Error::wait("the Radicle CLI's node is not running"));
     }
     crate::node::refuse_fork(profile, config, rid, refusals)?;
     publish(&scratch, rid, &user, &reported.nid, commit)

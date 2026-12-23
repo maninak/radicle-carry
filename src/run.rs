@@ -1102,7 +1102,7 @@ impl Service {
             &self.dir,
             Level::Error,
             &format!(
-                "{} was reported stolen before this restore, as your own report in {rid} says. Nothing it signed is pushed or copied",
+                "{} was reported stolen before this restore, as your own report in {rid} says. Nothing that node signed is pushed or copied",
                 if name == nid.to_string() {
                     format!("Node {nid}")
                 } else {

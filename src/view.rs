@@ -818,7 +818,7 @@ pub fn queued_head(is_node_running: bool) -> &'static str {
 /// What `status` says of a repo with work that `takers` are not known to have. `nid` is your node's.
 pub fn untaken_detail(takers: &str, nid: &str) -> String {
     format!(
-        "Your latest work here is written on this computer, and {takers} is known to have it yet. Your node offers it to your seeds whenever it is connected to them. If you are no delegate here, a seed that keeps this repository with scope followed takes it only after `rad follow {nid}` there"
+        "Your latest work here is written on this computer, and {takers} is known to have it yet. The Radicle CLI's node offers it to your seeds whenever it is connected to them. If you are no delegate here, a seed that has this repository with scope followed takes it only after `rad follow {nid}` there"
     )
 }
 
@@ -826,7 +826,7 @@ pub fn untaken_detail(takers: &str, nid: &str) -> String {
 /// to have from there.
 pub fn untaken_report(count: usize, takers: &str) -> String {
     format!(
-        "The report is written on this computer in {count} {}, and {takers} is known to have it from there yet, so your other nodes may still use the node it names. Your node offers it to your seeds whenever it is connected to them.",
+        "The report is written on this computer in {count} {}, and {takers} is known to have it from there yet, so your other nodes may still use the node it names. The Radicle CLI's node offers it to your seeds whenever it is connected to them.",
         plural(count, "repository", "repositories")
     )
 }
@@ -910,7 +910,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             // What is written here so far has a note of its own
             (None, 0) => (
                 Mark::Warn,
-                "Its report is queued for every other repository where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.".to_owned(),
+                "Its report is queued for every other repository where you are a delegate, until the Radicle CLI's node runs and rad carry can read every repository seeded there. `rad carry log` says which it waits on.".to_owned(),
             ),
             // Some went out and the rest wait on a repository rad carry cannot read
             (None, reached) => (

@@ -753,7 +753,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         .is_ok_and(|requests| requests.iter().any(|request| request.is_final))
     {
         return Err(refused(format!(
-            "Node {nid} was reported stolen, and a report is final. Reset that node and list its new Node ID"
+            "Node {nid} was reported stolen, and a report is final. Reset that node and add its new Node ID"
         )));
     }
     let held = config.held(&nid).cloned();
@@ -1502,7 +1502,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         println!(
             "{} {}",
             style.warn_mark(),
-            style.bold(&format!("Reported {shown} stolen here, and rad carry will push nothing it signed, before or after today. The report is not published everywhere yet, so your other nodes may still use {shown}."))
+            style.bold(&format!("Reported {shown} stolen here, and rad carry will push nothing {shown} signed, before or after today. The report is not published everywhere yet, so your other nodes may still use {shown}."))
         );
     } else {
         println!(

@@ -189,7 +189,7 @@ impl Refusals {
             return Ok(());
         }
         Err(Error::wait(
-            "your node stopped or restarted, so rad carry asks your seeds again first",
+            "the Radicle CLI's node stopped or restarted, so rad carry asks your seeds again first",
         ))
     }
 
@@ -668,7 +668,7 @@ fn refuse_unshown(
                     (Answer::Failed(why), _) => waiting(&nid, &why),
                     (_, Reply::Unreached(why)) => awaiting(&nid.to_string(), Some(&why)),
                     _ => format!(
-                        "seed {nid} shows this repository to your own node only, as if it were private there, so rad carry cannot tell whether it has newer work of yours. See {RESTORED}"
+                        "seed {nid} shows this repository to the Radicle CLI's node only, as if it were private there, so rad carry cannot tell whether it has newer work of yours. See {RESTORED}"
                     ),
                 }
             }
@@ -895,7 +895,7 @@ fn unanswered(
         let silent: Vec<String> = silent.iter().map(ToString::to_string).collect();
         return Some(awaiting(&silent.join(" and "), None));
     }
-    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds, then restart the node".to_owned())
+    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds, then restart the Radicle CLI's node".to_owned())
 }
 
 /// Which nodes can say that your work in `rid` got out, as `telling` picks them, whether they are
