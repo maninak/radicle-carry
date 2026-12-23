@@ -74,6 +74,14 @@ The integration tests start real `radicle-node` processes, so `rad`, `radicle-no
 
 ## Releasing
 
-Maintainer only. `just release <version>` bumps `Cargo.toml` and `Cargo.lock`, turns `CHANGELOG.md`'s `## [Unreleased]` heading into the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag publishes: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. With `push.followTags` on, the next push of master pushes the tag too, and so publishes.
+Maintainer only. In this order:
+
+1. Push master to GitHub with `git push --no-follow-tags github master`, and wait for green CI on it.
+2. Check that https://github.com/maninak/radicle-carry/blob/master/docs/after-a-restore.md opens, because `rad carry` prints that link.
+3. Run `just release <version>`.
+4. Push the tag with `git push github v<version>`, which publishes.
+5. Once the release workflow is green, push master again, to `github` and to `rad`, because the release commit is only in the tag until then.
+
+The recipe bumps `Cargo.toml` and `Cargo.lock`, turns `CHANGELOG.md`'s `## [Unreleased]` heading into the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag publishes: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. With `push.followTags` on, a push of master without `--no-follow-tags` pushes the tag too, and so publishes.
 
 A released changelog carries no empty `## [Unreleased]` heading. The first change after a release opens one, in the same commit that adds the first entry under it.
