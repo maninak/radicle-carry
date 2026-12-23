@@ -57,7 +57,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `rad carry` pushes a patch Merge you signed on a carrier node, such as Grove on another device, as a fast-forward of your default branch ([details](./README.md#how-it-works)).
 - It pushes only a Merge signed by a node you added. Code that needs a second node waits until another node of yours merges it too, or for a day.
 - `add`, `rm` and `list` manage the carrier nodes you trust.
-- `report` blocks a lost or stolen node, refuses what it signed and publishes a final report in every repository you are a delegate of ([details](./README.md#if-you-lose-a-phone)).
+- `report` blocks a lost or stolen node, refuses what it signed and publishes a final report in every repository you are a delegate of ([details](./README.md#if-a-device-is-lost-or-stolen)).
 - Another node of yours, such as Grove, can pause a lost one with a stop request.
 - `status` and `log` show what was pushed, what waits and why, with a fix for each problem. `status` exits `3` when it needs you.
 - `service install` sets up a systemd user unit ([details](./README.md#running-in-the-background)).
