@@ -6,6 +6,8 @@ use std::env;
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal as _};
 
+use radicle::node::NodeId;
+
 /// How one output stream is dressed: colour on a terminal that wants it, plain otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Style {
@@ -89,15 +91,23 @@ impl Style {
 }
 
 /// `text` as a sentence: its first letter capital and a full stop at the end unless it
-/// already ends in one, so a joined clause never reads `auth., next try`.
+/// already ends in one, so a joined clause never reads `auth., next try`. A Node ID it starts with
+/// is left as it is, because a capital makes it another ID.
 pub fn sentence(text: &str) -> String {
     let text = text.trim();
     let mut chars = text.chars();
     let Some(first) = chars.next() else {
         return String::new();
     };
-    let mut text: String = first.to_uppercase().collect();
-    text.push_str(chars.as_str());
+    let is_nid = text
+        .split_whitespace()
+        .next()
+        .is_some_and(|word| word.parse::<NodeId>().is_ok());
+    let mut text = if is_nid {
+        text.to_owned()
+    } else {
+        first.to_uppercase().chain(chars).collect()
+    };
     if !text.ends_with(['.', '!', '?']) {
         text.push('.');
     }
@@ -169,6 +179,16 @@ mod tests {
             "The commit has not arrived yet."
         );
         assert_eq!(clause("Run rad auth."), "Run rad auth");
+    }
+
+    /// A user copies the ID into the next command.
+    #[test]
+    fn a_sentence_that_starts_with_a_node_id_keeps_the_id() {
+        let nid = "z6MktKPgBZH4ho7Qs6izgcoHTtsLScDcArYtQU6k2gbvD486";
+        assert_eq!(
+            sentence(&format!("{nid} is down")),
+            format!("{nid} is down.")
+        );
     }
 
     #[test]
