@@ -5,7 +5,6 @@
 [![version](https://img.shields.io/github/v/release/maninak/radicle-carry?sort=semver&label=version&color=44CC11)](https://github.com/maninak/radicle-carry/releases/latest)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-orange.svg)](#license)
 [![Rust](https://img.shields.io/badge/rust-000000.svg?logo=rust&logoColor=white)](./Cargo.toml)
-[![rad: - z2vj8AW1HqtMjqPBxTT85NJHKys1P](https://img.shields.io/static/v1?label=rad%3A&message=z2vj8AW1HqtMjqPBxTT85NJHKys1P&color=6666FF&cacheSeconds=64800)](https://app.radicle.at/nodes/seed.radicle.at/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P)
 [![Seeds on Radicle](https://stats.radicle.at/repos/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P.svg)](https://stats.radicle.at/repos/rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P)
 [![radicle.tools artifact](https://img.shields.io/badge/radicle.tools-artifact-ff1aff?labelColor=15161c)](https://radicle.tools)
 
