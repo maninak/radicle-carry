@@ -774,9 +774,9 @@ pub struct ReportedNode {
     pub reached: usize,
     /// How many repos where you are a delegate hold no report of it, with no publish queued.
     pub lacking: usize,
-    /// Repos where its publish is still queued, or `None` for every repo where you are a
+    /// How many repos its publish is still queued for, or `None` for every repo where you are a
     /// delegate, not yet listed.
-    pub queued: Option<Vec<String>>,
+    pub queued: Option<usize>,
 }
 
 /// What `status` says beyond the merges: pauses, reports, what reported nodes signed, queued
@@ -787,6 +787,9 @@ pub struct Standings<'a> {
     /// `<repo>  <revision line>` for each open revision a reported node signed.
     pub signed: &'a [(String, Vec<String>)],
     pub queued: &'a [String],
+    /// Each reason a report is not published yet though the node runs, with its repos.
+    pub unpublished: &'a [String],
+    pub is_node_running: bool,
     pub notices: &'a [state::Notice],
     pub alarms: &'a [state::Alarm],
     /// The repos the start sweep could not read, `None` while it reads, empty once done.
@@ -794,6 +797,16 @@ pub struct Standings<'a> {
     /// Why the sweep cannot read though the node answers.
     pub stalled: Option<&'a str>,
     pub now: u64,
+}
+
+/// What stands over the acts `rm` and `report` queued. With the node running they were tried and
+/// failed, so a start of the node is not what they wait on.
+pub fn queued_head(is_node_running: bool) -> &'static str {
+    if is_node_running {
+        "Queued. The rad carry service tries again every minute while it and your node run."
+    } else {
+        "Queued to run when your node starts."
+    }
 }
 
 /// The blocks `status` shows for `standings`.
@@ -876,27 +889,27 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             (None, reached) => (
                 Mark::Warn,
                 format!(
-                    "Its report reached {reached} {} and waits until rad carry can read every repository this node seeds. `rad carry log` names the one it cannot.",
+                    "Its report reached {reached} {} and is queued for every other where you are a delegate, until your node runs and rad carry can read every repository it seeds. `rad carry log` says which it waits on.",
                     plural(reached, "repository", "repositories")
                 ),
             ),
-            (Some(queued), reached) if !queued.is_empty() => (
-                Mark::Neutral,
-                format!(
-                    "Its report reached {reached} {} and is queued for {}.",
-                    plural(reached, "repository", "repositories"),
-                    queued.join(", ")
-                ),
-            ),
-            (Some(_), 0) => (
+            (Some(0), 0) => (
                 Mark::Warn,
                 "Its report reached no other node. Report it on each of your other nodes too."
                     .to_owned(),
             ),
-            (Some(_), reached) => (
+            (Some(0), reached) => (
                 Mark::Ok,
                 format!(
                     "Its report reached {reached} {}.",
+                    plural(reached, "repository", "repositories")
+                ),
+            ),
+            // Which ones, and why, stands under what is queued
+            (Some(queued), reached) => (
+                Mark::Neutral,
+                format!(
+                    "Its report reached {reached} {} and is queued for {queued} more.",
                     plural(reached, "repository", "repositories")
                 ),
             ),
@@ -962,11 +975,19 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             commands: vec![carry_command(unit, &format!("report {}", alarm.by))],
         });
     }
+    if !standings.unpublished.is_empty() {
+        blocks.push(Block {
+            mark: Mark::Warn,
+            text: "Couldn't publish a report everywhere yet, so your other nodes may still use the node it names."
+                .to_owned(),
+            notes: standings.unpublished.to_vec(),
+            commands: Vec::new(),
+        });
+    }
     if !standings.queued.is_empty() {
         blocks.push(Block {
             mark: Mark::Neutral,
-            text: "Queued to run when your node starts, before rad carry pushes anything."
-                .to_owned(),
+            text: queued_head(standings.is_node_running).to_owned(),
             notes: standings.queued.to_vec(),
             commands: Vec::new(),
         });

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `rad carry` no longer writes in a repository while one of your seeds is known to have newer work of yours than this computer, as after you restore a backup. Writing there split your history for good, and seeds then refused it. The check can miss newer work, so restore with `rad backup` 0.6.2 or newer, which compares each repository with your seeds ([details](./README.md#after-you-restore-a-backup)).
 - A node you reported stays reported when a restored backup lost your carriers' config but your own report is in storage. `rad carry status` counts the repositories that lack the report, and `rad carry report <NID>` run again publishes it there.
+- `rad carry report` now waits to publish in a repository until your seeds that have it have answered, and while one of them has newer work of yours. `rad carry status` says why it waits.
 
 ## [0.2.0] - 2026-12-17
 

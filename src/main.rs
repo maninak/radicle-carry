@@ -16,6 +16,7 @@ mod state;
 mod term;
 mod view;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -1085,6 +1086,18 @@ fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String)
     }
 }
 
+/// One line for each reason, after the repos it holds for, as one cause often stops many.
+fn by_reason(failed: Vec<(RepoId, String)>) -> Vec<String> {
+    let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (rid, reason) in failed {
+        reasons.entry(reason).or_default().push(rid.to_string());
+    }
+    reasons
+        .into_iter()
+        .map(|(reason, rids)| format!("{}: {}", rids.join(", "), term::sentence(&reason)))
+        .collect()
+}
+
 /// The repos where the user is a delegate that hold no final report of `nid`, as after a restored
 /// backup or in a repo made since. One that cannot be read is left out, as the start sweep names
 /// it.
@@ -1101,6 +1114,29 @@ fn lacking_report(profile: &Profile, nid: &NodeId) -> Vec<RepoId> {
             })
         })
         .collect()
+}
+
+/// Why each queued publish of a report waits though the node runs, asked now.
+fn unpublished(profile: &Profile, config: &config::Config) -> Vec<(RepoId, String)> {
+    let rids: BTreeSet<RepoId> = config
+        .pending
+        .iter()
+        .filter(|pending| pending.act == config::Act::Publish)
+        .filter_map(|pending| pending.rid.as_deref()?.parse().ok())
+        .collect();
+    rids.into_iter()
+        .filter_map(|rid| {
+            let refusal = node::refuse_report(profile, config, rid, None).err()?;
+            Some((rid, refusal.to_string()))
+        })
+        .collect()
+}
+
+/// Whether a report that waits in a repo for `reason` needs nothing from the user. That a repo has
+/// no other node is no worry only once the report `reached` another repo, else no node of the
+/// user's has heard of it, as after a restore without `node.db` with the seed down.
+fn is_quiet(reason: &str, reached: usize) -> bool {
+    reason == node::NO_HOLDER && reached > 0
 }
 
 /// Asks the user to type `name`, or takes `--confirm`. A report cannot be undone, so nothing
@@ -1235,6 +1271,11 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
     let mut is_needing_user = false;
     // Set when the repos to publish the report in could not be listed
     let mut is_unlisted = false;
+    // Set when the node ran, so what is still queued was tried and failed
+    let mut is_node_running = false;
+    let mut has_unpublished = false;
+    // Set when a repo waits as `is_quiet` says, all such being one line of `queued`
+    let mut has_alone = false;
     let mut lines = Vec::new();
     match &profile {
         Err(err) => {
@@ -1283,6 +1324,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     }
                 }
                 Some(mut running) => {
+                    is_node_running = true;
                     match running.block(nid) {
                         Ok(_) => {
                             config.pending.retain(|pending| {
@@ -1300,8 +1342,19 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                         }
                     }
                     let mut failed = Vec::new();
+                    let mut refusals = node::Refusals::default();
+                    if !delegate.is_empty() {
+                        eprintln!("Asking your seeds whether they have newer work of yours.");
+                    }
                     for rid in &delegate {
-                        match hold::publish_report(profile, &dir, *rid, &reported) {
+                        match hold::publish_report(
+                            profile,
+                            &dir,
+                            *rid,
+                            &config,
+                            &reported,
+                            &mut refusals,
+                        ) {
                             Ok(()) => {
                                 if let Some(entry) =
                                     config.reported.iter_mut().find(|entry| entry.nid == nid)
@@ -1317,7 +1370,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                                         "{rid}: couldn't publish the report of node {nid}, so it stays queued: {err}"
                                     ),
                                 );
-                                failed.push(*rid);
+                                failed.push((*rid, err.to_string()));
                             }
                         }
                     }
@@ -1328,7 +1381,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                     }
                     config
                         .pending
-                        .extend(failed.iter().map(|rid| config::Pending {
+                        .extend(failed.iter().map(|(rid, _)| config::Pending {
                             act: config::Act::Publish,
                             nid,
                             rid: Some(rid.to_string()),
@@ -1340,16 +1393,17 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                             plural(reached, "repository", "repositories")
                         ));
                     }
-                    if !failed.is_empty() {
-                        queued.push(format!(
-                            "Publish the report in {}.",
-                            failed
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
-                    }
+                    let reached_ever = config
+                        .reported(&nid)
+                        .map_or(0, |reported| reported.published.len());
+                    let is_alone = |(_, reason): &(RepoId, String)| is_quiet(reason, reached_ever);
+                    has_alone = failed.iter().any(is_alone);
+                    has_unpublished = !failed.iter().all(is_alone);
+                    queued.extend(
+                        by_reason(failed)
+                            .into_iter()
+                            .map(|line| format!("Publish the report in {line}")),
+                    );
                 }
             }
             if !is_unlisted && delegate.is_empty() {
@@ -1375,6 +1429,12 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             style.warn_mark(),
             style.bold(&format!("Reported {shown} stolen here. You are a delegate of no repository this node seeds, so the report reached no other node. Report it on each of your other nodes too."))
         );
+    } else if has_unpublished {
+        println!(
+            "{} {}",
+            style.warn_mark(),
+            style.bold(&format!("Reported {shown} stolen here, and rad carry will push nothing it signed, before or after today. The report is not published everywhere yet, so your other nodes may still use {shown}."))
+        );
     } else {
         println!(
             "{} {}",
@@ -1388,13 +1448,14 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         println!("  {}", style.dim(line));
     }
     if !queued.is_empty() {
+        is_needing_user |= is_node_running && queued.len() > usize::from(has_alone);
         println!(
             "{} {}",
             style.dot_mark(),
             style.bold(if is_unlisted {
                 "Queued:"
             } else {
-                "Queued to run when your node starts, before rad carry pushes anything."
+                view::queued_head(is_node_running)
             })
         );
         for line in &queued {
@@ -1879,12 +1940,7 @@ fn status() -> Result<ExitCode, Failure> {
                 queued: if publishes.iter().any(|pending| pending.rid.is_none()) {
                     None
                 } else {
-                    Some(
-                        publishes
-                            .iter()
-                            .filter_map(|pending| pending.rid.clone())
-                            .collect(),
-                    )
+                    Some(publishes.len())
                 },
             }
         })
@@ -1897,9 +1953,23 @@ fn status() -> Result<ExitCode, Failure> {
             .collect(),
         Err(_) => Vec::new(),
     };
-    let queued: Vec<String> = config
+    let is_node_running = profile
+        .as_ref()
+        .is_ok_and(|profile| node::running(profile).is_some());
+    let unpublished = match &profile {
+        Ok(profile) if is_node_running => unpublished(profile, &config),
+        _ => Vec::new(),
+    };
+    let mut queued: Vec<String> = config
         .pending
         .iter()
+        // Listed once, with its reason
+        .filter(|pending| {
+            pending.act != config::Act::Publish
+                || !unpublished
+                    .iter()
+                    .any(|(rid, _)| pending.rid.as_deref() == Some(rid.to_string().as_str()))
+        })
         .map(|pending| match (pending.act, &pending.rid) {
             (config::Act::Block, _) => format!("Block {}.", pending.nid),
             (config::Act::Unfollow, _) => format!("Unfollow {}.", pending.nid),
@@ -1925,10 +1995,27 @@ fn status() -> Result<ExitCode, Failure> {
             ),
         })
         .collect();
+    let (alone, unpublished): (Vec<_>, Vec<_>) =
+        unpublished.into_iter().partition(|(rid, reason)| {
+            config
+                .pending
+                .iter()
+                .filter(|pending| pending.rid.as_deref() == Some(rid.to_string().as_str()))
+                .all(|pending| {
+                    reported.iter().any(|entry| {
+                        entry.nid == pending.nid.to_string() && is_quiet(reason, entry.reached)
+                    })
+                })
+        });
+    queued.extend(
+        by_reason(alone)
+            .iter()
+            .map(|line| format!("Publish the report in {line}")),
+    );
     let is_running = service_state == view::Service::Running;
     let (is_node_down, has_key, key_problem) = match &profile {
         Ok(profile) => (
-            node::running(profile).is_none(),
+            !is_node_running,
             service::is_key_reachable_from_env(profile),
             service::key_problem_from_env(profile),
         ),
@@ -1943,6 +2030,8 @@ fn status() -> Result<ExitCode, Failure> {
             reported: &reported,
             signed: &signed,
             queued: &queued,
+            unpublished: &by_reason(unpublished),
+            is_node_running,
             notices: status.as_ref().map_or(&[], |status| &status.notices),
             alarms: status.as_ref().map_or(&[], |status| &status.alarms),
             sweep: status
@@ -2034,6 +2123,15 @@ mod tests {
         let mut page = Vec::new();
         render_man(Cli::command(), &mut page).expect("the page renders");
         assert!(String::from_utf8_lossy(&page).contains(&footer));
+    }
+
+    /// The headline and the exit code of `report`, and the `!` of `status`, rest on this. A tick
+    /// for a report no node heard of leaves the user's other nodes using a stolen one.
+    #[test]
+    fn a_waiting_report_is_quiet_only_where_no_other_node_has_the_repo_and_it_reached_another() {
+        assert!(is_quiet(node::NO_HOLDER, 1));
+        assert!(!is_quiet(node::NO_HOLDER, 0));
+        assert!(!is_quiet("no node that has this repository answered", 1));
     }
 
     /// A printed command is pasted into whatever shell the user runs, fish among them, which

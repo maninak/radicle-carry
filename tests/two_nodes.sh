@@ -8,6 +8,8 @@
 # heartwood's merge push, whose Merge takes every namespace's tip as a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
 # throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
 # A home restored from a backup is not written in while a seed of the user's has newer work of the user's.
+# A home that lost rad carry's own files publishes no report by itself, and one the user asks for
+# waits until each seed of the user's that has the repo answered, or any node where none is named.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
 #
@@ -624,12 +626,11 @@ start_carry
 pushed t 300 || fail "R: the tablet's merge was not pushed after the report"
 line_of() { grep -nF -- "$1" "$ROOT/laptop/carry/log" | tail -1 | cut -d: -f1; }
 blocked=$(line_of "Blocked node ${NID[phone]}")
-published=$(line_of "Published the report of node ${NID[phone]} in $RID")
 pushing=$(line_of "Pushing R1 of \"patch t\"")
-if [ -z "$blocked" ] || [ -z "$published" ] || [ -z "$pushing" ]; then
-    fail "R: missing a line: blocked '$blocked', published '$published', pushing '$pushing'"
-elif [ "$blocked" -gt "$pushing" ] || [ "$published" -gt "$pushing" ]; then
-    fail "R: a push started before the queued block and report ran"
+if [ -z "$blocked" ] || [ -z "$pushing" ]; then
+    fail "R: missing a line: blocked '$blocked', pushing '$pushing'"
+elif [ "$blocked" -gt "$pushing" ]; then
+    fail "R: a push started before the queued block ran"
 fi
 wait_for 30 log_has "R1 of \"patch s\" in $RID from phone (node ${NID[phone]: -8}): won't be pushed (reported-carrier)" \
     || fail "R: the reported node's merge is not refused"
@@ -637,7 +638,8 @@ git --git-dir "$(storage laptop)" merge-base --is-ancestor "$S_COMMIT" \
     "refs/namespaces/${NID[laptop]}/refs/heads/master" \
     && fail "R: a reported node's merge was pushed"
 report_ref="refs/namespaces/${NID[laptop]}/refs/carry/hold/${NID[phone]}"
-wait_for 60 has_any_ref observer "$report_ref" \
+# The service tries once a minute
+wait_for 90 has_any_ref observer "$report_ref" \
     || fail "R: the final report never reached another node"
 as laptop "$CARRY" add "${NID[phone]}" >/dev/null 2>&1 && fail "R: add took back a reported node"
 wait_for 30 log_has "on issue $R_ISSUE is not copied: node ${NID[phone]} was reported" \
@@ -710,6 +712,10 @@ V_NEW=$(sigrefs_of laptop)
 # dials again ever later, over 2 minutes in all, so the first wait after each is long
 wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$V_NEW" \
     || { fail "V: the seed never got the work the backup lacks"; exit 1; }
+# heartwood signed S's repo again at this start, as it was signed once with no parent, and will do
+# so in the backup too. A seed that took the backup's would refuse this home's in W
+RID=$DROPPED wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" \
+    "$(RID=$DROPPED sigrefs_of laptop)" || { fail "V: the seed never got S's repo as signed last"; exit 1; }
 stop_node laptop
 mv "$ROOT/laptop" "$ROOT/laptop-lost"
 mv "$ROOT/laptop-backup" "$ROOT/laptop"
@@ -729,6 +735,97 @@ wait_for 120 log_has "seed ${NID[seed]} has newer work of yours than this comput
 wait_for 30 status_has "has newer work of yours than this computer" \
     || fail "V: status does not say why nothing is copied"
 [ "$(sigrefs_of laptop)" = "$V_BEHIND" ] || fail "V: rad carry signed over the backup, which split the history"
+
+# --- W: a report on a restored home without rad carry's own files -----------------------------
+# The phone was reported before S's repo was made, so only that repo lacks the report
+
+stop_carry
+stop_node laptop
+rm -rf "$ROOT/laptop"
+mv "$ROOT/laptop-lost" "$ROOT/laptop"
+rm -rf "$ROOT/laptop/carry"
+# Started anew, the seed holds no old session that would turn the laptop away
+stop_node seed
+start_node seed
+# As a disk snapshot leaves it, node.db included, which names the seed's head of that day
+cp -a "$ROOT/laptop" "$ROOT/laptop-backup"
+rm -f "$ROOT/laptop-backup/node/control.sock"
+start_node laptop
+as laptop rad issue open --repo "$DROPPED" --title "after the backup" --description lost >/dev/null 2>&1 \
+    || fail "W: rad issue open failed"
+RID=$DROPPED
+W_NEW=$(sigrefs_of laptop)
+wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$W_NEW" \
+    || { fail "W: the seed never got the work the backup lacks"; exit 1; }
+stop_node laptop
+stop_node seed
+mv "$ROOT/laptop" "$ROOT/laptop-current"
+cp -a "$ROOT/laptop-backup" "$ROOT/laptop"
+W_BEHIND=$(sigrefs_of laptop)
+[ "$W_BEHIND" != "$W_NEW" ] || { fail "W: the backup is not behind, so the case shows nothing"; exit 1; }
+# With the seed down, neither a config that names no seed, nor another connected node, nor the
+# seed being a carrier too lets the report out
+observer_up() { as laptop rad node status 2>/dev/null | grep -F "127.0.0.1:${PORT[observer]}" | grep -q ✓; }
+for setup in unnamed other added; do
+    rm -rf "$ROOT/laptop"
+    cp -a "$ROOT/laptop-backup" "$ROOT/laptop"
+    expected="an answer from ${NID[seed]}"
+    case $setup in
+    unnamed) change='.node.connect = [] | .preferredSeeds = []' expected="config names no seed" ;;
+    other) change=".node.connect += [\"${NID[observer]}@127.0.0.1:${PORT[observer]}\"]" ;;
+    added) change=. ;;
+    esac
+    jq "$change" "$ROOT/laptop-backup/config.json" >"$ROOT/laptop/config.json"
+    start_node laptop
+    wait_for 20 test -S "$ROOT/laptop/node/control.sock" || fail "W: the laptop's node did not start"
+    if [ "$setup" = other ]; then
+        wait_for 120 observer_up || fail "W: the laptop never reached the observer"
+    elif [ "$setup" = added ]; then
+        as laptop "$CARRY" add "${NID[seed]}" --name seed >/dev/null || fail "W: add of the seed failed"
+    fi
+    out=$(as laptop "$CARRY" report "${NID[phone]}" --confirm "node ${NID[phone]: -8}" || true)
+    [ "$(sigrefs_of laptop)" = "$W_BEHIND" ] || fail "W: a report split the history with the seed down ($setup)"
+    grep -qF "$expected" <<<"$out" || fail "W: report does not say what it waits for ($setup): $out"
+    stop_node laptop
+done
+rm -rf "$ROOT/laptop"
+mv "$ROOT/laptop-backup" "$ROOT/laptop"
+start_node laptop
+start_carry
+wait_for 60 log_has "Blocked node ${NID[phone]}" \
+    || fail "W: the reported phone was not blocked again after the restore"
+status_has "rad carry report ${NID[phone]}" || fail "W: status does not say that a repository lacks the report"
+code=0
+out=$(as laptop "$CARRY" report "${NID[phone]}") || code=$?
+[ "$code" = 3 ] || fail "W: report with every seed down exited $code, not 3: $out"
+grep -qF "Publish the report in $DROPPED" <<<"$out" || fail "W: the report is not kept queued: $out"
+start_node seed
+wait_for 240 log_has "seed ${NID[seed]} has newer work of yours than this computer" \
+    || fail "W: the queued report was not held back once the seed was connected"
+[ "$(sigrefs_of laptop)" = "$W_BEHIND" ] || fail "W: rad carry signed over the backup, which split the history"
+
+# A restored copy that lacks nothing publishes the report, though its seed, quiet for longer than
+# the day a node without node.db asks for, never says so
+stop_carry
+stop_node laptop
+stop_node seed
+rm -rf "$ROOT/laptop"
+mv "$ROOT/laptop-current" "$ROOT/laptop"
+rm -f "$ROOT/laptop/node/node.db"* "$ROOT/laptop/node/control.sock"
+sqlite3 "$ROOT/seed/node/node.db" "delete from announcements where type = 'refs'"
+start_node seed
+start_node laptop
+start_carry
+wait_for 60 log_has "Blocked node ${NID[phone]}" \
+    || fail "W: the reported phone was not blocked again on the current copy"
+wait_for 60 bash -c "RAD_HOME='$ROOT/laptop' rad node status 2>/dev/null | grep -q ✓" \
+    || fail "W: the laptop never reached the seed"
+[ -z "$(sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/node/node.db" \
+    "select head from 'repo-sync-status' where repo = '$RID' and node = '${NID[seed]}'")" ] \
+    || fail "W: the seed announced the repository, so the case shows nothing"
+as laptop "$CARRY" report "${NID[phone]}" >/dev/null || true
+wait_for 240 has_any_ref seed "$report_ref" \
+    || fail "W: the report never went out from a restored copy that lacks nothing"
 
 check_isolation
 stop_carry
