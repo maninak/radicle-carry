@@ -2425,12 +2425,12 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             state: State::Pushed,
             level: Level::Error,
             message: format!(
-                "{name}: the {branch} branch moved to the revision's head but no Merge signed with your Radicle CLI's private key was written"
+                "{name}: the {branch} branch advanced to the revision's head but no Merge signed with your Radicle CLI's private key was written"
             ),
             said: said(
                 name,
                 &format!(
-                    "The {branch} branch moved to the revision's head, but no Merge signed with your Radicle CLI's private key was written"
+                    "The {branch} branch advanced to the revision's head, but no Merge signed with your Radicle CLI's private key was written"
                 ),
                 None,
             ),
@@ -2438,13 +2438,13 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             retry: Retry::No,
             mark: Mark::Problem,
         },
-        AfterPush::NotMoved { push_error } => Outcome {
+        AfterPush::NotAdvanced { push_error } => Outcome {
             state: State::Waiting,
             level: Level::Error,
-            message: format!("{name}: the push did not move the {branch} branch"),
+            message: format!("{name}: the push did not advance the {branch} branch"),
             said: said(
                 name,
-                &format!("The push did not move the {branch} branch"),
+                &format!("The push did not advance the {branch} branch"),
                 None,
             ),
             error: push_error,
@@ -2455,12 +2455,12 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             state: State::Waiting,
             level: Level::Error,
             message: format!(
-                "{name}: the {branch} branch moved unsigned, so it was put back to its signed value"
+                "{name}: the {branch} branch advanced unsigned, so it was put back to its signed value"
             ),
             said: said(
                 name,
                 &format!(
-                    "The {branch} branch moved without a signature, so it was put back to its signed value"
+                    "The {branch} branch advanced without a signature, so it was put back to its signed value"
                 ),
                 None,
             ),
@@ -3255,7 +3255,8 @@ fn verdict(
 
 /// The default branch holds the commit. That is settled only if the user's signed refs say so
 /// too, because a push stopped half way, or a restore the node's stop prevented, leaves the
-/// branch moved unsigned, and the next Radicle write would sign it with nobody choosing it.
+/// branch advanced but unsigned, and the next Radicle write would sign it with nobody choosing
+/// it.
 fn up_to_date(
     profile: &Profile,
     rid: RepoId,
@@ -3323,7 +3324,7 @@ enum PushWas {
     Clean,
     /// It went wrong, with its log line and its words.
     WentWrong(Box<(String, Said)>),
-    /// It did not move the branch, or failed before it could tell.
+    /// It did not advance the branch, or failed before it could tell.
     Neither,
 }
 
@@ -3824,8 +3825,8 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
         Refusal::Redacted => "its revision was redacted".to_owned(),
         Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),
         Refusal::NotHead => "it names a commit other than the revision's head".to_owned(),
-        Refusal::NotAllowed => "your identity is not allowed to move the default branch".to_owned(),
-        Refusal::NotFastForward => format!("the {branch} branch moved past the patch's base"),
+        Refusal::NotAllowed => "your identity is not allowed to advance the default branch".to_owned(),
+        Refusal::NotFastForward => format!("the {branch} branch advanced past the patch's base"),
     }
 }
 

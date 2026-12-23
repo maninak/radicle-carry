@@ -44,7 +44,7 @@ use crate::term::Style;
     about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.",
     long_about = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node.\n\n\
                   A carrier node, such as Grove on your phone or laptop, can sign changes with your Radicle CLI's private key, \
-                  but it does not move your default branch. Only a node that has your full repository and is online can push it. \
+                  but it does not advance your default branch. Only a node that has your full repository and is online can push it. \
                   rad carry runs beside the Radicle CLI's node, sees a change a carrier signed once \
                   that node has fetched it, checks it, and pushes it with `git push rad`. It pushes patch merges \
                   to your default branch, and copies the issue and patch changes a carrier signed into your namespace.",

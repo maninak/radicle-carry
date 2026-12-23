@@ -320,7 +320,7 @@ fn publish(rid: &str, reference: &str, tip: &str, scratch: &str) -> Result<()> {
     let z = urn.trim_start_matches("rad:");
     let repo = profile.storage.repository(rid)?;
     let target = format!("refs/namespaces/{}/{reference}", profile.id());
-    // No `+`, so the carrier's own patch history only ever moves forward
+    // No `+`, so the carrier's own patch history only ever advances
     let status = Command::new("git")
         .arg("--git-dir")
         .arg(repo.path())
