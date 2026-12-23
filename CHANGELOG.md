@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A node you reported stays reported when a restored backup lost your carriers' config but your own report is in storage. `rad carry status` counts the repositories that lack the report, and `rad carry report <NID>` run again publishes it there.
 - `rad carry report` now waits to publish in a repository until your seeds that have it have answered, and while one of them has newer work of yours. `rad carry status` says why it waits.
 - `rad carry` prints a Node ID at the start of a message as it is. It began with a capital Z, so it could not be copied into a command.
+- The NixOS docs say that only one running node may have your Radicle CLI's private key as its own.
 
 ## [0.2.0] - 2026-12-17
 
