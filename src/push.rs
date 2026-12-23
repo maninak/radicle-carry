@@ -111,6 +111,7 @@ pub fn scratch(
         .join("scratch")
         .join(urn.trim_start_matches("rad:"));
     if !dir.join("HEAD").exists() {
+        crate::config::make_dir(carry_dir).context("creating rad carry's folder")?;
         fs::create_dir_all(&dir).context("creating the scratch repo")?;
         let status = git_from_env()
             .args(["init", "--bare", "--quiet", "--initial-branch", branch])

@@ -894,7 +894,7 @@ fn unanswered(
         let silent: Vec<String> = silent.iter().map(ToString::to_string).collect();
         return Some(awaiting(&silent.join(" and "), None));
     }
-    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds, then restart the node and rad carry".to_owned())
+    (signing == Signing::Report && !has_fetched(answers)).then(|| "no node that has this repository answered. If your config names no seed, add one you use to preferredSeeds, then restart the node".to_owned())
 }
 
 /// Which nodes can say that your work in `rid` got out, as `telling` picks them, whether they are

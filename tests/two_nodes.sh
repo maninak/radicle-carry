@@ -14,7 +14,9 @@
 # A copy waits for those seeds too, and nothing counts as out before a seed has it.
 # A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
 # carry tells such a preferred seed from one that is down.
-# A seed added to config.json counts once the node starts again, with rad carry left running.
+# A seed added to config.json counts once the node starts again, with rad carry left running, and a
+# home replaced by one with a different key stops rad carry, which writes nothing there but the log
+# line that says why.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
@@ -52,7 +54,10 @@ as() { local name=$1; shift; RAD_HOME="$ROOT/$name" "$@"; }
 ms() { date +%s%3N; }
 
 cleanup() {
-    if [ -n "$CARRY_PID" ]; then kill "$CARRY_PID" 2>/dev/null || true; fi
+    if [ -n "$CARRY_PID" ]; then
+        kill -CONT "$CARRY_PID" 2>/dev/null || true
+        kill "$CARRY_PID" 2>/dev/null || true
+    fi
     # The node rad carry asks seeds with outlives a rad carry killed while it asks
     for pid in $(pgrep -x radicle-node || true); do
         if tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "RAD_HOME=$ROOT/laptop/carry/ask"; then
@@ -203,7 +208,9 @@ carry_merge() {
 issue_ref() { echo "refs/namespaces/$1/refs/cobs/xyz.radicle.issue/$2"; }
 
 # Opens an issue with the test identity's private key, stamped by node `$2` (the phone by
-# default), and publishes it in that node's namespace, as phone Grove does. Sets ISSUE.
+# default), and publishes it in that node's namespace, as phone Grove does. Sets ISSUE. The first
+# one after a restart of the seed or the laptop can take minutes to arrive, as the node may learn
+# only while it announces that its connection is gone, and it reconnects on a growing backoff.
 carry_issue() {
     local label=$1 by=${2:-phone} scratch="$ROOT/sim/issue-$1"
     mkdir -p "$scratch"
@@ -890,7 +897,7 @@ wait_for 240 observer_up || { fail "X: the laptop never reached the observer"; e
 as laptop "$CARRY" add "${NID[tablet]}" --name tablet >/dev/null || fail "X: add of the tablet failed"
 as laptop "$CARRY" add "${NID[observer]}" --name observer >/dev/null || fail "X: add of the observer failed"
 carry_issue x tablet
-wait_for 60 has_ref laptop "$(issue_ref "${NID[tablet]}" "$ISSUE")" "$ISSUE" \
+wait_for 240 has_ref laptop "$(issue_ref "${NID[tablet]}" "$ISSUE")" "$ISSUE" \
     || { fail "X: the laptop never got the tablet's issue, so nothing is due"; exit 1; }
 stop_node seed
 start_carry
@@ -961,7 +968,7 @@ cp -a "$ROOT/laptop" "$ROOT/laptop-other"
 rm -f "$ROOT/laptop-other/node/control.sock"
 y_issue() {
     carry_issue "$1" observer
-    wait_for 120 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
+    wait_for 240 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
         || { fail "Y: the laptop never got the observer's issue $1, so nothing is due"; exit 1; }
 }
 y_issue y1
@@ -1041,7 +1048,7 @@ cp "$ROOT/both-seeds.json" "$ROOT/laptop/config.json"
 start_node laptop
 wait_for 240 observer_up || { fail "J: the laptop never reached the observer"; exit 1; }
 carry_issue j observer
-wait_for 120 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
+wait_for 240 has_ref laptop "$(issue_ref "${NID[observer]}" "$ISSUE")" "$ISSUE" \
     || { fail "J: the laptop never got the observer's issue, so nothing is due"; exit 1; }
 j_told() {
     log_has "$RID: not copying yet, waiting for an answer from ${NID[seed]}" \
@@ -1050,8 +1057,39 @@ j_told() {
 wait_for 240 j_told || fail "J: rad carry did not say that it waits for the seed"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" && fail "J: rad carry copied without asking the seed added to config.json"
 
+# --- K: a home replaced by one with a different key, with rad carry left running ----------------
+# The storage stays, with the reports of the user the home had before. Held still until the home is
+# replaced, rad carry learns that its node stopped only with the new home in place
+
+has_any_ref laptop "$report_ref" || { fail "K: the storage holds no report, so the case shows nothing"; exit 1; }
+kill -STOP "$CARRY_PID"
+stop_node laptop
+mv "$ROOT/laptop" "$ROOT/laptop-before"
+cp -a "$ROOT/laptop-before" "$ROOT/laptop"
+rm -rf "$ROOT/laptop/keys" "$ROOT/laptop/carry/log"
+cp -a "$ROOT/alice/keys" "$ROOT/laptop/keys"
+jq '.carriers = [] | .held = [] | .reported = [] | .pending = []' "$ROOT/laptop-before/carry/config.json" \
+    >"$ROOT/laptop/carry/config.json"
+echo '{"marker": "the status of the new home"}' >"$ROOT/laptop/carry/status.json"
+cp "$ROOT/laptop/carry/config.json" "$ROOT/k-config.json"
+cp "$ROOT/laptop/carry/status.json" "$ROOT/k-status.json"
+kill -CONT "$CARRY_PID"
+if wait_for 120 bash -c "! kill -0 $CARRY_PID"; then
+    code=0
+    wait "$CARRY_PID" || code=$?
+    CARRY_PID=
+    [ "$code" = 1 ] || fail "K: rad carry exited $code, not 1, in a home with a different key"
+    log_has "Stopped: your Radicle home is not the one rad carry started with" || fail "K: the log does not say why rad carry stopped"
+else
+    fail "K: rad carry runs on in a home with a different key"
+fi
+cmp "$ROOT/k-config.json" "$ROOT/laptop/carry/config.json" \
+    || fail "K: rad carry wrote in the new home's carry/config.json"
+cmp "$ROOT/k-status.json" "$ROOT/laptop/carry/status.json" \
+    || fail "K: rad carry wrote in the new home's carry/status.json"
+
 check_isolation
-stop_carry
+if [ -n "$CARRY_PID" ]; then stop_carry; fi
 if [ "$FAILED" -ne 0 ]; then
     say "two_nodes: FAILED (scratch kept at $ROOT)"
     exit 1

@@ -1,9 +1,10 @@
 //! The log and the status file the service writes and `rad carry status` reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -57,20 +58,36 @@ pub fn log(dir: &Path, level: Level, message: &str) {
     record(dir, level, message);
 }
 
+/// Says on stderr that `path` could not be written, once until a write works again, as the service
+/// writes at each heartbeat and the Radicle home may be gone for long.
+fn say_unwritten(path: PathBuf, written: io::Result<()>) {
+    static UNWRITTEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    let mut unwritten = UNWRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    match written {
+        Ok(()) => {
+            unwritten.remove(&path);
+        }
+        Err(error) => {
+            let line = format!("error: cannot write {}: {error}", path.display());
+            if unwritten.insert(path) {
+                eprintln!("{line}");
+            }
+        }
+    }
+}
+
 /// Appends one line to the log file alone.
 pub fn record(dir: &Path, level: Level, message: &str) {
     let line = format!("{}\n", log_line_at(now(), level, message));
     let append = || -> io::Result<()> {
-        fs::create_dir_all(dir)?;
+        crate::config::make_dir(dir)?;
         OpenOptions::new()
             .create(true)
             .append(true)
             .open(log_path(dir))?
             .write_all(line.as_bytes())
     };
-    if let Err(error) = append() {
-        eprintln!("error: cannot write {}: {error}", log_path(dir).display());
-    }
+    say_unwritten(log_path(dir), append());
 }
 
 /// The line the log file keeps for `message` written at `secs`, without its newline.
@@ -271,7 +288,7 @@ fn status_path(dir: &Path) -> PathBuf {
 
 pub fn write_status(dir: &Path, status: &Status) {
     let write = || -> io::Result<()> {
-        fs::create_dir_all(dir)?;
+        crate::config::make_dir(dir)?;
         let staged = dir.join("status.json.staged");
         fs::write(
             &staged,
@@ -280,12 +297,7 @@ pub fn write_status(dir: &Path, status: &Status) {
         fs::rename(staged, status_path(dir))?;
         crate::config::sync_dir(dir)
     };
-    if let Err(error) = write() {
-        eprintln!(
-            "error: cannot write {}: {error}",
-            status_path(dir).display()
-        );
-    }
+    say_unwritten(status_path(dir), write());
 }
 
 pub fn read_status(dir: &Path) -> Option<Status> {
@@ -326,7 +338,7 @@ pub fn is_cleared(problem: &Problem, cleared: &[Problem]) -> bool {
 
 /// Writes the cleared list through a temporary file and a rename, so a reader never sees half.
 pub fn write_cleared(dir: &Path, cleared: &[Problem]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+    crate::config::make_dir(dir)?;
     let staged = dir.join("cleared.staged");
     fs::write(
         &staged,

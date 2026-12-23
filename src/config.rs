@@ -301,7 +301,7 @@ fn is_intent_key(key: &str) -> bool {
 pub fn save(dir: &Path, config: &Config) -> Result<(), Error> {
     let path = path(dir);
     let write = || -> io::Result<()> {
-        fs::create_dir_all(dir)?;
+        make_dir(dir)?;
         let staged = dir.join("config.json.staged");
         let mut file = fs::File::create(&staged)?;
         let json = serde_json::to_vec_pretty(config).map_err(io::Error::other)?;
@@ -312,6 +312,15 @@ pub fn save(dir: &Path, config: &Config) -> Result<(), Error> {
         sync_dir(dir)
     };
     write().map_err(|source| Error::Write { path, source })
+}
+
+/// Makes `dir`, rad carry's folder in the Radicle home. A home that was moved away is not made
+/// again, as an empty one would stand in the way of the one put back.
+pub fn make_dir(dir: &Path) -> io::Result<()> {
+    match fs::create_dir(dir) {
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        made => made,
+    }
 }
 
 /// Flushes `dir`'s entries, so a rename into it outlives a crash.
@@ -344,7 +353,7 @@ fn lock_path(dir: &Path) -> PathBuf {
 fn open_lock(dir: &Path) -> Result<fs::File, Error> {
     let path = lock_path(dir);
     let open = || -> io::Result<fs::File> {
-        fs::create_dir_all(dir)?;
+        make_dir(dir)?;
         fs::OpenOptions::new()
             .read(true)
             .write(true)
