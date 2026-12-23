@@ -28,7 +28,7 @@ A virtual machine rolled back to a snapshot that was taken while it ran restarts
 
 If the named node is not in `preferredSeeds` or `node.connect`, its claim is unproven. Check the repository as in step 2 below. If nothing is missing, run `rad block <NID>`, unless it is one of your own nodes.
 
-1. If you never restored a backup and only one node runs with your Radicle CLI's private key, a stolen node may have that key. Report the stolen node (see [If you lose a phone](../README.md#if-you-lose-a-phone)), on each of your other nodes too, as its report waits here with everything else in that repository. Your Radicle CLI's private key may be exposed, so move to a new identity.
+1. If you never restored a backup and only one node runs with your Radicle CLI's private key, a stolen node may have that key. Report the stolen node (see [If a device is lost or stolen](../README.md#if-a-device-is-lost-or-stolen)), on each of your other nodes too, as its report waits here with everything else in that repository. Your Radicle CLI's private key may be exposed, so move to a new identity.
 2. Otherwise stop `rad carry` and the Radicle CLI's node, and stop for good a node any other computer runs with the same private key. Check the repository as in [step 4 of RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository), with the named seed first. Then start both again.
 3. If `rad carry` then still names that seed, write nothing in the repository and do step 2 again. If it names the seed once more after the check said KEEP a second time, or after you put that seed's own copy in place, the seed announces a split or false history. Only then, take it out of `preferredSeeds` and `node.connect`, put another in its place, and restart the node.
 
@@ -44,6 +44,6 @@ When `rad carry` says a fetch from a seed failed, it writes nothing in that repo
 
 `rad carry` can't tell whether that seed has newer work of yours, so it writes nothing there. Check the repository with that seed as in step 2 above. If nothing is missing and the message stays, take the seed out of `preferredSeeds` and `node.connect`, which drops it for every repository, put another in its place, and restart the node.
 
-## When a report does not get out
+## When a report is not published yet
 
 A report first waits for your seeds like a push does, and `rad carry log` names the seed. Once it is written here, `rad carry report` and `rad carry status` say it is not out until one of your seeds is known to have it. If a seed took it while your node was stopped, they keep saying that until your next change in that repository. A seed that keeps the repository with scope `followed`, where you are no delegate, never takes your work unless it follows you, so run `rad follow <your Node ID>` on it.
