@@ -87,6 +87,9 @@ in
         Run rad carry beside the node `services.radicle` runs. It starts and stops with
         `radicle-node.service` and signs with the private key `services.radicle` gives the node,
         which must be your Radicle CLI's private key, the one your carriers sign Merges with.
+        Only one running node may have that key as its own, because two would each sign their own
+        history of your refs, and seeds would then refuse one of them. If the Radicle CLI's node
+        already runs on another computer, run rad carry there and do not copy its key here.
 
         Your carriers are not set here. Add each carrier once, with the `rad-carry-system`
         command this option installs, which runs `rad-carry` as the `radicle` user with
