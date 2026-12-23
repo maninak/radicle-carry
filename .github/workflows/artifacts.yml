@@ -112,7 +112,7 @@ jobs:
           cp "$binary" "dist/$name/"
           cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           mkdir -p "dist/$name/docs"
-          cp docs/nixos.md docs/how-it-works.svg docs/recursive-OFL.txt docs/example-status.svg docs/example-status.txt docs/example-log.svg docs/example-log.txt docs/make-examples.sh docs/ansi-to-svg.awk "dist/$name/docs/"
+          cp docs/nixos.md docs/after-a-restore.md docs/formats.md docs/push-before-login.md docs/how-it-works.svg docs/recursive-OFL.txt docs/example-status.svg docs/example-status.txt docs/example-log.svg docs/example-log.txt "dist/$name/docs/"
           cp -R packaging/generated "dist/$name/generated"
           rm "dist/$name/generated/changelog.Debian"
           tar -czf "dist/$name.tar.gz" -C dist "$name"
