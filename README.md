@@ -204,7 +204,7 @@ If you restored your home another way, check every repository as in that step be
 
 If you reported a node after the backup was made, run `rad carry report <NID>` again before you start `rad carry`. The restored copy does not know of that report.
 
-After each start of the node or of `rad carry`, before `rad carry` first writes in a public repository, it asks your seeds for newer work of yours, and writes nothing there while one has some or has not answered. It does not hold back what the node, `rad` or `git push` sign. It can't ask about a private repository, so check those as above. If your config names no seed, which is how `rad auth` leaves it, `rad carry` does not check before a push or a copy, so add a seed you use to `preferredSeeds` before you start the node.
+After each start of the node or of `rad carry`, before `rad carry` first writes in a public repository, it asks your seeds for newer work of yours, and writes nothing there while one has some or has not answered. It does not hold back what the node, `rad` or `git push` sign. It can't ask about a private repository, so check those as above. If your config names no seed, `rad carry` can't check before a push or a copy ([what to do](docs/after-a-restore.md#what-it-cant-check)).
 
 Before you start the node, read [what `rad carry` can't check](docs/after-a-restore.md#what-it-cant-check) if you use a `node.connect` node that is often off, or rolled back a virtual machine. The same page says what to do when `rad carry` names a seed.
 

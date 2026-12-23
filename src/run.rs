@@ -260,6 +260,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             ),
         );
     }
+    service.warn_of_no_seed();
     // With the node running, the first subscribe sweeps and judges every merge. With it down,
     // a pass over storage shows a merge that arrived while rad carry was off as waiting, and
     // it neither fetches nor pushes, since both ask the node first.
@@ -295,6 +296,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                     Ok(profile) => profile,
                     Err(why) => return Err(service.stopped(&why)),
                 };
+                service.warn_of_no_seed();
                 // Events before this subscribe were not seen, so a stop request may have
                 // arrived unread, and nothing is pushed until every repo is read again
                 service.stalled = None;
@@ -309,6 +311,8 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                 // Nothing is pushed until the next subscribe has read every repo again, also
                 // when the node is already back, as after a quick restart
                 service.is_subscribed = false;
+                // The next subscribe reads the config again, and says anew that it names no seed
+                service.logged.remove(NO_SEED);
                 // A stall belongs to the stream that ended, and the next subscribe says anew
                 service.stalled = None;
                 service.sweep = Sweep::Reading;
@@ -377,6 +381,8 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         }
     }
 }
+
+const NO_SEED: &str = "Your config names no seed, so rad carry can't check for newer work of yours before a push or a copy. Add a seed you use to preferredSeeds, then restart the node.";
 
 const OTHER_HOME: &str = "your Radicle home is not the one rad carry started with. If no service runs rad carry, start it again";
 
@@ -709,6 +715,13 @@ impl Service {
     fn log_once(&mut self, level: Level, line: String) {
         if self.logged.insert(line.clone()) {
             state::log(&self.dir, level, &line);
+        }
+    }
+
+    /// Logs `NO_SEED` where it holds, once at start and once each time the config is read again.
+    fn warn_of_no_seed(&mut self) {
+        if node::names_no_seed(&self.profile) {
+            self.log_once(Level::Error, NO_SEED.to_owned());
         }
     }
 

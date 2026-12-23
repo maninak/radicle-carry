@@ -444,6 +444,11 @@ fn configured(profile: &Profile) -> BTreeSet<NodeId> {
     addresses(profile).into_keys().collect()
 }
 
+/// Whether your config names no seed, so a push or a copy has none to ask for newer work of yours.
+pub fn names_no_seed(profile: &Profile) -> bool {
+    configured(profile).is_empty()
+}
+
 /// Each seed your config names, with every address it gives, as one may be a Tor address.
 fn addresses(profile: &Profile) -> BTreeMap<NodeId, Vec<Address>> {
     let config = &profile.config;

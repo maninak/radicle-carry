@@ -17,6 +17,7 @@
 # A seed added to config.json counts once the node starts again, with rad carry left running, and a
 # home replaced by one with a different key stops rad carry, which writes nothing there but the log
 # line that says why.
+# A config that names no seed is logged once at start and once each time the node starts again.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
@@ -1087,6 +1088,25 @@ cmp "$ROOT/k-config.json" "$ROOT/laptop/carry/config.json" \
     || fail "K: rad carry wrote in the new home's carry/config.json"
 cmp "$ROOT/k-status.json" "$ROOT/laptop/carry/status.json" \
     || fail "K: rad carry wrote in the new home's carry/status.json"
+
+# --- N: a config that names no seed, said once per time it is read -------------------------------
+
+if [ -n "$CARRY_PID" ]; then stop_carry; fi
+rm -rf "$ROOT/laptop"
+mv "$ROOT/laptop-before" "$ROOT/laptop"
+rm -f "$ROOT/laptop/node/control.sock" "$ROOT/laptop/carry/log"
+config="$ROOT/laptop/config.json"
+jq '.preferredSeeds = [] | .node.connect = []' "$config" >"$config.tmp" && mv "$config.tmp" "$config"
+unnamed_said() { [ "$(grep -cF "Your config names no seed" "$ROOT/laptop/carry/log")" = "$1" ]; }
+swept() { [ "$(grep -cF "Reading the stop requests in every repository" "$ROOT/laptop/carry/log")" -ge "$1" ]; }
+start_carry
+wait_for 30 unnamed_said 1 || fail "N: the log does not say at start that no seed is named"
+start_node laptop
+wait_for 60 swept 1 || fail "N: rad carry never reached the node"
+unnamed_said 1 || fail "N: the first subscribe said again what the start said"
+stop_node laptop
+start_node laptop
+wait_for 60 unnamed_said 2 || fail "N: the log does not say it anew once the node started again"
 
 check_isolation
 if [ -n "$CARRY_PID" ]; then stop_carry; fi
