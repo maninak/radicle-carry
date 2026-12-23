@@ -43,9 +43,15 @@ pub struct Request {
     /// The body's `id`, `None` when it carries none this build reads.
     pub id: Option<String>,
     pub commit: Oid,
+    /// The commit's time, in seconds since the epoch, `None` when libgit2 cannot parse it, which
+    /// must not fail the read, as anyone can write such a commit.
+    pub time: Option<u64>,
     /// Whether the body is a v1 body this build reads in full. One it cannot read pauses all
     /// the same, since a stop that loosens nothing is the safe reading.
     pub is_unread: bool,
+    /// Whether it stands in the user's own namespace, where it is a final report this node
+    /// published, not a request.
+    pub is_final: bool,
 }
 
 impl Request {
@@ -106,7 +112,8 @@ struct NoticeBody {
     id: String,
 }
 
-/// Reads every `refs/carry/` ref in the repo's namespaces but the user's own.
+/// Reads every `refs/carry/` ref in the repo's namespaces. In the user's own it reads only the
+/// final reports, because a restored home can hold them while its config predates them.
 pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error> {
     let mut read = Read::default();
     for reference in repo.references_glob("refs/namespaces/*/refs/carry/*")? {
@@ -121,8 +128,8 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
         let Ok(by) = namespace.parse::<NodeId>() else {
             continue;
         };
-        // The user's namespace holds this node's own final reports
-        if by == *user {
+        let is_final = by == *user;
+        if is_final && !refname.starts_with(PREFIX) {
             continue;
         }
         let Some(target) = reference.target() else {
@@ -181,7 +188,12 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             tree,
             id,
             commit: target.into(),
+            time: repo
+                .find_commit(target)
+                .ok()
+                .and_then(|commit| u64::try_from(commit.time().seconds()).ok()),
             is_unread,
+            is_final,
         });
     }
     Ok(read)
@@ -782,7 +794,7 @@ mod tests {
                 &hold_json(&other, &vector.id, &user),
             ),
         );
-        // The user's own namespace holds this node's reports, never a request
+        // The user's own namespace holds this node's reports, which are final
         set(
             &user,
             &at(&other),
@@ -794,7 +806,7 @@ mod tests {
             ),
         );
         let read = read(&repo, &user).expect("read");
-        let paused: Vec<(NodeId, NodeId, bool, Option<String>)> = read
+        let mut paused: Vec<(NodeId, NodeId, bool, bool, Option<String>)> = read
             .requests
             .iter()
             .map(|request| {
@@ -802,17 +814,19 @@ mod tests {
                     request.by,
                     request.node,
                     request.is_unread,
+                    request.is_final,
                     request.id.clone(),
                 )
             })
             .collect();
-        assert_eq!(
-            paused,
-            vec![
-                (by, node, false, Some(vector.id.clone())),
-                (other, other, true, Some("ab".repeat(16))),
-            ]
-        );
+        paused.sort();
+        let mut expected = vec![
+            (by, node, false, false, Some(vector.id.clone())),
+            (other, other, true, false, Some("ab".repeat(16))),
+            (user, other, false, true, Some(vector.id.clone())),
+        ];
+        expected.sort();
+        assert_eq!(paused, expected);
         assert_eq!(read.alarms, vec![other]);
         assert_eq!(read.ignored.len(), 3, "{:?}", read.ignored);
     }
