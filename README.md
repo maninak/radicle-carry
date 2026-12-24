@@ -73,7 +73,7 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. Each tarball also holds the man page and the shell completions in `generated/`. The x86_64 Linux binary is reproducible, the others not yet proven so, and [packaging/README.md](packaging/README.md) says how to check it.
+For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. On Windows, build Radicle from source first, as its releases have no Windows download. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. Each tarball also holds the man page and the shell completions in `generated/`. The x86_64 Linux binary is reproducible, the others not yet proven so, and [packaging/README.md](packaging/README.md) says how to check it.
 
 </details>
 
@@ -190,7 +190,7 @@ An issue or patch whose history here and a carrier's, or two carriers', have div
 
 `rad carry` pushes and copies only while the Radicle CLI's node runs, and pushes what waited once that node answers again.
 
-`rad carry service install` needs systemd. Anywhere else, run `rad carry run` from your own service manager.
+`rad carry service install` needs systemd. On Windows, start `rad carry run` in a terminal and leave it open, and keep your Radicle home in your user folder, so other accounts cannot read what `rad carry` stores there. Anywhere else, run it from your own service manager.
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running, so the two start and stop together. Otherwise the service starts at every login and waits while the Radicle CLI's node is down, which suits a node started with `rad node start`. Run `rad carry service install` again after you enable or disable `radicle-node.service`, or after you start `radicle-node.service` if it was stopped when you installed, so the service follows.
 

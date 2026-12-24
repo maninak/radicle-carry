@@ -26,6 +26,10 @@ pub fn service_fix(unit: Unit, is_node_down: bool) -> Fix {
             command: "rad carry service install",
             why_stopped: None,
         },
+        (Unit::Manual, _) => Fix {
+            command: "rad carry run",
+            why_stopped: None,
+        },
         (Unit::TiedToNode, true) => Fix {
             command: "systemctl --user start radicle-node",
             why_stopped: None,
@@ -51,7 +55,7 @@ pub fn node_fix(unit: Unit) -> &'static str {
     match unit {
         Unit::TiedToNode => "systemctl --user start radicle-node",
         Unit::System => "sudo systemctl start radicle-node",
-        Unit::Missing | Unit::AtLogin => "rad node start",
+        Unit::Missing | Unit::AtLogin | Unit::Manual => "rad node start",
     }
 }
 
@@ -60,7 +64,9 @@ pub fn node_fix(unit: Unit) -> &'static str {
 pub fn carry_command(unit: Unit, args: &str) -> String {
     match unit {
         Unit::System => format!("sudo rad-carry-system {args}"),
-        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => format!("rad carry {args}"),
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin | Unit::Manual => {
+            format!("rad carry {args}")
+        }
     }
 }
 
@@ -69,7 +75,7 @@ pub fn carry_command(unit: Unit, args: &str) -> String {
 pub fn rad_command(unit: Unit, args: &str) -> String {
     match unit {
         Unit::System => format!("sudo rad-system {args}"),
-        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => format!("rad {args}"),
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin | Unit::Manual => format!("rad {args}"),
     }
 }
 
@@ -88,7 +94,9 @@ pub fn key_fix(unit: Unit, problem: KeyProblem) -> KeyFix {
                 "The passphrase does not unlock your Radicle CLI's private key. Correct the credential dev.radicle.node.passphrase, or the one services.radicle's privateKeyPassphrase names, then run sudo systemctl restart radicle-node"
             }
         }),
-        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => KeyFix::Command("rad auth"),
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin | Unit::Manual => {
+            KeyFix::Command("rad auth")
+        }
     }
 }
 
@@ -588,7 +596,8 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     .max()
     .unwrap_or(0);
 
-    let is_first_run = service == Service::NeverRan && input.unit == Unit::Missing;
+    let is_first_run =
+        service == Service::NeverRan && matches!(input.unit, Unit::Missing | Unit::Manual);
     let has_carriers = !input.carriers.is_empty();
     // A service tied to a stopped node starts with it, so one block and one command say both.
     let is_one_block = input.is_node_down && matches!(input.unit, Unit::TiedToNode | Unit::System);
@@ -620,6 +629,9 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
     // merge's line.
     if service != Service::Running && !input.has_key && input.unit != Unit::System {
         let (notes, commands) = match key_fix(input.unit, input.key_problem) {
+            KeyFix::Command(command) if input.unit == Unit::Manual => {
+                (Vec::new(), vec![command.to_owned()])
+            }
             KeyFix::Command(command) => (
                 vec!["The service's environment may differ from this shell's.".to_owned()],
                 vec![command.to_owned()],
@@ -697,8 +709,13 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
         }
         step += 1;
         lines.push(format!(
-            "  {} Run rad carry as a service, so it can push while you are away.",
-            style.dim(&format!("{step}."))
+            "  {} {}",
+            style.dim(&format!("{step}.")),
+            if input.unit == Unit::Manual {
+                "Start rad carry, and leave it running so it can push while you are away."
+            } else {
+                "Run rad carry as a service, so it can push while you are away."
+            }
         ));
         lines.push(format!("       {}", style.command(fix.command)));
         shown.push(fix.command.to_owned());
@@ -809,7 +826,7 @@ pub struct Standings<'a> {
 /// failed, so a start of the node is not what they wait on.
 pub fn queued_head(is_node_running: bool) -> &'static str {
     if is_node_running {
-        "Queued. The rad carry service tries again every minute while it and the Radicle CLI's node run."
+        "Queued. rad carry tries again every minute while it and the Radicle CLI's node run."
     } else {
         "Queued to run when the Radicle CLI's node starts."
     }
@@ -1371,6 +1388,27 @@ mod tests {
         let text = status_of(&added).lines.join("\n");
         assert!(text.contains("1. Run rad carry as a service"), "{text}");
         assert!(!text.contains("Add your carrier node"));
+    }
+
+    #[test]
+    fn where_there_is_no_systemd_the_hint_is_to_run_it_and_never_a_unit_command() {
+        let carriers = ["Pixel".to_owned()];
+        let never_ran = input(None, &[], &carriers);
+        let last = running(Vec::new(), Vec::new());
+        let mut stopped = input(Some(&last), &[], &carriers);
+        stopped.now = last.updated + 4 * state::HEARTBEAT.as_secs();
+        for mut shown in [never_ran, stopped] {
+            for is_node_down in [false, true] {
+                shown.unit = Unit::Manual;
+                shown.is_node_down = is_node_down;
+                shown.has_key = false;
+                let text = status_of(&shown).lines.join("\n");
+                assert!(text.contains("rad carry run"), "{text}");
+                for absent in ["systemctl", "journalctl", "service"] {
+                    assert!(!text.contains(absent), "{absent}: {text}");
+                }
+            }
+        }
     }
 
     #[test]

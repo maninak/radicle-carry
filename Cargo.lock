@@ -1197,10 +1197,12 @@ dependencies = [
 name = "radicle-carry"
 version = "0.3.0"
 dependencies = [
+ "anstyle-query",
  "clap",
  "clap_complete",
  "clap_mangen",
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "indexmap",
  "multibase",
  "radicle",
@@ -1209,6 +1211,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "uds_windows",
 ]
 
 [[package]]

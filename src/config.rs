@@ -325,6 +325,10 @@ pub fn make_dir(dir: &Path) -> io::Result<()> {
 
 /// Flushes `dir`'s entries, so a rename into it outlives a crash.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
+    // Windows opens no folder as a file, and NTFS keeps its own journal of renames
+    if cfg!(windows) {
+        return Ok(());
+    }
     fs::File::open(dir)?.sync_all()
 }
 

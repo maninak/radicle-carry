@@ -32,7 +32,7 @@ const NOT_RUNNING: &str = "Not writing: the Radicle CLI's node is not running";
 pub fn not_running(unit: Unit) -> String {
     match unit {
         Unit::System => format!("{NOT_RUNNING} ({})", view::node_fix(unit)),
-        Unit::Missing | Unit::AtLogin | Unit::TiedToNode => {
+        Unit::Missing | Unit::AtLogin | Unit::TiedToNode | Unit::Manual => {
             format!("{NOT_RUNNING} (rad node start)")
         }
     }

@@ -2627,7 +2627,7 @@ pub fn no_seed_known(unit: Unit, rid: RepoId, dropped: &[NodeId]) -> String {
 /// end that wait. `missed` is not empty.
 pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
     let restart = match unit {
-        Unit::Missing => "restart rad carry".to_owned(),
+        Unit::Missing | Unit::Manual => "restart rad carry".to_owned(),
         _ => format!(
             "restart rad carry with `{}`",
             view::service_fix(unit, false).command
@@ -2671,7 +2671,7 @@ pub fn seed_whys(missed: &[(NodeId, String)]) -> String {
 pub fn preferred_config(unit: Unit) -> &'static str {
     match unit {
         Unit::System => "the services.radicle settings of your NixOS configuration",
-        Unit::Missing | Unit::TiedToNode | Unit::AtLogin => "your Radicle config",
+        Unit::Missing | Unit::TiedToNode | Unit::AtLogin | Unit::Manual => "your Radicle config",
     }
 }
 
@@ -3868,7 +3868,7 @@ mod tests {
         let profile = Profile::init(home, alias, None, radicle::crypto::Seed::new([7; 32]))
             .expect("a profile");
         let socket = dir.path().join("fake.sock");
-        let node = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        let node = crate::probe::tests::UnixListener::bind(&socket).expect("a socket");
         let ended = Arc::new(AtomicU64::new(0));
         let mut refusals = node::Refusals::new(Arc::clone(&ended));
         let (sender, receiver) = mpsc::channel();

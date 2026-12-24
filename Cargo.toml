@@ -44,6 +44,8 @@ indexmap = { version = "2", default-features = false, features = ["std"] }
 # Already under `radicle` at these versions. Named here for the node stamp: strict Ed25519
 # verification, which carrier nodes use too, and its multibase signature.
 ed25519-dalek = "2.2.0"
+# Random bytes from the system, on Windows too. Already under `radicle` at this version.
+getrandom = "0.2.17"
 multibase = "0.9.2"
 radicle = "=0.25.1"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -51,8 +53,16 @@ serde_json = "1.0.157"
 sha2 = "0.10.9"
 thiserror = "2.0.18"
 
+# Tells Windows' own console to show colour. Already under `clap` at this version.
+[target.'cfg(windows)'.dependencies]
+anstyle-query = "1.1.6"
+
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# The socket type `radicle` reaches a node through on Windows, for tests that stand in for one
+[target.'cfg(windows)'.dev-dependencies]
+uds_windows = "1.2.1"
 
 [profile.release]
 opt-level = 3

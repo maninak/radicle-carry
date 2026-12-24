@@ -22,6 +22,18 @@ fn is_colour_wanted(is_terminal: bool, no_color: Option<&OsStr>, term: Option<&O
         && term.is_none_or(|term| term != OsStr::new("dumb"))
 }
 
+/// Whether the terminal reads colour codes. Windows' own console does once it is told to, and
+/// a terminal that sets `TERM`, as Git Bash does, always does.
+#[cfg(windows)]
+fn shows_colour(term: Option<&OsStr>) -> bool {
+    anstyle_query::windows::enable_ansi_colors() == Some(true) || term.is_some()
+}
+
+#[cfg(not(windows))]
+fn shows_colour(_: Option<&OsStr>) -> bool {
+    true
+}
+
 impl Style {
     /// No colour, for tests that compare text.
     pub const PLAIN: Style = Style { uses_colour: false };
@@ -43,6 +55,7 @@ impl Style {
     fn from_env(is_terminal: bool) -> Self {
         let no_color = env::var_os("NO_COLOR");
         let term = env::var_os("TERM");
+        let is_terminal = is_terminal && shows_colour(term.as_deref());
         Self {
             uses_colour: is_colour_wanted(is_terminal, no_color.as_deref(), term.as_deref()),
         }

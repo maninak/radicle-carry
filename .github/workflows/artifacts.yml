@@ -38,8 +38,11 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-latest
             cross: false
-          # No Windows build, because the node is reached on a unix control socket. No FreeBSD
-          # build, because it has no systemd. macOS gets the binary without `service install`.
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            cross: false
+          # No FreeBSD build, because it has no systemd. macOS and Windows get the binary
+          # without `service install`.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -73,10 +76,12 @@ jobs:
       # `just repro` checks. The sysroot prefix puts std's source at the path rustc writes when
       # the `rust-src` component is not installed.
       # `LIBZ_SYS_STATIC`, because libz-sys links the builder's zlib when one is installed.
+      # Windows' rustc sees `D:\a\...` where bash says `/d/a/...`, so `cygpath` turns each.
       - name: Pin the build to the commit, not to this machine
         shell: bash
         run: |
           set -euo pipefail
+          native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           echo "LIBZ_SYS_STATIC=1" >> "$GITHUB_ENV"
           if [ "${{ matrix.cross }}" != "true" ]; then
@@ -85,7 +90,7 @@ jobs:
             [ -n "$hash" ] || { echo "::error::rustc -vV printed no commit-hash"; exit 1; }
             printf 'CARGO_ENCODED_RUSTFLAGS=%s\n' \
               "$(printf -- '--remap-path-prefix=%s=/build\x1f--remap-path-prefix=%s=/cargo\x1f--remap-path-prefix=%s/lib/rustlib/src/rust=/rustc/%s' \
-                 "$PWD" "${CARGO_HOME:-$HOME/.cargo}" "$sysroot" "$hash")" >> "$GITHUB_ENV"
+                 "$(native "$PWD")" "$(native "${CARGO_HOME:-$HOME/.cargo}")" "$sysroot" "$hash")" >> "$GITHUB_ENV"
           fi
 
       - name: Build
@@ -100,6 +105,7 @@ jobs:
       # The same recipe a local build uses, so a tarball, a .deb and a Homebrew formula agree.
       # A cross-built binary cannot run here, so this builds a host one from the same commit.
       - name: Man page and completions
+        shell: bash
         run: just generated
 
       - name: Archive
@@ -109,6 +115,7 @@ jobs:
           name=rad-carry-${{ matrix.target }}
           mkdir -p "dist/$name"
           binary=target/${{ matrix.target }}/release/rad-carry
+          [ "$RUNNER_OS" != Windows ] || binary="$binary.exe"
           cp "$binary" "dist/$name/"
           cp README.md SECURITY.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           mkdir -p "dist/$name/docs"

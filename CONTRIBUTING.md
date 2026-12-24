@@ -58,7 +58,7 @@ docs: say why the unit is not enabled at install
 just check    # cargo fmt --check, the SECURITY.md audit map, the naming, message, shellcheck and cross-file pin checks, the README examples check, clippy, then the tests: what CI runs, in that order
 ```
 
-CI also runs the formatting, clippy and tests on macOS, an MSRV check, a release binary and the Nix flake each built twice to match, a NixOS VM test of the module, a Debian package built and linted, the two-node integration suite against the pinned Radicle release, and the advisory, action-pin and dependency-age checks. The cross-compiled release builds run only on master and on tags, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
+CI also runs the formatting, clippy and tests on macOS and Windows, an MSRV check, a release binary and the Nix flake each built twice to match, a NixOS VM test of the module, a Debian package built and linted, the two-node integration suite against the pinned Radicle release, and the advisory, action-pin and dependency-age checks. The cross-compiled release builds run only on master and on tags, not on a pull request. A pull request is ready when CI is green and the change carries a test that would have failed without it.
 
 The integration tests start real `radicle-node` processes, so `rad`, `radicle-node` and `git-remote-rad` have to be on `PATH`, at the Radicle release the `radicle` crate is pinned to.
 
