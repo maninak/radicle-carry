@@ -74,18 +74,20 @@ if [ "$recipe_gates" != "$workflow_gates" ]; then
 	wrong=1
 fi
 
-# The Radicle release the integration job installs, which README's install section names for
-# the user, because a user who installs the version README names must get the one CI tested
+# The Radicle releases the integration job installs, which README's install section names for
+# the user, because a user who installs a version README names must get one CI tested
 pins=$((pins + 1))
-ci_radicle=$(found '^ *RADICLE_VERSION: [0-9.]+$' .github/workflows/ci.yml | sed 's/.*: //')
-readme_radicle=$(found 'at Radicle [0-9]+\.[0-9]+\.[0-9]+' README.md | sed 's/at Radicle //')
+ci_radicle=$(found '^ *- radicle: [0-9.]+$' .github/workflows/ci.yml | sed 's/.*: //')
+readme_radicle=$(found 'at Radicle [0-9]+\.[0-9]+\.[0-9]+( or [0-9]+\.[0-9]+\.[0-9]+)*' README.md |
+	sed 's/at Radicle //; s/ or /\n/g')
 if [ -z "$ci_radicle" ] || [ -z "$readme_radicle" ]; then
-	echo "the workflow's RADICLE_VERSION or README's 'at Radicle <version>' is no longer where" \
+	echo "the workflow's 'radicle: <version>' or README's 'at Radicle <version>' is no longer where" \
 		"this check reads it" | complain
 	exit 1
 fi
 if [ "$ci_radicle" != "$readme_radicle" ]; then
-	echo "CI tests Radicle $ci_radicle and README tells the user to install $readme_radicle" | complain
+	echo "CI tests Radicle [$(echo "$ci_radicle" | tr '\n' ' ')] and README names" \
+		"[$(echo "$readme_radicle" | tr '\n' ' ')]" | complain
 	wrong=1
 fi
 

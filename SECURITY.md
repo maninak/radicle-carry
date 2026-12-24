@@ -100,4 +100,4 @@ Diverged histories are not copied until a carrier that has fetched every side ch
 
 ## Supported versions
 
-The newest release. Older ones get fixes only if a report explains why the newest cannot be adopted. Each release is pinned to one Radicle release, and a Radicle release that changes what a push does needs a release of this program.
+The latest release. Older ones get fixes only if a report explains why the latest cannot be adopted. It runs with the Radicle releases the README names, and CI tests it with each of them. It is built on the `radicle` crate of one of them, Radicle 1.10.3. A Radicle release that changes what a push does needs a release of this program.
