@@ -9,7 +9,7 @@ use radicle::cob::{EntryId, Op};
 use radicle::crypto::PublicKey;
 use radicle::git::Oid;
 use radicle::git::fmt::Qualified;
-use radicle::identity::RepoId;
+use radicle::identity::{Doc, RepoId};
 use radicle::node::NodeId;
 use radicle::storage::ReadRepository as _;
 use radicle::storage::git::Repository;
@@ -328,7 +328,13 @@ pub fn facts(
         patch::State::Draft => rule::Status::Draft,
         patch::State::Open { .. } => rule::Status::Open,
         patch::State::Archived => rule::Status::Archived,
-        patch::State::Merged { .. } => rule::Status::Merged,
+        patch::State::Merged { .. } if has_commit(repo, &carried.signer, carried.commit) => {
+            rule::Status::Merged
+        }
+        patch::State::Merged { .. } if is_merged_by_delegates(&doc, &branch, &patch) => {
+            rule::Status::MergedElsewhere
+        }
+        patch::State::Merged { .. } => rule::Status::MergedUnverified,
     };
     let target = if patch
         .is_targeted_by(&doc, &branch)
@@ -338,18 +344,7 @@ pub fn facts(
     } else {
         rule::Target::Other
     };
-    // heartwood's Merge authorization: the default branch rule's allowed set, if readable
-    let allowed = doc
-        .canonical_refs()
-        .ok()
-        .and_then(|crefs| {
-            crefs
-                .rules()
-                .matches(&branch)
-                .next()
-                .map(|(_, rule)| rule.allowed().iter().map(|did| *did.as_key()).collect())
-        })
-        .unwrap_or_default();
+    let allowed = allowed_on(&doc, &branch);
     let user = carried.signer;
     let user_history = reachable(repo, ref_oid(repo, &patch_ref(&user, &carried.patch))?)?;
     let mut notes = Vec::new();
@@ -442,6 +437,44 @@ pub fn facts(
     Ok(Some((facts, about)))
 }
 
+/// Who may merge into `branch`: the allowed set of its canonical rule, as heartwood's Merge
+/// authorization reads it, and nobody when it cannot be read.
+fn allowed_on(doc: &Doc, branch: &Qualified<'_>) -> Vec<PublicKey> {
+    doc.canonical_refs()
+        .ok()
+        .and_then(|crefs| {
+            crefs
+                .rules()
+                .matches(branch)
+                .next()
+                .map(|(_, rule)| rule.allowed().iter().map(|did| *did.as_key()).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// Whether the user's branch or the canonical head holds `commit`, so that a Merge of it is
+/// done.
+fn has_commit(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
+    is_on_default_branch(repo, user, commit)
+        || repo
+            .canonical_head()
+            .is_ok_and(|(_, head)| branch_holds(repo, head, commit))
+}
+
+/// Whether a threshold of the accepted identity's delegates merged one revision of `patch`.
+/// heartwood 1.10 judges each change by the identity document that change cites, which need
+/// not be an accepted one, so the patch's state alone does not say.
+fn is_merged_by_delegates(doc: &Doc, branch: &Qualified<'_>, patch: &patch::Patch) -> bool {
+    let allowed = allowed_on(doc, branch);
+    let mut counts = BTreeMap::new();
+    for (author, merge) in patch.merges() {
+        if allowed.contains(author) {
+            *counts.entry((merge.revision, merge.commit)).or_insert(0) += 1;
+        }
+    }
+    counts.values().any(|count| *count >= doc.threshold())
+}
+
 /// The node stamp of `change`, a revision of `patch` heartwood loaded, read from the tree its
 /// signature covers.
 fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<stamp::Read, Error> {
@@ -484,20 +517,20 @@ pub fn branch_holds(repo: &Repository, main: Oid, commit: Oid) -> bool {
             .unwrap_or(false)
 }
 
-/// Whether a Merge of `patch` could still be pushed: `false` only when the patch reads as
-/// merged or archived. A patch that cannot be read says yes, with why in `notes`, because a
-/// ref under it that is no commit, which any peer can publish, fails heartwood's read of the
+/// Whether `carried` could still be pushed: `false` only when its patch is archived, or merged
+/// with the carried commit. A patch that cannot be read says yes, with why in `notes`, because
+/// a ref under it that is no commit, which any peer can publish, fails heartwood's read of the
 /// whole patch, and treating a closed patch as open costs nothing.
-pub fn may_be_open(repo: &Repository, patch: &PatchId, notes: &mut Vec<String>) -> bool {
+pub fn may_be_open(repo: &Repository, carried: &Carried, notes: &mut Vec<String>) -> bool {
+    let patch = &carried.patch;
     let read = patch::Patches::open(repo, ReadOnly)
         .context("opening patches")
         .and_then(|patches| patches.get(patch).context("reading the patch"));
     match read {
-        Ok(found) => found.is_some_and(|patch| {
-            matches!(
-                patch.state(),
-                patch::State::Draft | patch::State::Open { .. }
-            )
+        Ok(found) => found.is_some_and(|patch| match patch.state() {
+            patch::State::Draft | patch::State::Open { .. } => true,
+            patch::State::Merged { .. } => !has_commit(repo, &carried.signer, carried.commit),
+            patch::State::Archived => false,
         }),
         Err(err) => {
             notes.push(format!(
@@ -516,6 +549,12 @@ pub fn open_revisions_on(
     node: &NodeId,
 ) -> Result<Vec<String>, Error> {
     let patches = patch::Patches::open(repo, ReadOnly).context("opening patches")?;
+    let doc = repo.identity_doc().context("reading the identity")?.doc;
+    let branch = doc
+        .default_branch()
+        .context("reading the default branch")?
+        .to_owned();
+    let allowed = allowed_on(&doc, &branch);
     let (all, unreadable) = each_patch(repo, &patches)?;
     let mut lines = Vec::new();
     if let Some((id, err)) = unreadable {
@@ -524,26 +563,52 @@ pub fn open_revisions_on(
         ));
     }
     for (id, patch) in all {
-        if !matches!(
-            patch.state(),
-            patch::State::Draft | patch::State::Open { .. }
-        ) {
-            continue;
-        }
-        for (number, (revision, read)) in patch.revisions().enumerate() {
-            if read.author().id().as_key() != user {
-                continue;
-            }
+        for (number, revision) in unmerged_revisions(repo, user, &allowed, &patch) {
             if revision_stamp(repo, &id, revision.into_inner())? == stamp::Read::Node(*node) {
                 lines.push(format!(
-                    "R{} \"{}\"",
-                    number + 1,
+                    "R{number} \"{}\"",
                     crate::state::printable(patch.title())
                 ));
             }
         }
     }
     Ok(lines)
+}
+
+/// The user's revisions of `patch` nobody merged, by number. A holder of the user's private
+/// key can mark a patch as merged by a Merge of any commit the branch has. So the user's
+/// latest revision of a merged patch is one too, if the branch lacks its head and no other
+/// delegate merged the patch.
+fn unmerged_revisions(
+    repo: &Repository,
+    user: &PublicKey,
+    allowed: &[PublicKey],
+    patch: &patch::Patch,
+) -> Vec<(usize, RevisionId)> {
+    let mut revisions: Vec<_> = patch
+        .revisions()
+        .enumerate()
+        .filter(|(_, (_, read))| read.author().id().as_key() == user)
+        .map(|(index, (revision, read))| (index + 1, revision, read.head()))
+        .collect();
+    match patch.state() {
+        patch::State::Draft | patch::State::Open { .. } => {}
+        patch::State::Archived => revisions.clear(),
+        patch::State::Merged { .. } => {
+            let is_merged_by_another = patch
+                .merges()
+                .any(|(author, _)| author != user && allowed.contains(author));
+            let latest = revisions.pop();
+            revisions = latest
+                .filter(|(_, _, head)| !is_merged_by_another && !has_commit(repo, user, *head))
+                .into_iter()
+                .collect();
+        }
+    }
+    revisions
+        .into_iter()
+        .map(|(number, revision, _)| (number, revision))
+        .collect()
 }
 
 /// The patches of a repo that could be read, and the first that could not, with why.
@@ -650,7 +715,7 @@ mod tests {
     /// The repo with an identity whose one delegate is the user, which heartwood needs before
     /// it opens any patch. Its RID is the doc's blob, as heartwood's own init makes it.
     fn identity(repo: Repository) -> Repository {
-        use radicle::identity::{Doc, doc::Visibility, project::Project};
+        use radicle::identity::{doc::Visibility, project::Project};
         let project = Project::new(
             "x".parse().expect("a name"),
             String::new(),
@@ -784,7 +849,8 @@ mod tests {
         let blob = repo.backend.blob(b"not a change").expect("a blob");
         set(&repo.backend, &patch, blob);
         let mut notes = Vec::new();
-        assert!(may_be_open(&repo, &patch, &mut notes));
+        let merge = merge_of(patch, RevisionId::from(oid(1)), oid(2));
+        assert!(may_be_open(&repo, &merge, &mut notes));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("does not point to a commit"), "{notes:?}");
     }
@@ -904,6 +970,63 @@ mod tests {
         facts_of(repo, patch, revision, known).is_author_new
     }
 
+    /// heartwood 1.10 judges a change by the identity document it cites, accepted or not. A
+    /// patch merged that way read as merged, and the user's own waiting merge was dropped.
+    #[test]
+    fn a_patch_merged_under_an_identity_nobody_accepted_is_not_taken_as_merged() {
+        use radicle::storage::WriteRepository as _;
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let accepted = repo.identity_head().expect("the accepted identity");
+        let patch = patch_by(&repo, 9, false);
+        let opened = RevisionId::from(*patch);
+        let head = facts_of(&repo, patch, opened, &[]).revisions[0].head;
+        let stranger =
+            radicle::crypto::SigningKey::from(ed25519_dalek::SigningKey::from_bytes(&[9; 32]));
+        let project = repo.project().expect("the project");
+        let doc = Doc::initial(
+            project,
+            public(9).into(),
+            radicle::identity::doc::Visibility::Public,
+        );
+        let (_, bytes) = doc.encode().expect("the doc");
+        let blob = repo.backend.blob(&bytes).expect("a blob");
+        let tree = |name: &str, entry: raw::Oid, mode: i32| {
+            let mut tree = repo.backend.treebuilder(None).expect("a tree");
+            tree.insert(name, entry, mode).expect("an entry");
+            tree.write().expect("the tree")
+        };
+        let embeds = tree("radicle.json", blob, 0o100644);
+        let tree = repo
+            .backend
+            .find_tree(tree("embeds", embeds, 0o040000))
+            .expect("the tree");
+        let who = raw::Signature::now("x", "x").expect("a signature");
+        let forged = repo
+            .backend
+            .commit(None, &who, &who, "a document of the stranger's", &tree, &[])
+            .expect("a commit");
+        let branch = |peer: u8| format!("refs/namespaces/{}/refs/heads/master", public(peer));
+        let set_branch = |peer: u8| {
+            repo.backend
+                .reference(&branch(peer), head.into(), true, "test")
+                .expect("the branch")
+        };
+        set_branch(9);
+        repo.set_identity_head_to(forged.into()).expect("cited");
+        let mut patches = patch::Cache::no_cache(&repo, &stranger).expect("patches");
+        let mut open = patches.get_mut(&patch).expect("the patch");
+        drop(open.merge(opened, head).expect("merged"));
+        repo.set_identity_head_to(accepted).expect("restored");
+        let status = || facts_of(&repo, patch, opened, &[]).status;
+        let merge = merge_of(patch, opened, head);
+        assert_eq!(status(), rule::Status::MergedUnverified);
+        assert!(may_be_open(&repo, &merge, &mut Vec::new()));
+        set_branch(7);
+        assert_eq!(status(), rule::Status::Merged);
+        assert!(!may_be_open(&repo, &merge, &mut Vec::new()));
+    }
+
     /// Anyone holding the user's private key can sign a Merge of a commit the branch already
     /// holds, and the patch is then marked as merged though no code was ever judged. That made
     /// its author known at once, so the author's next patch skipped the day.
@@ -919,6 +1042,36 @@ mod tests {
         assert!(is_new(&repo, patch, opened, &[other_repo, other_identity]));
         let known = author_key(repo.id, &public(7), &public(9));
         assert!(!is_new(&repo, patch, opened, &[known]));
+    }
+
+    /// A Merge of a commit the branch already has marked the patch as merged, and `report`
+    /// then left out a revision nobody had merged.
+    #[test]
+    fn a_revision_the_branch_lacks_is_unmerged_whatever_the_patch_reads() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = patch_by(&repo, 7, true);
+        let signer = radicle::crypto::SigningKey::from(key());
+        let mut patches = patch::Cache::no_cache(&repo, &signer).expect("patches");
+        let mut opened = patches.get_mut(&patch).expect("the patch");
+        let base = opened.latest().1.head();
+        let parent = repo.backend.find_commit(base.into()).expect("the base");
+        let who = parent.author();
+        let tree = parent.tree().expect("the tree");
+        let head = repo
+            .backend
+            .commit(None, &who, &who, "more", &tree, &[&parent])
+            .expect("a commit");
+        opened.update("more", base, head).expect("a revision");
+        assert!(opened.is_merged());
+        let user = public(7);
+        let unmerged = || unmerged_revisions(&repo, &user, &[user], &opened).len();
+        assert_eq!(unmerged(), 1);
+        let branch = format!("refs/namespaces/{user}/refs/heads/master");
+        repo.backend
+            .reference(&branch, head, true, "test")
+            .expect("the branch");
+        assert_eq!(unmerged(), 0);
     }
 
     #[test]

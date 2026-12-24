@@ -94,6 +94,9 @@ enum State {
     Pushed,
     UpToDate,
     Refused,
+    /// The delegates merged the patch at another commit. It shows as refused, but needs
+    /// nothing from the user, so the copy step does not mark the patch as held.
+    MergedElsewhere,
     /// The patch is merged, so the merge needs no word in the log or the status.
     Done,
 }
@@ -105,7 +108,7 @@ impl State {
             State::Waiting => "waiting",
             State::Pushed => "pushed",
             State::UpToDate => "up-to-date",
-            State::Refused => "refused",
+            State::Refused | State::MergedElsewhere => "refused",
             State::Done => "done",
         }
     }
@@ -2614,7 +2617,7 @@ fn keep_waiting_since(
         waiting_since.insert(key, since);
     } else if matches!(
         outcome.state,
-        State::Refused | State::UpToDate | State::Done
+        State::Refused | State::MergedElsewhere | State::UpToDate | State::Done
     ) {
         waiting_since.remove(&key);
     }
@@ -3243,7 +3246,12 @@ fn judge_local(
     }
     let name = name(&about, unit, rid, who);
     let wait_about = WaitAbout::of(&facts, waiting_since);
-    if found.carried.is_set_aside {
+    // One the delegates made moot since reads as merged and holds up no copy
+    let is_merged = matches!(
+        facts.status,
+        rule::Status::Merged | rule::Status::MergedElsewhere
+    );
+    if found.carried.is_set_aside && !is_merged {
         return Local::Settled(Outcome::set_aside(&name, &wait_about));
     }
     // Judging on the local view first spares a fetch for a merge that cannot be pushed anyway,
@@ -3589,7 +3597,11 @@ impl Outcome {
                 )
             }
             Verdict::Refuse(refusal) => (
-                State::Refused,
+                if *refusal == Refusal::MergedElsewhere {
+                    State::MergedElsewhere
+                } else {
+                    State::Refused
+                },
                 format!(
                     "{name}: won't be pushed ({}), {}",
                     // `rm` removes a node, so the log says so, where the shared cases keep
@@ -3602,8 +3614,11 @@ impl Outcome {
                 ),
                 Said {
                     // Only the user can change what the key may do, or merge again on a node
-                    // that names itself
-                    is_user_needed: matches!(refusal, Refusal::NotAllowed | Refusal::NoStamp),
+                    // that names itself or on this one
+                    is_user_needed: matches!(
+                        refusal,
+                        Refusal::NotAllowed | Refusal::NoStamp | Refusal::MergedUnverified
+                    ),
                     ..said(name, &refusal_detail(refusal, &name.branch, about), None)
                 },
             ),
@@ -3975,6 +3990,12 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
         }
         Refusal::Archived => "the patch is archived".to_owned(),
         Refusal::Merged => "the patch is already merged".to_owned(),
+        Refusal::MergedElsewhere => format!(
+            "the patch is already merged, and the {branch} branch doesn't have this commit. Later changes to the patch from that node won't be copied"
+        ),
+        Refusal::MergedUnverified => format!(
+            "the patch is marked as merged, but fewer delegates than the threshold merged it, and the {branch} branch doesn't have its commit. Check the patch. Merging it with the Radicle CLI on this computer would push it, and publish every revision on it as yours"
+        ),
         Refusal::NotDefaultTarget => "the patch targets another branch".to_owned(),
         Refusal::Redacted => "its revision was redacted".to_owned(),
         Refusal::NewerRevision(newer) => format!("a newer revision {newer} came after it"),

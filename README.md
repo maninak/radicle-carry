@@ -173,7 +173,7 @@ A merge that is not ready yet is retried. One that fails a check is refused. `ra
 
 `rad carry` copies into your namespace each issue or patch change that a node you added signs with your Radicle CLI's private key, also those it signed before you added it. Nodes that fetch only the repository's delegates and the nodes they follow then see it too, in repositories you are a delegate of, and elsewhere if they follow you.
 
-It copies nothing that a node you reported, paused, removed or never added signed. `rad carry status` marks `!` what it does not copy, and [SECURITY.md](SECURITY.md#when-rad-carry-does-not-copy-a-change) lists each case.
+It copies nothing that a node you reported, paused, removed or never added signed. `rad carry status` names what it does not copy, and [SECURITY.md](SECURITY.md#when-rad-carry-does-not-copy-a-change) lists each case.
 
 An issue or patch whose history has diverged, as when you changed it on a carrier and from the Radicle CLI in the meantime, is not copied until a carrier that has fetched every other side changes it. A change to it from the Radicle CLI would clear it too, but it would publish as yours, for good, every change of yours on it that this computer has, whichever node signed it. Before that, check that `rad carry status` and `rad carry log` name nothing else on it that `rad carry` did not copy.
 

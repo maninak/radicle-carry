@@ -695,7 +695,7 @@ fn stamped_merges(
                 continue;
             }
             let mut notes = Vec::new();
-            let may_be_open = carried::may_be_open(&repo, &merge.patch, &mut notes);
+            let may_be_open = carried::may_be_open(&repo, &merge, &mut notes);
             found.push((rid, merge, may_be_open));
             for note in notes {
                 state::record(&dir, Level::Error, &format!("{rid}: {note}"));
@@ -1539,7 +1539,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             println!(
                 "{} {}",
                 style.warn_mark(),
-                style.bold(&format!("Signed by {shown} and still open:"))
+                style.bold(&format!("Signed by {shown} and not merged:"))
             );
             for (repo, revisions) in &signed {
                 for revision in revisions {

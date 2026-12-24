@@ -53,7 +53,7 @@ Run the second one from a clone, not from the copy beside the download, because 
 `rad carry` pushes a merge only when all of these pass:
 
 1. The merge was signed with your Radicle CLI's private key and carries the stamp of a node you added (a stamp is that node's own signature on the change). One from a paused or never added node waits until you add it. One from a node you removed or reported is refused.
-2. The patch is open or a draft, and targets the default branch.
+2. The patch is open or a draft, and targets the default branch. If it is marked as merged, but fewer delegates than the threshold merged it and the default branch doesn't have its commit, the merge is refused and marked `!` in `rad carry status`.
 3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One without a readable stamp counts, since the Radicle CLI does not stamp. So anyone holding your Radicle CLI's private key, a lost node included, can get your merge refused by pushing a newer revision. If that node is lost, report it before you merge again. Merging from the Radicle CLI instead would publish every revision on that patch as yours.
 4. The merge names that revision's head, and your identity is allowed to advance the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.

@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A merge that waits for a day is pushed within a minute or so of the day's end, even when nothing else changes in the repository.
 
+### Security
+
+- When a patch is marked as merged, but fewer delegates than the threshold merged it, `rad carry status` marks your merge of it `!` and says what to do.
+
 ## [0.3.1] - 2026-12-25
 
 ### Changed

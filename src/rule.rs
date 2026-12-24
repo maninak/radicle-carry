@@ -10,6 +10,10 @@ pub enum Status {
     Open,
     Archived,
     Merged,
+    /// Merged by the delegates, and the branch lacks the carried commit.
+    MergedElsewhere,
+    /// Merged, but not verified by the delegates of the accepted identity.
+    MergedUnverified,
 }
 
 /// Whether a patch targets the repo's default branch.
@@ -136,6 +140,10 @@ pub enum Refusal<O> {
     UnstampedRevision,
     Archived,
     Merged,
+    /// The delegates merged the patch, and the branch lacks the carried commit.
+    MergedElsewhere,
+    /// The patch is merged, but not verified by the delegates of the accepted identity.
+    MergedUnverified,
     NotDefaultTarget,
     Redacted,
     NewerRevision(O),
@@ -366,6 +374,8 @@ where
     match facts.status {
         Status::Archived => return Ok(Verdict::Refuse(Refusal::Archived)),
         Status::Merged => return Ok(Verdict::Refuse(Refusal::Merged)),
+        Status::MergedElsewhere => return Ok(Verdict::Refuse(Refusal::MergedElsewhere)),
+        Status::MergedUnverified => return Ok(Verdict::Refuse(Refusal::MergedUnverified)),
         Status::Draft | Status::Open => {}
     }
     if facts.target == Target::Other {
@@ -458,6 +468,8 @@ impl<O> Refusal<O> {
             Refusal::UnstampedRevision => "unstamped-revision",
             Refusal::Archived => "archived",
             Refusal::Merged => "merged",
+            Refusal::MergedElsewhere => "merged-elsewhere",
+            Refusal::MergedUnverified => "merged-unverified",
             Refusal::NotDefaultTarget => "not-default-target",
             Refusal::Redacted => "redacted",
             Refusal::NewerRevision(_) => "newer-revision",

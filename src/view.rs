@@ -977,7 +977,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
         notes.push("Don't merge these at this computer unless you know them.".to_owned());
         blocks.push(Block {
             mark: Mark::Warn,
-            text: "Signed by reported nodes and still open:".to_owned(),
+            text: "Signed by reported nodes and not merged:".to_owned(),
             notes,
             commands: Vec::new(),
         });
