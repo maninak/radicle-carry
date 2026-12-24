@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- When a repository that no other node is known to have keeps every push waiting, `rad carry status` names it and the command that ends the wait.
 - A merge that waits for a day is pushed within a minute or so of the day's end, even when nothing else changes in the repository.
 
 ### Security

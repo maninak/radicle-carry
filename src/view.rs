@@ -835,7 +835,11 @@ pub fn untaken_report(count: usize, takers: &str) -> String {
 pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
     let mut blocks = Vec::new();
     match standings.sweep {
-        Some(state::Sweep::Unread { rids, seeds }) => blocks.push(Block {
+        Some(state::Sweep::Unread {
+            rids,
+            seeds,
+            unpublished,
+        }) => blocks.push(Block {
             mark: Mark::Fail,
             text: "Couldn't read the stop requests in every repository, so nothing is pushed yet."
                 .to_owned(),
@@ -849,6 +853,10 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
                             seeds.join(", ")
                         )
                     }
+                    _ if unpublished.contains(rid) => format!(
+                        "{rid}: no other node is known to have it, so nothing is pushed in any repository yet. If it's only on this computer, run `{}`. It stays on disk but no longer shows in `rad ls`. If you want to share it, pushes start once another node has fetched it.",
+                        rad_command(unit, &format!("unseed {rid}"))
+                    ),
                     _ => rid.clone(),
                 })
                 .chain([format!(
@@ -1512,5 +1520,43 @@ mod tests {
             log_line(Style::PLAIN, "no time\u{1b}[2J"),
             "no time\\u{1b}[2J"
         );
+    }
+    /// A repo no other node has keeps every push waiting for good, so status names it and the
+    /// command, while a repo unread for another reason gets no command that would not help it.
+    #[test]
+    fn a_repo_no_other_node_has_is_named_with_the_command_that_ends_the_wait() {
+        let (alone, other) = (
+            "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ",
+            "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5",
+        );
+        let sweep = state::Sweep::Unread {
+            rids: vec![alone.to_owned(), other.to_owned()],
+            seeds: Default::default(),
+            unpublished: vec![alone.to_owned()],
+        };
+        let blocks = standing_blocks(
+            Unit::AtLogin,
+            &Standings {
+                paused: &[],
+                reported: &[],
+                signed: &[],
+                queued: &[],
+                unpublished: &[],
+                is_node_running: true,
+                notices: &[],
+                alarms: &[],
+                sweep: Some(&sweep),
+                stalled: None,
+                now: 0,
+            },
+        );
+        assert_eq!(blocks[0].mark, Mark::Fail);
+        assert!(
+            blocks[0].notes[0].starts_with(alone)
+                && blocks[0].notes[0].contains(&format!("`rad unseed {alone}`")),
+            "{:?}",
+            blocks[0].notes
+        );
+        assert_eq!(blocks[0].notes[1], other);
     }
 }

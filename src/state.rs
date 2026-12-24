@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use radicle::identity::RepoId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,14 +236,36 @@ pub enum Sweep {
     Reading,
     /// These repos could not be fetched, so nothing is pushed in any repo. `seeds` names, by
     /// repo, your preferred seeds that were not read, and is left out when there are none, so a
-    /// reader that predates it reads the rest.
+    /// reader that predates it reads the rest. `unpublished` has the ones no other node is
+    /// known to have, left out the same way.
     Unread {
         rids: Vec<String>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         seeds: BTreeMap<String, Vec<String>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unpublished: Vec<String>,
     },
     /// Every watched repo was fetched and read.
     Done,
+}
+
+impl Sweep {
+    /// Counts `rid` as unread, whatever the sweep found, because storage could not read it.
+    pub fn mark_unread(&mut self, rid: RepoId) {
+        if !matches!(self, Sweep::Unread { .. }) {
+            *self = Sweep::Unread {
+                rids: Vec::new(),
+                seeds: BTreeMap::new(),
+                unpublished: Vec::new(),
+            };
+        }
+        let rid = rid.to_string();
+        if let Sweep::Unread { rids, .. } = self
+            && !rids.contains(&rid)
+        {
+            rids.push(rid);
+        }
+    }
 }
 
 /// A stop ref in the namespace of `by` that named this node.

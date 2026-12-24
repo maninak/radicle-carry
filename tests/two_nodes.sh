@@ -256,6 +256,15 @@ git -C "$ROOT/work/laptop" merge --quiet --ff-only FETCH_HEAD
 wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $PATCH --repo $RID 2>/dev/null | grep -qi merged" \
     || { fail "the laptop's own push did not mark patch m merged"; exit 1; }
 
+# --- A private repo that never left the laptop, there from the first start ------------------
+
+mkdir -p "$ROOT/work/private"
+git -C "$ROOT/work/private" init -q --initial-branch master
+git -C "$ROOT/work/private" commit -q --allow-empty -m private
+(cd "$ROOT/work/private" && as laptop rad init --name private --description private \
+    --default-branch master --private --no-confirm >/dev/null 2>&1) || fail "private: rad init failed"
+PRIVATE=$(cd "$ROOT/work/private" && as laptop rad .)
+
 # --- add ------------------------------------------------------------------------------------
 
 as laptop "$CARRY" add "${NID[phone]}" --name phone >/dev/null
@@ -263,6 +272,13 @@ follows_phone || fail "add did not follow the phone"
 jq -e '.carriers[0].followedBefore == false' "$ROOT/laptop/carry/config.json" >/dev/null \
     || fail "add did not record followedBefore false"
 start_carry
+# It holds every push until the user does what status says, and then A's merge must go out
+wait_for 60 status_has "run \`rad unseed $PRIVATE\`" \
+    || fail "private: status does not name the repo and the command: $(as laptop "$CARRY" status)"
+as laptop rad unseed "$PRIVATE" >/dev/null || fail "private: rad unseed failed"
+wait_for 180 log_has "Read the stop requests in every repository, so pushes can go ahead" \
+    || { fail "private: pushes still wait after rad unseed"; exit 1; }
+say "private: status named the repo no other node has, and rad unseed ended the wait"
 
 # --- A: a carried merge is pushed ------------------------------------------
 

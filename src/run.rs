@@ -864,6 +864,7 @@ impl Service {
             }
         };
         let mut unpublished = Vec::new();
+        let mut unread_unpublished = Vec::new();
         let mut seeds: BTreeMap<String, Vec<String>> = BTreeMap::new();
         // Taken out for the sweep, whose stop ref reads borrow the service
         let mut refusals = std::mem::take(&mut self.refusals);
@@ -873,6 +874,9 @@ impl Service {
                 let fetched = node::fetch(&mut node, &profile, rid, &mut refusals)
                     .map_err(|err| err.to_string());
                 state::renew_status(&dir);
+                // A seed that refused it may still have it, so status leaves that to the log
+                let is_unpublished =
+                    matches!(&fetched, Ok(Fetched::Unpublished { dropped }) if dropped.is_empty());
                 match swept(
                     fetched,
                     || is_only_users(&profile, rid, &user),
@@ -886,6 +890,9 @@ impl Service {
                         Ok(())
                     }
                     Err((why, missed)) => {
+                        if is_unpublished {
+                            unread_unpublished.push(rid.to_string());
+                        }
                         if !missed.is_empty() {
                             seeds.insert(
                                 rid.to_string(),
@@ -953,6 +960,7 @@ impl Service {
             self.sweep = Sweep::Unread {
                 rids: unread,
                 seeds,
+                unpublished: unread_unpublished,
             };
         }
     }
@@ -1179,17 +1187,7 @@ impl Service {
                         "{rid}: couldn't read its stop requests, so nothing is pushed in any repository yet ({reason})"
                     ),
                 );
-                let (mut unread, seeds) = match &self.sweep {
-                    Sweep::Unread { rids, seeds } => (rids.clone(), seeds.clone()),
-                    Sweep::Reading | Sweep::Done => (Vec::new(), BTreeMap::new()),
-                };
-                if !unread.contains(&rid.to_string()) {
-                    unread.push(rid.to_string());
-                }
-                self.sweep = Sweep::Unread {
-                    rids: unread,
-                    seeds,
-                };
+                self.sweep.mark_unread(rid);
                 // A push runs only after a sweep that started subscribed
                 self.arm_sweep_retry();
                 return Err(Error::msg(
@@ -1470,14 +1468,7 @@ impl Service {
         // waits for the next full sweep
         // read_stops logged why
         if self.read_stops(rid).is_err() {
-            let (mut rids, seeds) = match &self.sweep {
-                Sweep::Unread { rids, seeds } => (rids.clone(), seeds.clone()),
-                Sweep::Reading | Sweep::Done => (Vec::new(), BTreeMap::new()),
-            };
-            if !rids.contains(&rid.to_string()) {
-                rids.push(rid.to_string());
-            }
-            self.sweep = Sweep::Unread { rids, seeds };
+            self.sweep.mark_unread(rid);
             if self.is_subscribed {
                 self.arm_sweep_retry();
             }
@@ -4428,6 +4419,7 @@ mod tests {
         let unread = Sweep::Unread {
             rids: vec!["rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5".to_owned()],
             seeds: BTreeMap::new(),
+            unpublished: Vec::new(),
         };
         assert!(sweep_wait(&unread, &name).is_some());
         assert!(sweep_wait(&Sweep::Done, &name).is_none());
