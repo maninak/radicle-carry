@@ -29,6 +29,8 @@ radicle-node-stamp/1
 <each action blob's oid, in the order of their numeric tree names>
 ```
 
+An action's tree name is its index: 0, 1, 2 and up with no gap, at most 127, with no sign and no leading zero, and each one is a blob. A stamp doesn't count on a change numbered in any other way, because the stamp doesn't cover the names and Radicle releases differ on which of those they apply.
+
 The signature binds the repository, the object and the content, so a stamp copied onto another change does not verify. Neither it nor the signature made with your Radicle CLI's private key covers the change's parents, so the same change committed again under other parents still verifies. The signature made with your Radicle CLI's private key over the change's tree covers the stamp in turn. Verification is strict Ed25519 (RFC 8032).
 
 A change with no `node` entry is unstamped. A stamp of a higher version makes a merge it decides wait. A stamp that does not parse, is spelled another way than above, or does not verify counts as no stamp, and the log says why.

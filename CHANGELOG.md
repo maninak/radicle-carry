@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Security
 
 - When a patch is marked as merged, but fewer delegates than the threshold merged it, `rad carry status` marks your merge of it `!` and says what to do.
+- A change of yours whose actions are numbered in a way Radicle 1.10 and 1.11 read differently isn't copied, and a merge that would publish one waits.
 
 ## [0.3.1] - 2026-12-25
 

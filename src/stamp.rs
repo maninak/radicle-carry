@@ -185,6 +185,12 @@ pub fn read(
             claims: None,
         });
     }
+    let Some(actions) = actions(&tree) else {
+        return Ok(Read::Bad {
+            reason: "it has an action index that Radicle releases read differently",
+            claims: None,
+        });
+    };
     let blob = repo.find_blob(entry.id())?;
     let scope = Scope {
         rid,
@@ -193,7 +199,7 @@ pub fn read(
     };
     let content = Content {
         manifest: manifest.id().into(),
-        actions: actions(&tree),
+        actions,
     };
     Ok(read_blob(blob.content(), &scope, &content))
 }
@@ -202,23 +208,33 @@ fn is_gitlink(mode: i32) -> bool {
     mode & 0o170000 == 0o160000
 }
 
-/// The action blobs of a change in the order its loader applies them: entries that are not a
-/// directory or a gitlink, named by a number that fits an i8, by number, the last of a repeated
-/// number winning.
-fn actions(tree: &raw::Tree<'_>) -> Vec<Oid> {
-    let mut by_number = std::collections::BTreeMap::new();
+/// The action blobs of a change in the order of their indexes. `None` unless the numbered
+/// entries are blobs named 0 up with no gap or repeat, at most 127, because Radicle releases
+/// differ on any other numbering and a stamp covers the blobs, not their names. 1.10 reads an
+/// index as an `i8` and applies what it can, so it applies `-1` and `01` and leaves out 128.
+/// 1.11 refuses the whole change for a sign, a leading zero, a gap or a numbered tree, and
+/// applies 128 after 0 to 127. Carrier nodes do the same.
+fn actions(tree: &raw::Tree<'_>) -> Option<Vec<Oid>> {
+    let mut by_index = std::collections::BTreeMap::new();
     for entry in tree {
-        let kind = entry.filemode() & 0o170000;
-        if kind == 0o040000 || kind == 0o160000 {
+        let Ok(name) = entry.name() else { continue };
+        let digits = name.strip_prefix(['+', '-']).unwrap_or(name);
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
             continue;
         }
-        let Ok(name) = entry.name() else { continue };
-        // `i8::from_str` takes exactly an optional sign and ASCII digits, as the loader does
-        if let Ok(number) = name.parse::<i8>() {
-            by_number.insert(number, Oid::from(entry.id()));
+        let index = name.parse::<i8>().ok()?;
+        if index.to_string() != name || entry.kind() != Some(raw::ObjectType::Blob) {
+            return None;
+        }
+        if by_index.insert(index, Oid::from(entry.id())).is_some() {
+            return None;
         }
     }
-    by_number.into_values().collect()
+    let is_contiguous = by_index
+        .keys()
+        .copied()
+        .eq((0..=i8::MAX).take(by_index.len()));
+    is_contiguous.then(|| by_index.into_values().collect())
 }
 
 #[cfg(test)]
@@ -326,7 +342,7 @@ mod tests {
         let repo = raw::Repository::init_bare(dir.path()).unwrap_or_else(|e| panic!("{e}"));
         let blob = |bytes: &[u8]| repo.blob(bytes).unwrap_or_else(|e| panic!("{e}"));
         let manifest = blob(b"{\"typeName\":\"xyz.radicle.patch\",\"version\":1}");
-        let (two, ten, minus) = (blob(b"two"), blob(b"ten"), blob(b"minus"));
+        let actions: Vec<_> = (0..11u8).map(|index| blob(&[index])).collect();
         let seed = [7u8; 32];
         let key = ed25519_dalek::SigningKey::from_bytes(&seed);
         let nid = PublicKey::from(key.verifying_key().to_bytes());
@@ -334,10 +350,10 @@ mod tests {
             .parse()
             .unwrap_or_else(|_| panic!("bad rid"));
         let object = oid("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-        // Signed over -1, 2, 10: numeric order, where a name sort would put 10 before 2
+        // Numeric order, where a name sort would put 10 before 2
         let content = Content {
             manifest: manifest.into(),
-            actions: vec![minus.into(), two.into(), ten.into()],
+            actions: actions.iter().copied().map(Oid::from).collect(),
         };
         let scope = Scope {
             rid,
@@ -354,31 +370,98 @@ mod tests {
         let mut tree = repo.treebuilder(None).unwrap_or_else(|e| panic!("{e}"));
         for (name, id) in [
             ("manifest", manifest),
-            ("2", two),
-            ("10", ten),
-            ("-1", minus),
             ("embeds", blob(b"not an action")),
             (ENTRY, blob(stamp.as_bytes())),
         ] {
             tree.insert(name, id, 0o100644)
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        let tree = repo
-            .find_tree(tree.write().unwrap_or_else(|e| panic!("{e}")))
-            .unwrap_or_else(|e| panic!("{e}"));
+        for (index, action) in actions.iter().enumerate() {
+            tree.insert(index.to_string(), *action, 0o100644)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
         let who = raw::Signature::now("t", "t@t").unwrap_or_else(|e| panic!("{e}"));
-        let change = repo
-            .commit(None, &who, &who, "change", &tree, &[])
+        let read_tree = |tree: raw::Oid| {
+            let tree = repo.find_tree(tree).unwrap_or_else(|e| panic!("{e}"));
+            let change = repo
+                .commit(None, &who, &who, "change", &tree, &[])
+                .unwrap_or_else(|e| panic!("{e}"));
+            read(
+                &repo,
+                rid,
+                "xyz.radicle.patch",
+                object,
+                change.into(),
+                tree.id().into(),
+            )
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let stamped = tree.write().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read_tree(stamped), Read::Node(nid));
+    }
+
+    /// A stamp covers the action blobs in order and not their names, so whoever holds the
+    /// user's private key can number a stamped change again and the stamp still verifies.
+    #[test]
+    fn only_actions_numbered_from_0_with_no_gap_or_repeat_count() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let repo = raw::Repository::init_bare(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        let odb = repo.odb().unwrap_or_else(|e| panic!("{e}"));
+        let blob = repo.blob(b"act").unwrap_or_else(|e| panic!("{e}"));
+        let empty = odb
+            .write(raw::ObjectType::Tree, b"")
             .unwrap_or_else(|e| panic!("{e}"));
-        let read = read(
-            &repo,
-            rid,
-            "xyz.radicle.patch",
-            object,
-            change.into(),
-            tree.id().into(),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(read, Read::Node(nid));
+        // Written raw, because a tree builder keeps one entry of a name
+        let read = |entries: &[(&str, &str, raw::Oid)]| {
+            let mut bytes = Vec::new();
+            for (mode, name, id) in entries {
+                bytes.extend(format!("{mode} {name}\0").bytes());
+                bytes.extend(id.as_bytes());
+            }
+            let id = odb
+                .write(raw::ObjectType::Tree, &bytes)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let tree = repo.find_tree(id).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(tree.len(), entries.len(), "libgit2 read every entry");
+            actions(&tree).map(|found| found.len())
+        };
+        const FILE: &str = "100644";
+        let mut names: Vec<String> = (0..128).map(|index| index.to_string()).collect();
+        names.sort();
+        let mut full: Vec<_> = names.iter().map(|n| (FILE, n.as_str(), blob)).collect();
+        assert_eq!(read(&full), Some(128));
+        full.push((FILE, "manifest", blob));
+        assert_eq!(read(&full), Some(128));
+        full.insert(32, (FILE, "128", blob));
+        let one = (FILE, "0", blob);
+        assert_eq!(read(&[one, ("120000", "1", blob)]), Some(2), "a symlink");
+        let refused = [
+            ("128 after 0 to 127", full),
+            ("a gap", vec![one, (FILE, "2", blob)]),
+            ("no 0", vec![(FILE, "1", blob)]),
+            ("a repeat", vec![one, one]),
+            (
+                "a directory",
+                vec![one, (FILE, "1", blob), ("40000", "2", empty)],
+            ),
+            (
+                "a gitlink",
+                vec![one, (FILE, "1", blob), ("160000", "2", blob)],
+            ),
+            ("a minus", vec![(FILE, "-0", blob)]),
+            ("a negative", vec![(FILE, "-1", blob), one]),
+            ("a plus", vec![(FILE, "+0", blob)]),
+            ("a leading zero", vec![one, (FILE, "01", blob)]),
+            (
+                "a huge number",
+                vec![one, (FILE, "99999999999999999999", blob)],
+            ),
+        ];
+        let counted: Vec<_> = refused
+            .iter()
+            .filter(|(_, entries)| read(entries).is_some())
+            .map(|(what, _)| *what)
+            .collect();
+        assert_eq!(counted, Vec::<&str>::new());
     }
 }
