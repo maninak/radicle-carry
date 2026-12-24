@@ -22,7 +22,7 @@ rad carry                                                # what was pushed, what
 
 ## Install
 
-Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3, the release that ships `radicle` crate 0.25.1, which [Cargo.toml](Cargo.toml) pins. Other Radicle releases are untested, and one that changes what a push does needs a new release of `rad carry`.
+Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3, the release that ships `radicle` crate 0.25.1, which [Cargo.toml](Cargo.toml) pins. The two-node test also passed on a build of Radicle 1.11 from just before its release. Other Radicle releases are untested, and one that changes what a push does needs a new release of `rad carry`.
 
 <details>
 <summary><b>Debian, Ubuntu and derivatives</b></summary>
