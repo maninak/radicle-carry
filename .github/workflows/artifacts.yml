@@ -41,8 +41,10 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             cross: false
-          # No FreeBSD build, because it has no systemd. macOS and Windows get the binary
-          # without `service install`.
+          # Cross-built and never run, because GitHub has no FreeBSD runner
+          - target: x86_64-unknown-freebsd
+            os: ubuntu-latest
+            cross: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

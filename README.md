@@ -75,7 +75,7 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. On Windows without WSL, build Radicle from source first, because it has no Windows release yet, only test installers from its CI. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. Each tarball also holds the man page and the shell completions in `generated/`. The x86_64 Linux binary is reproducible, the others not yet proven so, and [packaging/README.md](packaging/README.md) says how to check it.
+For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. On Windows without WSL, build Radicle from source first, because it has no Windows release yet, only test installers from its CI. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. Each tarball also holds the man page and the shell completions in `generated/`. The x86_64 Linux binary is reproducible, the others not yet proven so, and [packaging/README.md](packaging/README.md) says how to check it.
 
 </details>
 

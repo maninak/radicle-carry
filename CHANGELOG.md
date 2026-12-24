@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - A Windows build for x86_64. `rad carry` has no service there, so start it with `rad carry run`.
+- A FreeBSD build for x86_64, not tested on FreeBSD yet. `rad carry` has no service there either, so run `rad carry run` from your own service manager.
 
 ## [0.3.0] - 2026-12-23
 
