@@ -1362,7 +1362,7 @@ pub fn push_refs(
     let output = crate::push::git_from_env()
         .args([
             "-c",
-            "core.hooksPath=/dev/null",
+            &crate::push::no_hooks(scratch),
             "-c",
             "push.gpgSign=false",
             "push",

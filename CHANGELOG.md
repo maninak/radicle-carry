@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- A Windows build for x86_64. `rad carry` has no service there, so start it with `rad carry run`.
+
 ### Changed
 
 - The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate.

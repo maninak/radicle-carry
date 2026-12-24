@@ -87,11 +87,26 @@ fn branch_ref(user: &PublicKey, branch: &Qualified) -> String {
 pub fn git_from_env() -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
+        // Windows takes a variable's name in any case
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("GIT_")
+        {
             command.env_remove(key);
         }
     }
     command
+}
+
+/// The git setting that turns hooks off, for a git run in `git_dir`. Windows has no
+/// `/dev/null`, so there it names a folder in this repo that nothing creates.
+pub fn no_hooks(git_dir: &Path) -> String {
+    if cfg!(windows) {
+        format!("core.hooksPath={}", git_dir.join("no-hooks").display())
+    } else {
+        "core.hooksPath=/dev/null".to_owned()
+    }
 }
 
 fn ref_oid(repo: &Repository, name: &str) -> Option<Oid> {
@@ -199,7 +214,7 @@ pub fn push(
     let output = git_from_env()
         .args([
             "-c",
-            "core.hooksPath=/dev/null",
+            &no_hooks(&scratch),
             "-c",
             "push.gpgSign=false",
             "push",
@@ -389,7 +404,7 @@ pub fn restore_unsigned(
     let script = format!("start\nverify {sigrefs} {expected}\n{update}prepare\ncommit\n");
     // Hooks are off, as for the push, because a reference-transaction hook would run here too
     let mut child = git_from_env()
-        .args(["-c", "core.hooksPath=/dev/null", "update-ref", "--stdin"])
+        .args(["-c", &no_hooks(git_dir), "update-ref", "--stdin"])
         .env("GIT_DIR", git_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

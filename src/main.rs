@@ -540,7 +540,9 @@ fn rad_home_from_env() -> Result<PathBuf, Failure> {
     if let Some(home) = env::var_os("RAD_HOME") {
         return Ok(PathBuf::from(home));
     }
+    // As radicle finds it, which reads USERPROFILE on Windows only
     env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE").filter(|_| cfg!(windows)))
         .map(|home| PathBuf::from(home).join(".radicle"))
         .ok_or_else(|| {
             refused("Neither RAD_HOME nor HOME is set, so rad carry cannot find its files")
@@ -870,12 +872,12 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             }
         ),
     );
-    // A stopped service pushes and copies nothing yet, so it says when this starts. The copy
+    // A stopped rad carry pushes and copies nothing yet, so it says when this starts. The copy
     // takes what the node signed before today too, so it is said either way
     let when = if is_service_running(&dir) {
         "From now on, rad carry"
     } else {
-        "Once the rad carry service runs, it"
+        "Once rad carry runs, it"
     };
     let outlook = format!(
         " {when} will push the merges {shown} signs and copy into your namespace its issue and patch changes, those it signed before now included."
@@ -2167,7 +2169,9 @@ fn require_key_source(profile: &Profile) -> Result<(), Failure> {
         && env::var_os("SSH_AUTH_SOCK").is_none()
         && env::var_os("RAD_PASSPHRASE").is_none()
     {
-        let message = match view::key_fix(service::unit_from_env(), service::key_problem_from_env(profile)) {
+        let unit = service::unit_from_env();
+        let message = match view::key_fix(unit, service::key_problem_from_env(profile)) {
+            view::KeyFix::Command(_) if unit == service::Unit::Manual => "rad carry cannot reach your Radicle CLI's private key. Run rad auth, then start rad carry again".to_owned(),
             view::KeyFix::Command(_) => "rad carry cannot reach your Radicle CLI's private key. If your shell has an ssh-agent, pass it to the service with systemctl --user import-environment SSH_AUTH_SOCK. Otherwise run rad auth".to_owned(),
             view::KeyFix::Instruction(step) => format!("rad carry cannot reach your Radicle CLI's private key. {step}"),
         };

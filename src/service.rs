@@ -148,7 +148,20 @@ pub enum Unit {
     /// The NixOS module's system unit, which the module manages and starts and stops with
     /// radicle-node.service. This program wrote no file for it, so the environment says so.
     System,
+    /// No systemd on this platform, as on Windows and macOS, so the user starts `rad carry
+    /// run`.
+    Manual,
 }
+
+/// Only Linux has a service this program can install.
+const HAS_SYSTEMD: bool = cfg!(target_os = "linux");
+
+/// Why there is no service to install or remove here.
+const NO_SYSTEMD: &str = if cfg!(windows) {
+    "rad carry has no service on Windows. Start it with `rad carry run`, and it runs until you close that window"
+} else {
+    "only systemd is supported. Run `rad carry run` from your own service manager"
+};
 
 /// The variable the NixOS module sets on `rad-carry.service` and in `rad-carry-system`.
 const SYSTEM_UNIT_VARIABLE: &str = "RAD_CARRY_SYSTEM_UNIT";
@@ -173,6 +186,9 @@ fn unit_of(text: Option<&str>) -> Unit {
 pub fn unit_from_env() -> Unit {
     if is_system_unit_from_env() {
         return Unit::System;
+    }
+    if !HAS_SYSTEMD {
+        return Unit::Manual;
     }
     let text = unit_dir_from_env()
         .ok()
@@ -234,11 +250,8 @@ pub struct Installed {
 /// Writes the user unit and starts it. Beside an enabled and running `radicle-node.service` it
 /// starts and stops with the node, else it starts at every login and waits for the node.
 pub fn install_from_env() -> Result<Installed, Error> {
-    if !cfg!(target_os = "linux") {
-        return Err(Error::msg(
-            "installing the service",
-            "only systemd is supported. Run `rad carry run` from your own service manager",
-        ));
+    if !HAS_SYSTEMD {
+        return Err(Error::msg("installing the service", NO_SYSTEMD));
     }
     let path = absolute_path(&env::var("PATH").context("reading PATH")?);
     for needed in ["git", "git-remote-rad", "radicle-node"] {
@@ -275,6 +288,9 @@ pub fn install_from_env() -> Result<Installed, Error> {
 
 /// Stops the service and removes the unit `install` wrote.
 pub fn uninstall_from_env() -> Result<(), Error> {
+    if !HAS_SYSTEMD {
+        return Err(Error::msg("removing the service", NO_SYSTEMD));
+    }
     let file = unit_dir_from_env()?.join(UNIT_NAME);
     systemctl(&["disable", "--now", UNIT_NAME])?;
     if file.exists() {
@@ -283,7 +299,8 @@ pub fn uninstall_from_env() -> Result<(), Error> {
     systemctl(&["daemon-reload"])
 }
 
-#[cfg(test)]
+// A unit file is written on Linux only, and its paths are not Windows ones
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 

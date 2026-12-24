@@ -4,7 +4,6 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -29,6 +28,8 @@ use crate::service::{self, Unit};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a node that was told to stop may keep its files open.
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a node that a killed process had just started may take to open its control socket.
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -66,11 +67,51 @@ fn missing_node(unit: Unit) -> String {
         Unit::TiedToNode | Unit::AtLogin => {
             "Put it on your PATH and run `rad carry service install` again"
         }
-        Unit::Missing | Unit::System => "Put it there and run rad carry again",
+        Unit::Missing | Unit::System | Unit::Manual => "Put it there and run rad carry again",
     };
     format!(
         "radicle-node is missing from the PATH rad carry runs with, and rad carry needs it to ask your seeds for newer work of yours. {step}"
     )
+}
+
+/// What the node keeps of the environment. Windows opens no network socket without
+/// `SystemRoot`.
+const KEPT_VARIABLES: &[&str] = if cfg!(windows) {
+    &["PATH", "SystemRoot", "TEMP", "TMP"]
+} else {
+    &["PATH"]
+};
+
+/// Creates a folder only the user can open, as that node's throwaway key is in it.
+#[cfg(unix)]
+fn make_private_dir_from_env(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Creates a folder only the user can open, as that node's throwaway key is in it. A new one
+/// takes the rights of the folder it is in, which others can read where the Radicle home is
+/// not under the user's own.
+#[cfg(windows)]
+fn make_private_dir_from_env(path: &Path) -> std::io::Result<()> {
+    // Windows' own name for whoever owns the folder, the same in every language
+    const OWNER_ONLY: &str = "*S-1-3-4:(OI)(CI)F";
+    fs::create_dir(path)?;
+    // By its full path, so no `icacls` earlier on PATH runs
+    let root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
+    let output = Command::new(Path::new(&root).join("System32").join("icacls.exe"))
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", OWNER_ONLY])
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "icacls could not make {} private: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
 }
 
 fn home_in(carry_dir: &Path) -> PathBuf {
@@ -109,7 +150,21 @@ fn clear(home: &Path) -> Result<(), Error> {
         node.shutdown()
             .context("stopping the node a killed rad carry left")?;
     }
-    fs::remove_dir_all(home).context(CLEARING)
+    delete_home(home).context(CLEARING)
+}
+
+/// Deletes the home of a node that was told to stop. Windows deletes no file the node still
+/// has open, so there this waits for the node to be gone.
+fn delete_home(home: &Path) -> std::io::Result<()> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    loop {
+        match fs::remove_dir_all(home) {
+            Err(_) if cfg!(windows) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            deleted => return deleted,
+        }
+    }
 }
 
 /// Clears what a killed process left, unless a probe runs now.
@@ -196,10 +251,7 @@ impl Probe {
         lock.lock().context("locking carry/ask.lock")?;
         let path = home_in(&carry_dir);
         clear(&path)?;
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .context(STARTING)?;
+        make_private_dir_from_env(&path).context(STARTING)?;
         let home = Home::new(&path).context(STARTING)?;
         let keystore = Keystore::new(&home.keys());
         let own = keystore
@@ -211,7 +263,11 @@ impl Probe {
         // Its environment could name the user's private key, passphrase or control socket
         let child = Command::new("radicle-node")
             .env_clear()
-            .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+            .envs(
+                KEPT_VARIABLES
+                    .iter()
+                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
+            )
             .env("RAD_HOME", home.path())
             .stdin(Stdio::null())
             .stdout(log.try_clone().context(STARTING)?)
@@ -323,7 +379,12 @@ impl Drop for Probe {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    #[cfg(unix)]
+    pub use std::os::unix::net::UnixListener;
+    #[cfg(windows)]
+    pub use uds_windows::UnixListener;
+
     use std::io::{BufRead as _, BufReader, Write as _};
 
     use super::*;
@@ -337,7 +398,7 @@ mod tests {
         let socket = home.join("node").join("control.sock");
         let node = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
-            let listener = std::os::unix::net::UnixListener::bind(&socket).ok()?;
+            let listener = UnixListener::bind(&socket).ok()?;
             loop {
                 let (mut stream, _) = listener.accept().ok()?;
                 let mut command = String::new();
@@ -354,12 +415,67 @@ mod tests {
     }
 
     #[test]
+    fn the_nodes_folder_opens_only_for_the_user() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("private");
+        make_private_dir_from_env(&path).expect("a folder");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&path)
+                .expect("the folder")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        #[cfg(windows)]
+        {
+            let rights = |path: &Path| {
+                let output = Command::new("icacls").arg(path).output().expect("icacls");
+                String::from_utf8_lossy(&output.stdout)
+                    .matches(":(")
+                    .count()
+            };
+            assert_eq!(rights(&path), 1);
+            assert!(rights(dir.path()) > 1, "the folder it is in shows others");
+        }
+        fs::write(path.join("key"), "x").expect("a file in it");
+        assert_eq!(fs::read(path.join("key")).expect("the file"), b"x");
+        fs::remove_dir_all(&path).expect("it is deleted");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_home_with_a_file_still_open_is_deleted_once_the_file_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let home = home_in(dir.path());
+        fs::create_dir(&home).expect("a home");
+        let open = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(home.join("node.log"))
+            .expect("a file");
+        assert!(fs::remove_dir_all(&home).is_err());
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(open);
+        });
+        clear(&home).expect("it clears");
+        closing.join().expect("the closing thread");
+        assert!(!home.exists());
+    }
+
+    // A link needs extra rights on Windows
+    #[cfg(unix)]
+    #[test]
     fn a_link_in_place_of_the_home_is_deleted_and_the_node_it_leads_to_is_left_alone() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let (other, home) = (dir.path().join("other"), home_in(dir.path()));
         fs::create_dir_all(other.join("node")).expect("a home");
-        let node = std::os::unix::net::UnixListener::bind(other.join("node/control.sock"))
-            .expect("a socket");
+        let node = UnixListener::bind(other.join("node/control.sock")).expect("a socket");
         node.set_nonblocking(true).expect("non-blocking");
         std::os::unix::fs::symlink(&other, &home).expect("a link");
         clear(&home).expect("it clears");

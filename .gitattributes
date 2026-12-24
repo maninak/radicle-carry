@@ -1,0 +1,2 @@
+# LF everywhere, because the tests compare files byte for byte and git on Windows writes CRLF
+* text=auto eol=lf

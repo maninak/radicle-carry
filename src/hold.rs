@@ -462,11 +462,9 @@ pub fn new_id() -> Result<String, Error> {
 }
 
 pub fn random_bytes<const COUNT: usize>() -> Result<[u8; COUNT], Error> {
-    use std::io::Read as _;
     let mut bytes = [0u8; COUNT];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .context("reading random bytes")?;
+    getrandom::getrandom(&mut bytes)
+        .map_err(|err| Error::msg("reading random bytes", err.to_string()))?;
     Ok(bytes)
 }
 
@@ -554,7 +552,7 @@ pub fn publish(
     let output = crate::push::git_from_env()
         .args([
             "-c",
-            "core.hooksPath=/dev/null",
+            &crate::push::no_hooks(scratch),
             "-c",
             "push.gpgSign=false",
             "push",

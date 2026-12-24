@@ -73,7 +73,7 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. Each tarball also holds the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
+For aarch64 Linux or macOS, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin` or `aarch64-apple-darwin` in place of `x86_64-unknown-linux-musl` in each command. On Windows, build Radicle from source first, as its releases have no Windows download. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. Each tarball also holds the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
 
 </details>
 
@@ -179,7 +179,7 @@ An issue or patch whose history has diverged, as when you changed it on a carrie
 
 ## Running in the background
 
-`rad carry` pushes and copies only while the Radicle CLI's node runs. `rad carry service install` needs systemd. Anywhere else, run `rad carry run` from your own service manager.
+`rad carry` pushes and copies only while the Radicle CLI's node runs. `rad carry service install` needs systemd. On Windows, start `rad carry run` in a terminal and leave it open, and keep your Radicle home in your user folder, so other accounts cannot read what `rad carry` stores there. Anywhere else, run it from your own service manager.
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running. Run it again after you enable or disable that unit, and after you start it if it was stopped when you installed.
 
