@@ -1665,12 +1665,11 @@ mod tests {
             1,
         );
         let user = radicle::crypto::SigningKey::from(key(7));
-        let pem = radicle::crypto::ExtendedSignature::try_sign(&user, new_tree.as_bytes())
-            .expect("signed")
-            .to_pem()
-            .expect("pem");
+        let signature = radicle::crypto::ExtendedSignature::try_sign(&user, new_tree.as_bytes())
+            .expect("signed");
+        let gpgsig = crate::hold::signature_text(&signature).expect("pem");
         backend
-            .commit_signed(&content, pem.trim_end(), Some("gpgsig"))
+            .commit_signed(&content, &gpgsig, Some("gpgsig"))
             .expect("a commit")
             .into()
     }

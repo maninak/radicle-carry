@@ -89,6 +89,18 @@ fn make_private_dir_from_env(path: &Path) -> std::io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)
 }
 
+/// How `icacls` shows each account that has rights, whatever the language.
+#[cfg(windows)]
+const ENTRY: &str = ":(";
+
+#[cfg(windows)]
+fn not_private(shown: &str) -> std::io::Error {
+    std::io::Error::other(format!(
+        "icacls could not make the folder private: {}",
+        shown.trim()
+    ))
+}
+
 /// Creates a folder only the user can open, as that node's throwaway key is in it. A new one
 /// takes the rights of the folder it is in, which others can read where the Radicle home is
 /// not under the user's own.
@@ -100,18 +112,30 @@ fn make_private_dir_from_env(path: &Path) -> std::io::Result<()> {
     // By its full path, so no `icacls` earlier on PATH runs
     let root = std::env::var_os("SystemRoot")
         .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
-    let output = Command::new(Path::new(&root).join("System32").join("icacls.exe"))
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r", OWNER_ONLY])
-        .output()?;
-    if output.status.success() {
-        return Ok(());
+    let program = Path::new(&root).join("System32").join("icacls.exe");
+    let run = |args: &[&str]| {
+        let output = Command::new(&program).arg(path).args(args).output()?;
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        if output.status.success() {
+            return Ok(shown);
+        }
+        Err(not_private(&format!(
+            "{shown}{}",
+            String::from_utf8_lossy(&output.stderr)
+        )))
+    };
+    // `/inheritance:r` removes only the entries marked as inherited, so `/reset` first drops
+    // any that Windows gave the folder itself
+    run(&["/reset"])?;
+    run(&["/grant:r", OWNER_ONLY])?;
+    run(&["/inheritance:r"])?;
+    let shown = run(&[])?;
+    let entries: Vec<&str> = shown.lines().filter(|line| line.contains(ENTRY)).collect();
+    if entries.len() == 1 {
+        Ok(())
+    } else {
+        Err(not_private(&entries.join(", ")))
     }
-    Err(std::io::Error::other(format!(
-        "icacls could not make {} private: {}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr).trim()
-    )))
 }
 
 fn home_in(carry_dir: &Path) -> PathBuf {
@@ -130,7 +154,12 @@ fn lock_file(carry_dir: &Path) -> Result<fs::File, Error> {
 
 /// Stops and deletes a probe that a killed process left. Hold the lock.
 fn clear(home: &Path) -> Result<(), Error> {
-    const CLEARING: &str = "deleting carry/ask";
+    // A run as administrator that was killed leaves one that only an administrator can delete
+    const CLEARING: &str = if cfg!(windows) {
+        "deleting carry/ask (if access is denied, delete it from a terminal run as administrator)"
+    } else {
+        "deleting carry/ask"
+    };
     match fs::symlink_metadata(home) {
         Ok(found) if found.is_dir() => {}
         // A link leads to a home that is not the probe's
@@ -418,6 +447,13 @@ pub mod tests {
     fn the_nodes_folder_opens_only_for_the_user() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("private");
+        #[cfg(windows)]
+        let shown = |path: &Path| {
+            let output = Command::new("icacls").arg(path).output().expect("icacls");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        #[cfg(windows)]
+        println!("The folder it is in: {}", shown(dir.path()));
         make_private_dir_from_env(&path).expect("a folder");
         #[cfg(unix)]
         {
@@ -430,14 +466,9 @@ pub mod tests {
         }
         #[cfg(windows)]
         {
-            let rights = |path: &Path| {
-                let output = Command::new("icacls").arg(path).output().expect("icacls");
-                String::from_utf8_lossy(&output.stdout)
-                    .matches(":(")
-                    .count()
-            };
-            assert_eq!(rights(&path), 1);
-            assert!(rights(dir.path()) > 1, "the folder it is in shows others");
+            let own = shown(&path);
+            assert_eq!(own.matches(":(").count(), 1, "{own}");
+            assert!(shown(dir.path()).matches(":(").count() > 1);
         }
         fs::write(path.join("key"), "x").expect("a file in it");
         assert_eq!(fs::read(path.join("key")).expect("the file"), b"x");
