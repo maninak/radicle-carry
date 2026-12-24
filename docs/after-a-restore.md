@@ -1,7 +1,5 @@
 # After you restore a backup
 
-What `rad carry` checks for you, what it can't, and what to do when it names a seed.
-
 ## Before you start the node
 
 Follow [After you restore a backup](../README.md#after-you-restore-a-backup) in the README first. The Radicle CLI's node never fetches your own changes into a repository it already has, so starting it does not bring back what the backup lacks.
@@ -12,7 +10,7 @@ After each start of the Radicle CLI's node or of `rad carry`, and before its fir
 
 A preferred seed that doesn't have a repository holds back the first push, copy or report there after each start for 10 to 20 minutes, so keep `rad carry` running, also after `rad carry report`.
 
-To ask your seeds, `rad carry` runs a second `radicle-node` for a few seconds with a throwaway key. Other nodes keep an entry for it named `rad-carry`, and may list it for the repository for a while.
+To ask your seeds, `rad carry` runs a second `radicle-node` for a few seconds, which other nodes may list as `rad-carry` for a while.
 
 ## What it can't check
 
