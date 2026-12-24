@@ -202,10 +202,16 @@ pub struct Status {
     pub problems: Vec<Problem>,
     #[serde(default)]
     pub merges: Vec<MergeStatus>,
-    /// When this node first held each merge, in seconds since the epoch by its own clock, by
-    /// `<RID>/<patch>/<revision>/<commit>/<node>`. Rule 7's day starts here.
+    /// When each merge began to wait for a second node, in seconds since the epoch by this
+    /// node's own clock, by `<RID>/<patch>/<revision>/<commit>/<node>`. Rule 7's day starts
+    /// here.
     #[serde(default)]
-    pub first_seen: std::collections::BTreeMap<String, u64>,
+    pub waiting_since: std::collections::BTreeMap<String, u64>,
+    /// The authors whose code this node pushed after rule 7 held it, by
+    /// `<RID>/<your NID>/<author's NID>`, whose next merges rule 7 lets through. Lost with the
+    /// file, and each then waits once more.
+    #[serde(default)]
+    pub known_authors: std::collections::BTreeSet<String>,
     /// The start sweep, which reads every stop request before anything is pushed.
     #[serde(default)]
     pub sweep: Sweep,

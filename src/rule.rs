@@ -94,12 +94,13 @@ pub struct Facts<P, O, N: Ord> {
     /// The nodes stamping the user's Merges of the merged revision. Rule 7 lets a merge through
     /// once two of them are live.
     pub merge_nodes: Vec<N>,
-    /// Whether the patch author is no delegate and has no patch the repo shows as merged.
+    /// Whether the merged revision's author is no delegate and the writing node has yet to
+    /// push code of that author's in this repo that rule 7 held.
     pub is_author_new: bool,
     /// Whether the writing node stamps its own changes, so an unstamped revision of the user's
     /// came from no node of theirs. The Radicle CLI cannot stamp, so rad carry passes false.
     pub does_writer_stamp: bool,
-    /// Whether the writing node has held the Merge a day by its own clock.
+    /// Whether the Merge has waited a day for a second node, by the writing node's own clock.
     pub is_second_node_wait_over: bool,
     /// The default branch rule's allowed set.
     pub allowed: Vec<P>,

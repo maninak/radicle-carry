@@ -29,8 +29,8 @@ use crate::service::{self, Unit};
 use crate::state::{self, Level, MergeStatus, Problem, Said, Sweep};
 use crate::view;
 
-/// Rule 7's day: a merge that needs a second node is pushed once this node has held it this
-/// long, by its own clock.
+/// Rule 7's day: a merge that needs a second node is pushed once it has waited for one this
+/// long, by this node's own clock.
 const DAY: u64 = 86_400;
 
 /// The waits before each retry of a merge that cannot be pushed yet, the last repeating.
@@ -118,6 +118,9 @@ struct Tracked {
     said: Said,
     /// The next retry, by its step in `BACKOFF`, for a merge that waits.
     retry: Option<(usize, Instant)>,
+    /// When rule 7 stops holding it, by this node's own clock, for a merge only that rule
+    /// holds.
+    due: Option<u64>,
     last_error: Option<String>,
 }
 
@@ -151,8 +154,12 @@ struct Service {
     /// Pushes that went wrong, kept until a later push in that repo is clean, and across
     /// restarts through the status file.
     problems: Vec<Problem>,
-    /// When this node first held each merge, by `first_seen_key`, kept across restarts.
-    first_seen: BTreeMap<String, u64>,
+    /// When each merge began to wait for a second node, by `waiting_key`, kept across
+    /// restarts.
+    waiting_since: BTreeMap<String, u64>,
+    /// The authors rule 7 no longer holds, by `carried::author_key`, kept across restarts.
+    /// Only a push of code it held adds one, so nothing a stranger publishes can grow it.
+    known_authors: BTreeSet<String>,
     /// The start sweep. Nothing is pushed until it is `Done`.
     sweep: Sweep,
     /// The next try of a sweep that could not fetch every repo.
@@ -192,7 +199,16 @@ pub fn run(profile: Profile) -> Result<(), Error> {
     let ended = Arc::new(AtomicU64::new(0));
     let counter = Arc::clone(&ended);
     thread::spawn(move || listen(&socket, &sender, &counter));
-    let last = state::read_status(&dir).unwrap_or_default();
+    let last = state::read_status(&dir).unwrap_or_else(|| {
+        if dir.join("status.json").exists() {
+            state::log(
+                &dir,
+                Level::Error,
+                "Cannot read carry/status.json, so each merge that waits for a second node starts its day again, and each author's next merge waits too",
+            );
+        }
+        state::Status::default()
+    });
     let cleared = state::read_cleared(&dir);
     let untaken: Vec<RepoId> = last
         .problems
@@ -225,7 +241,8 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             })
             .filter(|problem| !state::is_cleared(problem, &cleared))
             .collect(),
-        first_seen: last.first_seen,
+        waiting_since: last.waiting_since,
+        known_authors: last.known_authors,
         sweep: Sweep::Reading,
         sweep_retry: None,
         swept_with: Carriers::Some,
@@ -576,7 +593,15 @@ impl Service {
         let merges: BTreeSet<RepoId> = self
             .tracked
             .iter()
-            .filter(|(_, tracked)| tracked.retry.is_some_and(|(_, due)| due <= now))
+            .filter(|(_, tracked)| {
+                // Nothing else wakes a merge when its day is over. Read on the heartbeat from
+                // the wall clock, because an `Instant` stands still while the computer sleeps
+                tracked.retry.is_some_and(|(_, due)| due <= now)
+                    || (is_tick
+                        && tracked
+                            .due
+                            .is_some_and(|due| is_wake_due(due, state::now())))
+            })
             .map(|(key, _)| key.rid)
             .filter(|_| !is_sweep_due)
             .collect();
@@ -1480,9 +1505,9 @@ impl Service {
         let prefix = format!("{rid}/");
         let held: BTreeSet<String> = merges
             .iter()
-            .map(|found| first_seen_key(rid, &found.carried))
+            .map(|found| waiting_key(rid, &found.carried))
             .collect();
-        self.first_seen
+        self.waiting_since
             .retain(|key, _| !key.starts_with(&prefix) || held.contains(key));
         for found in merges {
             let key = key(rid, &found.carried);
@@ -1756,26 +1781,41 @@ impl Service {
         let step = known
             .and_then(|tracked| tracked.retry)
             .map_or(0, |(step, _)| if reset { 0 } else { step + 1 });
-        let first_seen = *self
-            .first_seen
-            .entry(first_seen_key(key.rid, &found.carried))
-            .or_insert_with(state::now);
+        let key_of_wait = waiting_key(key.rid, &found.carried);
+        let waiting_since = began_waiting(&self.waiting_since, &key_of_wait, state::now());
 
         // Judged from storage even while the node is stopped, so a pushed or refused merge
         // reads as such. Only the fetch and the write need the node, and they ask it.
-        let Some(outcome) = self.attempt(&key, &found, config, first_seen, is_due) else {
+        let Some(outcome) = self.attempt(&key, &found, config, waiting_since, is_due) else {
             // A due merge that no longer evaluates, or whose repo is no longer seeded, is
             // dropped, because a retry left in the past would fire on every turn of the loop
             if is_due {
                 self.tracked.remove(&key);
+                self.waiting_since.remove(&key_of_wait);
             }
             return;
         };
-        self.record(key, found.carried, outcome, step);
+        keep_waiting_since(
+            &mut self.waiting_since,
+            key_of_wait,
+            waiting_since,
+            &outcome,
+        );
+        let due = outcome
+            .needs_second_node
+            .then(|| waiting_since.saturating_add(DAY));
+        self.record(key, found.carried, outcome, step, due);
     }
 
     /// Keeps `outcome` as the merge's state and logs it when its message changed.
-    fn record(&mut self, key: Key, carried: Carried, outcome: Outcome, step: usize) {
+    fn record(
+        &mut self,
+        key: Key,
+        carried: Carried,
+        outcome: Outcome,
+        step: usize,
+        due: Option<u64>,
+    ) {
         let retry = match outcome.retry {
             Retry::Backoff => {
                 let step = step.min(BACKOFF.len() - 1);
@@ -1802,6 +1842,7 @@ impl Service {
                 message: outcome.message,
                 said: outcome.said,
                 retry,
+                due,
                 last_error: outcome.error,
             },
         );
@@ -1818,7 +1859,7 @@ impl Service {
         key: &Key,
         found: &Found,
         config: &Config,
-        first_seen: u64,
+        waiting_since: u64,
         is_due: bool,
     ) -> Option<Outcome> {
         let rid = key.rid;
@@ -1829,8 +1870,8 @@ impl Service {
             self.unit,
             rid,
             found,
-            config,
-            first_seen,
+            context(rid, config, found, waiting_since, &self.known_authors),
+            waiting_since,
             &who,
         );
         let (scope, name) = match local {
@@ -1842,7 +1883,7 @@ impl Service {
             if !is_due {
                 return None;
             }
-            let about = WaitAbout::of_merge(carried, first_seen);
+            let about = WaitAbout::of_merge(carried, waiting_since);
             return Some(Outcome::wait(
                 format!("{name}: {}", wait_message(&name, wait, rid, &about)),
                 wait_said(&name, wait, rid, &about),
@@ -1875,19 +1916,19 @@ impl Service {
                 Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
             };
         // The fetch may have brought a newer revision, so the rule runs on a fresh read
-        let context = context(config, found, first_seen);
+        let context = context(rid, config, found, waiting_since, &self.known_authors);
         let (facts, about) = match read_facts(&self.profile, rid, carried, context) {
             Ok(Some(read)) => read,
             Ok(None) => return None,
             Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
         };
         let name = self::name(&about, self.unit, rid, &who);
-        let wait_about = WaitAbout::of(&facts, first_seen);
+        let wait_about = WaitAbout::of(&facts, waiting_since);
         let verdict = verdict(&self.profile, rid, |objects| {
             rule::judge_carried(scope, fetch, facts, objects)
         });
         match verdict {
-            Ok(Verdict::Push) => Some(self.push(rid, found, &name, first_seen)),
+            Ok(Verdict::Push) => Some(self.push(rid, found, &name, waiting_since)),
             Ok(Verdict::Wait(wait)) => Some(wait_outcome(
                 wait,
                 &name,
@@ -1901,7 +1942,7 @@ impl Service {
         }
     }
 
-    fn push(&mut self, rid: RepoId, found: &Found, name: &Name, first_seen: u64) -> Outcome {
+    fn push(&mut self, rid: RepoId, found: &Found, name: &Name, waiting_since: u64) -> Outcome {
         let carried = &found.carried;
         if let Err(error) = self.profile.signer() {
             let (line, said) =
@@ -1952,7 +1993,7 @@ impl Service {
             };
         }
         // The scope too, as `rad seed --scope followed` may have run during the fetch
-        let followed = WaitAbout::of_merge(carried, first_seen);
+        let followed = WaitAbout::of_merge(carried, waiting_since);
         match node::seeding(&self.profile, &rid) {
             Ok(Seeding::Seeded(rule::Scope::All)) => {}
             Ok(Seeding::Seeded(rule::Scope::Followed)) => {
@@ -2027,7 +2068,7 @@ impl Service {
         if let Err(failure) = self.apply_stored_stops(&mut config) {
             return Outcome::error(Some(name), &failure, Retry::Backoff);
         }
-        let context = context(&config, found, first_seen);
+        let context = context(rid, &config, found, waiting_since, &self.known_authors);
         let (facts, about) = match read_facts(&self.profile, rid, carried, context) {
             Ok(Some(read)) => read,
             Ok(None) => {
@@ -2037,7 +2078,7 @@ impl Service {
             }
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         };
-        let wait_about = WaitAbout::of(&facts, first_seen);
+        let wait_about = WaitAbout::of(&facts, waiting_since);
         match verdict(&self.profile, rid, |objects| rule::judge(&facts, objects)) {
             Ok(Verdict::Push) => {}
             Ok(Verdict::Wait(wait)) => {
@@ -2058,6 +2099,13 @@ impl Service {
         if let Some(wait) = self.unchosen_wait(rid, carried, name, &config) {
             return wait;
         }
+        // The rule held this author's code and let it through, so it waited its day or a
+        // second node merged it, and the author's next merges need not
+        let cleared = facts
+            .revisions
+            .iter()
+            .find(|revision| facts.is_author_new && revision.id == facts.merge.revision)
+            .map(|revision| carried::author_key(rid, &facts.user, &revision.author));
         // Logged before the push, so a stop part way through still leaves a record of it
         let pushing = pushing_message(name);
         lock.note(&pushing);
@@ -2075,7 +2123,13 @@ impl Service {
         let outcome = match pushed {
             Ok(pushed) => {
                 let outcome = match pushed.after {
-                    Ok(after) => after_push(after, name),
+                    Ok(after) => {
+                        let outcome = after_push(after, name);
+                        if outcome.state == State::Pushed {
+                            self.known_authors.extend(cleared);
+                        }
+                        outcome
+                    }
                     Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
                 };
                 with_published(outcome, pushed.published, name)
@@ -2250,7 +2304,8 @@ impl Service {
                     }))
                     .collect(),
                 merges,
-                first_seen: self.first_seen.clone(),
+                waiting_since: self.waiting_since.clone(),
+                known_authors: self.known_authors.clone(),
                 sweep: self.sweep.clone(),
                 alarms: self.alarms.clone(),
                 notices: self.notices.clone(),
@@ -2450,6 +2505,7 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::Problem,
+            needs_second_node: false,
         },
         AfterPush::NotAdvanced { push_error } => Outcome {
             state: State::Waiting,
@@ -2463,6 +2519,7 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             error: push_error,
             retry: Retry::Backoff,
             mark: Mark::None,
+            needs_second_node: false,
         },
         AfterPush::Restored { push_error } => Outcome {
             state: State::Waiting,
@@ -2480,6 +2537,7 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             error: push_error,
             retry: Retry::Backoff,
             mark: Mark::None,
+            needs_second_node: false,
         },
         AfterPush::LeftUnsigned { reason } => Outcome {
             state: State::Waiting,
@@ -2495,6 +2553,7 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::Problem,
+            needs_second_node: false,
         },
         AfterPush::MovedElsewhere { to } => Outcome {
             state: State::Waiting,
@@ -2510,6 +2569,7 @@ fn after_push(pushed: AfterPush, name: &Name) -> Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::Problem,
+            needs_second_node: false,
         },
     }
 }
@@ -2523,17 +2583,69 @@ fn key(rid: RepoId, carried: &Carried) -> Key {
     }
 }
 
-/// The status file's key for when this node first held a merge.
-fn first_seen_key(rid: RepoId, carried: &Carried) -> String {
+/// The status file's key for when a merge began to wait for a second node.
+fn waiting_key(rid: RepoId, carried: &Carried) -> String {
     carried.key(rid)
 }
 
+/// When the merge `key` names began to wait for a second node. One with no record starts now,
+/// so a lost or unreadable status file makes a merge wait again and never lets one through. So
+/// does one with a time to come, which a clock set back leaves, or it could wait for years.
+fn began_waiting(waiting_since: &BTreeMap<String, u64>, key: &str, now: u64) -> u64 {
+    waiting_since.get(key).map_or(now, |since| now.min(*since))
+}
+
+/// Whether a merge rule 7 holds until `due` is judged again: its day is over, or the clock was
+/// set back and its day starts now.
+fn is_wake_due(due: u64, now: u64) -> bool {
+    due <= now || due > now.saturating_add(DAY)
+}
+
+/// Rule 7's day runs only while the status shows the merge waiting for a second node. A
+/// refusal ends it, because a merge that was refused or read as merged meanwhile could
+/// otherwise be pushed the moment that is over, with nobody shown that it waited.
+fn keep_waiting_since(
+    waiting_since: &mut BTreeMap<String, u64>,
+    key: String,
+    since: u64,
+    outcome: &Outcome,
+) {
+    if outcome.needs_second_node {
+        waiting_since.insert(key, since);
+    } else if matches!(
+        outcome.state,
+        State::Refused | State::UpToDate | State::Done
+    ) {
+        waiting_since.remove(&key);
+    }
+}
+
 /// What the executor knows of a merge beyond storage, from the config as it reads now.
-fn context(config: &Config, found: &Found, first_seen: u64) -> carried::Context {
+fn context<'a>(
+    rid: RepoId,
+    config: &Config,
+    found: &Found,
+    waiting_since: u64,
+    known_authors: &'a BTreeSet<String>,
+) -> carried::Context<'a> {
+    // `add` may have set another node's Merge aside since it was found
+    let is_set_aside = |nid: &NodeId| {
+        let merge = Carried {
+            stamp: Some(rule::Stamp::Node(*nid)),
+            ..found.carried.clone()
+        };
+        config.refused.contains(&merge.key(rid))
+    };
     carried::Context {
         standing: config.standings(),
-        merge_nodes: found.merge_nodes.clone(),
-        is_second_node_wait_over: state::now() >= first_seen.saturating_add(DAY),
+        merge_nodes: found
+            .merge_nodes
+            .iter()
+            .filter(|nid| !is_set_aside(nid))
+            .copied()
+            .collect(),
+        is_second_node_wait_over: state::now() >= waiting_since.saturating_add(DAY),
+        known_authors,
     }
 }
 
@@ -3070,6 +3182,7 @@ fn wait_outcome(
     };
     Outcome {
         level,
+        needs_second_node: wait == Wait::SecondNode,
         ..Outcome::wait(message, said, fetch_error, Retry::Backoff)
     }
 }
@@ -3097,8 +3210,8 @@ fn judge_local(
     unit: Unit,
     rid: RepoId,
     found: &Found,
-    config: &Config,
-    first_seen: u64,
+    context: carried::Context<'_>,
+    waiting_since: u64,
     who: &Who,
 ) -> Local {
     let scope = match node::seeding(profile, &rid) {
@@ -3106,7 +3219,6 @@ fn judge_local(
         Ok(Seeding::NotSeeded) => return Local::Drop,
         Err(err) => return Local::Settled(Outcome::error(None, &err, Retry::Backoff)),
     };
-    let context = context(config, found, first_seen);
     let (facts, about) = match read_facts(profile, rid, &found.carried, context) {
         Ok(Some(read)) => read,
         Ok(None) => return Local::Drop,
@@ -3130,7 +3242,7 @@ fn judge_local(
         );
     }
     let name = name(&about, unit, rid, who);
-    let wait_about = WaitAbout::of(&facts, first_seen);
+    let wait_about = WaitAbout::of(&facts, waiting_since);
     if found.carried.is_set_aside {
         return Local::Settled(Outcome::set_aside(&name, &wait_about));
     }
@@ -3158,12 +3270,13 @@ fn judge_local(
 
 /// The status of every user Merge storage holds, as `rad carry status` shows them while the
 /// service is down. It judges with `judge_local` as the service does, so no second rule
-/// decides, and reads standing as it is now and each merge's first sight from the status file.
+/// decides, and reads standing as it is now. When each merge began to wait and the known
+/// authors come from `status`, the status file.
 pub fn stored_merges(
     profile: &Profile,
     unit: Unit,
     config: &Config,
-    first_seen: &BTreeMap<String, u64>,
+    status: &state::Status,
     errors: &mut Vec<String>,
 ) -> Vec<MergeStatus> {
     let mut merges = Vec::new();
@@ -3180,12 +3293,14 @@ pub fn stored_merges(
         };
         for found in &discovered.merges {
             let carried = &found.carried;
-            let seen = first_seen
-                .get(&first_seen_key(rid, carried))
-                .copied()
-                .unwrap_or_else(state::now);
+            let since = began_waiting(
+                &status.waiting_since,
+                &waiting_key(rid, carried),
+                state::now(),
+            );
             let who = who(carried, config);
-            let outcome = match judge_local(profile, unit, rid, found, config, seen, &who) {
+            let context = context(rid, config, found, since, &status.known_authors);
+            let outcome = match judge_local(profile, unit, rid, found, context, since, &who) {
                 Local::Drop => continue,
                 Local::Settled(outcome) => outcome,
                 Local::Open {
@@ -3301,6 +3416,7 @@ fn up_to_date(
             error: None,
             retry: Retry::No,
             mark: Mark::None,
+            needs_second_node: false,
         },
         Err(err) => Outcome::error(Some(name), &err, Retry::Backoff),
     }
@@ -3351,6 +3467,8 @@ struct Outcome {
     error: Option<String>,
     retry: Retry,
     mark: Mark,
+    /// Whether rule 7 is all that holds the merge.
+    needs_second_node: bool,
 }
 
 impl Outcome {
@@ -3363,6 +3481,7 @@ impl Outcome {
             error,
             retry,
             mark: Mark::None,
+            needs_second_node: false,
         }
     }
 
@@ -3383,6 +3502,7 @@ impl Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::None,
+            needs_second_node: false,
         }
     }
 
@@ -3396,6 +3516,7 @@ impl Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::Clean,
+            needs_second_node: false,
         }
     }
 
@@ -3409,6 +3530,7 @@ impl Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::None,
+            needs_second_node: false,
         }
     }
 
@@ -3436,6 +3558,7 @@ impl Outcome {
             error: Some(err.to_string()),
             retry,
             mark: Mark::None,
+            needs_second_node: false,
         }
     }
 
@@ -3503,6 +3626,7 @@ impl Outcome {
             error: None,
             retry: Retry::No,
             mark: Mark::None,
+            needs_second_node: *verdict == Verdict::Wait(Wait::SecondNode),
         }
     }
 }
@@ -3558,18 +3682,24 @@ struct WaitAbout {
     revision_node: Option<NodeId>,
     /// When rule 7's day ends.
     due: u64,
+    /// Whether rule 7 holds the code for its author, whose code this node has yet to push.
+    is_author_new: bool,
 }
 
 impl WaitAbout {
-    fn of_merge(carried: &Carried, first_seen: u64) -> Self {
+    fn of_merge(carried: &Carried, waiting_since: u64) -> Self {
         Self {
             node: carried.node(),
             revision_node: None,
-            due: first_seen.saturating_add(DAY),
+            due: waiting_since.saturating_add(DAY),
+            is_author_new: false,
         }
     }
 
-    fn of(facts: &rule::Facts<radicle::crypto::PublicKey, Oid, NodeId>, first_seen: u64) -> Self {
+    fn of(
+        facts: &rule::Facts<radicle::crypto::PublicKey, Oid, NodeId>,
+        waiting_since: u64,
+    ) -> Self {
         let node = |stamp: &Option<rule::Stamp<NodeId>>| match stamp {
             Some(rule::Stamp::Node(nid)) => Some(*nid),
             _ => None,
@@ -3581,7 +3711,8 @@ impl WaitAbout {
                 .iter()
                 .find(|revision| revision.id == facts.merge.revision)
                 .and_then(|revision| node(&revision.stamp)),
-            due: first_seen.saturating_add(DAY),
+            due: waiting_since.saturating_add(DAY),
+            is_author_new: facts.is_author_new,
         }
     }
 
@@ -3753,7 +3884,12 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
         Wait::SecondNode => said(
             name,
             &format!(
-                "It will be pushed once a second node of yours merges it too, or after {}, as the code came from the node that merged it or from a new author",
+                "{}. It will be pushed once a second node of yours merges it too, or after {}",
+                if about.is_author_new {
+                    "rad carry has no record of pushing this author's code in this repository"
+                } else {
+                    "No second node of yours vouches for this code, which is signed as yours"
+                },
                 state::utc(about.due)
             ),
             None,
@@ -3795,8 +3931,13 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Stri
         Wait::HeldRevision => format!("waiting, as {} is paused", about.revision_node_text()),
         Wait::NewerStamp => "waiting, as a node names itself in a newer way than this rad carry reads. Update rad carry.".to_owned(),
         Wait::SecondNode => format!(
-            "waiting for a merge of it from a second node of yours, or until {}",
-            state::utc(about.due)
+            "waiting for a merge of it from a second node of yours, or until {}{}",
+            state::utc(about.due),
+            if about.is_author_new {
+                ", as rad carry has no record of pushing this author's code in this repository"
+            } else {
+                ""
+            }
         ),
     }
 }
@@ -4524,5 +4665,86 @@ mod tests {
             println!("{}", view::log_line(style, &line));
         }
         println!("=== end");
+    }
+
+    fn found_merge() -> Found {
+        let oid = Oid::from_str("6a7cb5ea8bf2b3f6e4dd16fc43e7bdbb4ec9a3fe").expect("an oid");
+        Found {
+            carried: Carried {
+                patch: oid.into(),
+                entry: oid,
+                revision: oid.into(),
+                commit: oid,
+                signer: nid(1),
+                timestamp: 0,
+                stamp: Some(rule::Stamp::Node(nid(2))),
+                bad_stamp: None,
+                is_set_aside: false,
+            },
+            merge_nodes: vec![nid(2), nid(3)],
+            merged_revisions: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn a_merge_add_set_aside_is_no_second_node() {
+        let mut config = Config::default();
+        let found = found_merge();
+        let nodes =
+            |config: &Config| context(rid(1), config, &found, 0, &BTreeSet::new()).merge_nodes;
+        assert_eq!(nodes(&config), vec![nid(2), nid(3)]);
+        let other = Carried {
+            stamp: Some(rule::Stamp::Node(nid(3))),
+            ..found.carried.clone()
+        };
+        config.refused.push(other.key(rid(1)));
+        assert_eq!(nodes(&config), vec![nid(2)]);
+    }
+
+    #[test]
+    fn a_merge_with_no_time_in_the_past_starts_its_day_now() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let (found, config) = (found_merge(), Config::default());
+        let key = waiting_key(rid(1), &found.carried);
+        let is_over = |file: &str| {
+            std::fs::write(dir.path().join("status.json"), file).expect("written");
+            let last = state::read_status(dir.path()).unwrap_or_default();
+            let since = began_waiting(&last.waiting_since, &key, state::now());
+            context(rid(1), &config, &found, since, &last.known_authors).is_second_node_wait_over
+        };
+        let file = |time: u64| {
+            format!(r#"{{"updated":1,"isNodeRunning":true,"waitingSince":{{"{key}":{time}}}}}"#)
+        };
+        assert!(is_over(&file(state::now() - DAY)));
+        assert!(!is_over(&file(state::now() + 9 * DAY)));
+        assert!(!is_over("{\"waitingSince\":"));
+    }
+
+    /// If the day ran from when a merge is first found, one that reads as merged for a day,
+    /// with no row in the status, would then be pushed at once.
+    #[test]
+    fn the_day_runs_only_while_a_merge_waits_for_a_second_node() {
+        let found = found_merge();
+        let name = pushed_name();
+        let mut waiting_since = BTreeMap::new();
+        let mut judged = |now: u64, verdict: &Verdict<Oid>| {
+            let outcome = Outcome::settled(verdict, &name, rid(1), &found, &WaitAbout::default());
+            let since = began_waiting(&waiting_since, "merge", now);
+            keep_waiting_since(&mut waiting_since, "merge".to_owned(), since, &outcome);
+            waiting_since.get("merge").copied()
+        };
+        let waits = Verdict::Wait(Wait::SecondNode);
+        assert_eq!(judged(1, &Verdict::Refuse(Refusal::Merged)), None);
+        assert_eq!(judged(2, &Verdict::Wait(Wait::NotAdded)), None);
+        assert_eq!(judged(3, &waits), Some(3));
+        assert_eq!(judged(4, &Verdict::Wait(Wait::HeldNode)), Some(3));
+        assert_eq!(judged(5, &waits), Some(3));
+        assert_eq!(judged(2, &waits), Some(2), "the clock was set back");
+        assert_eq!(judged(6, &Verdict::Refuse(Refusal::Merged)), None);
+        assert_eq!(judged(7, &waits), Some(7));
+        assert_eq!(judged(8, &Verdict::Refuse(Refusal::Archived)), None);
+        assert!(!is_wake_due(9 + DAY, 9));
+        assert!(is_wake_due(9 + DAY, 9 + DAY));
+        assert!(is_wake_due(9 + DAY, 8), "the clock was set back");
     }
 }

@@ -60,9 +60,9 @@ impl Carried {
         format!("{}/{}/{node}", self.revision, self.commit)
     }
 
-    /// `<RID>/<patch>/<revision>/<commit>/<node>`, the key `firstSeen` and the set-aside list
-    /// use. Every change asking the same shares it, so a re-commit of a set-aside Merge (the
-    /// stamp binds the content, not the parents) is set aside too.
+    /// `<RID>/<patch>/<revision>/<commit>/<node>`, the key `waitingSince` and the set-aside
+    /// list use. Every change asking the same shares it, so a re-commit of a set-aside Merge
+    /// (the stamp binds the content, not the parents) is set aside too.
     pub fn key(&self, rid: RepoId) -> String {
         format!("{rid}/{}/{}", self.patch, self.intent())
     }
@@ -289,13 +289,21 @@ pub struct About {
 }
 
 /// What the executor knows of a Merge beyond storage.
-pub struct Context {
+pub struct Context<'a> {
     /// Where each of the user's nodes stands.
     pub standing: BTreeMap<NodeId, rule::Standing>,
     /// The nodes stamping the user's Merges of the same revision.
     pub merge_nodes: Vec<NodeId>,
-    /// Whether this node has held the Merge a day by its own clock.
+    /// Whether the Merge has waited a day for a second node, by this node's own clock.
     pub is_second_node_wait_over: bool,
+    /// The authors whose code this node pushed after rule 7 held it, by `author_key`.
+    pub known_authors: &'a BTreeSet<String>,
+}
+
+/// `<RID>/<your NID>/<author's NID>`, the key `knownAuthors` uses. Your own Node ID is in it,
+/// so a new identity in the same home starts with none.
+pub fn author_key(rid: RepoId, user: &PublicKey, author: &PublicKey) -> String {
+    format!("{rid}/{}/{}", user.to_human(), author.to_human())
 }
 
 /// The facts the rule judges a carried merge on, and how the log names it.
@@ -305,7 +313,7 @@ pub type Judged = (rule::Facts<PublicKey, Oid, NodeId>, About);
 pub fn facts(
     repo: &Repository,
     carried: &Carried,
-    context: Context,
+    context: Context<'_>,
 ) -> Result<Option<Judged>, Error> {
     let doc = repo.identity_doc().context("reading the identity")?.doc;
     let branch = doc
@@ -378,14 +386,18 @@ pub fn facts(
             is_in_user_history: author == user && user_history.contains(&change),
         });
     }
-    let signed_author = revisions
+    // Only this node's own pushes make an author known, never what the repo shows as merged
+    let is_author_new = revisions
         .iter()
         .find(|revision| revision.id == carried.revision.into_inner())
-        .map(|revision| revision.author);
-    let is_author_new = match signed_author {
-        Some(author) if author != user => is_author_new(repo, &doc, &patches, &author, &mut notes),
-        _ => false,
-    };
+        .is_some_and(|revision| {
+            let author = revision.author;
+            author != user
+                && !doc.is_delegate(&author.into())
+                && !context
+                    .known_authors
+                    .contains(&author_key(repo.id, &user, &author))
+        });
     let (canonical_tip, canonical_error) = match repo.canonical_head() {
         Ok((_, oid)) => (Some(oid), None),
         Err(err) => (None, Some(err.to_string())),
@@ -559,42 +571,6 @@ fn each_patch(
         }
     }
     Ok((all, unreadable))
-}
-
-/// Whether `author` is no delegate and has no patch the repo shows as merged (rule 7). A list
-/// that cannot be read says yes, noted, so the merge waits for a second node and does not reach
-/// the branch unasked.
-fn is_author_new(
-    repo: &Repository,
-    doc: &radicle::identity::Doc,
-    patches: &patch::Patches<'_, Repository, ReadOnly>,
-    author: &PublicKey,
-    notes: &mut Vec<String>,
-) -> bool {
-    if doc.is_delegate(&(*author).into()) {
-        return false;
-    }
-    let (all, unreadable) = match each_patch(repo, patches) {
-        Ok(read) => read,
-        Err(err) => {
-            notes.push(format!(
-                "cannot list the patches to tell whether {author} had one merged, so a merge of a patch by that author needs a second node: {err}"
-            ));
-            return true;
-        }
-    };
-    if all
-        .iter()
-        .any(|(_, patch)| patch.author().id().as_key() == author && patch.is_merged())
-    {
-        return false;
-    }
-    if let Some((id, err)) = unreadable {
-        notes.push(format!(
-            "cannot read patch {id}, so whether {author} had a patch merged is unknown and a merge of a patch by that author needs a second node: {err}"
-        ));
-    }
-    true
 }
 
 fn ref_oid(repo: &Repository, name: &str) -> Result<Option<Oid>, Error> {
@@ -857,22 +833,14 @@ mod tests {
         id
     }
 
-    /// The same ref blanked every patch of the repo, for what `report` lists and for whether an
-    /// author had a patch merged. It now costs only that patch, and says so. The ref sorts
-    /// first, so a read that stops at it would miss the rest.
+    /// The same ref blanked every patch of the repo in what `report` lists. It now costs only
+    /// that patch, and says so. The ref sorts first, so a read that stops at it would miss the
+    /// rest.
     #[test]
     fn a_strangers_ref_under_one_patch_leaves_the_rest_read() {
         let (_dir, repo) = storage();
         let repo = identity(repo);
-        let author = PublicKey::from(
-            ed25519_dalek::SigningKey::from_bytes(&[9; 32])
-                .verifying_key()
-                .to_bytes(),
-        );
-        let doc = repo.identity_doc().expect("the doc").doc;
-        let read = patch::Patches::open(&repo, ReadOnly).expect("patches");
-        let mut notes = Vec::new();
-        patch_by(&repo, 9, true);
+        patch_by(&repo, 9, false);
         let bad = PatchId::from(oid(0));
         let blob = repo.backend.blob(b"not a change").expect("a blob");
         set(&repo.backend, &bad, blob);
@@ -880,29 +848,92 @@ mod tests {
         let lines = open_revisions_on(&repo, &user, &user).expect("listed");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(&bad.to_string()), "{lines:?}");
-        assert!(!is_author_new(&repo, &doc, &read, &author, &mut notes));
-        assert_eq!(notes, Vec::<String>::new());
+        let read = patch::Patches::open(&repo, ReadOnly).expect("patches");
+        let (all, _) = each_patch(&repo, &read).expect("listed");
+        assert_eq!(all.len(), 1);
     }
 
-    /// With only the unreadable patch, the author counts as new and the note names that patch.
-    #[test]
-    fn an_author_whose_patches_cannot_be_read_needs_a_second_node() {
-        let (_dir, repo) = storage();
-        let repo = identity(repo);
-        let author = PublicKey::from(
-            ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+    fn public(seed: u8) -> PublicKey {
+        PublicKey::from(
+            ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
                 .verifying_key()
                 .to_bytes(),
-        );
-        patch_by(&repo, 9, false);
-        let bad = PatchId::from(oid(0));
-        let blob = repo.backend.blob(b"not a change").expect("a blob");
-        set(&repo.backend, &bad, blob);
-        let doc = repo.identity_doc().expect("the doc").doc;
-        let read = patch::Patches::open(&repo, ReadOnly).expect("patches");
-        let mut notes = Vec::new();
-        assert!(is_author_new(&repo, &doc, &read, &author, &mut notes));
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].contains(&bad.to_string()), "{notes:?}");
+        )
+    }
+
+    /// The user's Merge of `revision`, by no node.
+    fn merge_of(patch: PatchId, revision: RevisionId, commit: Oid) -> Carried {
+        Carried {
+            patch,
+            entry: *patch,
+            revision,
+            commit,
+            signer: public(7),
+            timestamp: 0,
+            stamp: None,
+            bad_stamp: None,
+            is_set_aside: false,
+        }
+    }
+
+    /// The facts of the user's Merge of `revision` on a node that holds `known`.
+    fn facts_of(
+        repo: &Repository,
+        patch: PatchId,
+        revision: RevisionId,
+        known: &[String],
+    ) -> rule::Facts<PublicKey, Oid, NodeId> {
+        let known = known.iter().cloned().collect();
+        let patches = patch::Patches::open(repo, ReadOnly).expect("patches");
+        let read = patches.get(&patch).expect("read").expect("the patch");
+        let commit = read.revision(&revision).expect("the revision").head();
+        let carried = merge_of(patch, revision, commit);
+        let context = Context {
+            standing: BTreeMap::new(),
+            merge_nodes: Vec::new(),
+            is_second_node_wait_over: false,
+            known_authors: &known,
+        };
+        let (facts, _) = facts(repo, &carried, context)
+            .expect("read")
+            .expect("the patch evaluates");
+        facts
+    }
+
+    fn is_new(repo: &Repository, patch: PatchId, revision: RevisionId, known: &[String]) -> bool {
+        facts_of(repo, patch, revision, known).is_author_new
+    }
+
+    /// Anyone holding the user's private key can sign a Merge of a commit the branch already
+    /// holds, and the patch is then marked as merged though no code was ever judged. That made
+    /// its author known at once, so the author's next patch skipped the day.
+    #[test]
+    fn an_author_is_new_until_this_node_pushed_that_authors_code_whatever_reads_as_merged() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = patch_by(&repo, 9, true);
+        let opened = RevisionId::from(*patch);
+        assert!(is_new(&repo, patch, opened, &[]));
+        let other_repo = author_key(RID.parse().expect("a RID"), &public(7), &public(9));
+        let other_identity = author_key(repo.id, &public(8), &public(9));
+        assert!(is_new(&repo, patch, opened, &[other_repo, other_identity]));
+        let known = author_key(repo.id, &public(7), &public(9));
+        assert!(!is_new(&repo, patch, opened, &[known]));
+    }
+
+    #[test]
+    fn a_strangers_revision_on_a_known_authors_patch_is_a_newcomers() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = patch_by(&repo, 9, false);
+        let known = [author_key(repo.id, &public(7), &public(9))];
+        let stranger =
+            radicle::crypto::SigningKey::from(ed25519_dalek::SigningKey::from_bytes(&[10; 32]));
+        let mut patches = patch::Cache::no_cache(&repo, &stranger).expect("patches");
+        let mut opened = patches.get_mut(&patch).expect("the patch");
+        let head = opened.latest().1.head();
+        let added = opened.update("more", head, head).expect("a revision");
+        assert!(!is_new(&repo, patch, RevisionId::from(*patch), &known));
+        assert!(is_new(&repo, patch, added, &known));
     }
 }

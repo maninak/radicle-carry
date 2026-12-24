@@ -1934,11 +1934,8 @@ fn status() -> Result<ExitCode, Failure> {
     let mut errors = Vec::new();
     let stored = match &profile {
         Ok(profile) if service_state != view::Service::Running || is_unjudged => {
-            let first_seen = status
-                .as_ref()
-                .map(|status| status.first_seen.clone())
-                .unwrap_or_default();
-            run::stored_merges(profile, unit, &config, &first_seen, &mut errors)
+            let last = status.clone().unwrap_or_default();
+            run::stored_merges(profile, unit, &config, &last, &mut errors)
         }
         Ok(_) => Vec::new(),
         // Under the NixOS module the profile exists only inside the running service, so a

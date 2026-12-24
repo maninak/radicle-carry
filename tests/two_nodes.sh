@@ -20,7 +20,7 @@
 # A config that names no seed is logged once at start and once each time the node starts again.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
-# Needs rad, radicle-node and git-remote-rad of the release the `radicle` crate pins, on PATH.
+# Needs rad, radicle-node and git-remote-rad of a Radicle release README names, on PATH.
 set -euo pipefail
 
 CARRY=$(realpath "$1")
@@ -244,7 +244,7 @@ stop_carry() {
 }
 
 # --- alice's first patch, merged at the laptop manually ---------------------------------------
-# So alice is not a first-time author, whose patch merged on one node waits a day for a second
+# It is marked as merged, and A shows that this alone does not make alice a known author
 
 open_patch m
 wait_for 30 has_any_ref laptop "$(patch_ref "${NID[alice]}" "$PATCH")" \
@@ -270,18 +270,28 @@ start_carry
 open_patch u
 U_PATCH=$PATCH
 open_patch a "$COMMIT"
-t0=$(ms)
 carry_merge a
-if wait_for 60 bash -c "[ \"\$(git --git-dir '$(storage laptop)' rev-parse refs/namespaces/${NID[laptop]}/refs/heads/master)\" = $COMMIT ]"; then
+wait_for 60 status_has "no record of pushing this author's code" \
+    || fail "A: alice's first code does not wait: $(as laptop "$CARRY" status)"
+[ "$(laptop_main)" = "$COMMIT" ] && fail "A: alice's first code was pushed with no second node and no day"
+# The day passes 30 s after a restart, by the only clock the wait reads, and nothing but that
+# clock wakes the merge. No later case waits for alice again
+stop_carry
+jq --argjson since "$(($(date +%s) - 86400 + 30))" '.waitingSince |= map_values($since)' \
+    "$ROOT/laptop/carry/status.json" >"$ROOT/aged.json"
+mv "$ROOT/aged.json" "$ROOT/laptop/carry/status.json"
+t0=$(($(ms) + 30000))
+start_carry
+if wait_for 150 bash -c "[ \"\$(git --git-dir '$(storage laptop)' rev-parse refs/namespaces/${NID[laptop]}/refs/heads/master)\" = $COMMIT ]"; then
     t1=$(ms)
-    say "A: pushed on the laptop $((t1 - t0)) ms after the phone published"
+    say "A: pushed on the laptop $((t1 - t0)) ms after its day was over"
 else
     fail "A: the carried merge was not pushed"
 fi
 wait_for 30 log_has "Pushed R1 of \"patch a\" in $RID from phone (node ${NID[phone]: -8})" || fail "A: no Pushed line in the log"
 log_has "no Merge signed with your Radicle CLI's private key" && fail "A: the push wrote no Merge"
 if wait_for 60 bash -c "RAD_HOME='$ROOT/observer' rad patch show $PATCH --repo $RID 2>/dev/null | grep -qi merged"; then
-    say "A: the scope-followed observer reads merged $(( $(ms) - t0 )) ms after the phone published"
+    say "A: the scope-followed observer reads merged $(( $(ms) - t0 )) ms after its day was over"
 else
     fail "A: the observer's rad patch show never read merged"
 fi

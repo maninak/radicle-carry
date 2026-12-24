@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate.
+- That day starts once nothing else holds the merge back, and starts again if the merge is refused meanwhile.
+
+### Fixed
+
+- A merge that waits for a day is pushed within a minute or so of the day's end, even when nothing else changes in the repository.
+
 ## [0.3.1] - 2026-12-25
 
 ### Changed

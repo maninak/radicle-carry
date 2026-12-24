@@ -157,12 +157,12 @@ Exit codes: 0 success, 1 failure, 2 usage error, 3 when you are needed, and the 
 
 `rad carry` pushes a merge only when all of these pass, in this order:
 
-1. It is signed with your Radicle CLI's private key and stamped by a node you added (its stamp is its own signature on the change). A merge from a node you never added waits until you add it, and one from a node you removed or reported is refused.
+1. It is signed with your Radicle CLI's private key, records the Node ID of a node you added, and carries a signature made with that node's own private key. A merge from a node you never added waits until you add it, and one from a node you removed or reported is refused.
 2. The patch is open or a draft, and targets the default branch.
-3. The merged revision is the patch's newest, by its author or by you.
+3. The merged revision is the patch's latest revision by its author or by you.
 4. The merge names that revision's head, and your identity may advance the default branch.
 5. The push is a fast-forward of your default branch.
-6. Code that needs a second node, such as your own revision merged from the node that pushed it, waits until another node of yours merges it too, or until a day has passed.
+6. The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate. A revision of your own merged from the node that pushed it always waits the same way.
 7. The push takes nothing with it that `rad carry` cannot vouch for. While a patch the push touches has a change of yours that no added, unpaused node chose, or one this computer cannot verify, the merge waits and `rad carry status` names the patch and the change.
 
 [SECURITY.md](SECURITY.md#the-merge-rule-in-full) gives each rule in full.
