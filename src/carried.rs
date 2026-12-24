@@ -807,8 +807,8 @@ mod tests {
         let tree = tree.write().expect("the tree");
         let public = PublicKey::from(key.verifying_key().to_bytes());
         let sig = radicle::crypto::Signature::from(key.sign(tree.as_bytes()).to_bytes());
-        let pem = ExtendedSignature::new(public, sig).to_pem().expect("pem");
-        let sig = pem.trim_end().replace('\n', "\n ");
+        let pem = crate::hold::signature_text(&ExtendedSignature::new(public, sig)).expect("pem");
+        let sig = pem.replace('\n', "\n ");
         let bytes = headers
             .replace("{tree}", &tree.to_string())
             .replace("{sig}", &sig);

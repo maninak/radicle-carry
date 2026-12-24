@@ -493,6 +493,13 @@ pub fn write_report(
     )
 }
 
+/// A signature as a commit's `gpgsig` holds it, with LF line ends on every platform, because
+/// `to_pem` ends its lines with CRLF on Windows and the same commit must have the same bytes.
+pub fn signature_text(signature: &ExtendedSignature) -> Result<String, Error> {
+    let pem = signature.to_pem().context("encoding the signature")?;
+    Ok(pem.trim_end().replace("\r\n", "\n"))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_signed(
     repo: &raw::Repository,
@@ -529,11 +536,9 @@ fn write_signed(
     let content = buffer
         .as_str()
         .map_err(|_| Error::msg("writing the report's commit", "not text"))?;
-    let pem = signature(tree_oid.as_bytes())?
-        .to_pem()
-        .context("encoding the report's signature")?;
+    let gpgsig = signature_text(&signature(tree_oid.as_bytes())?)?;
     let commit = repo
-        .commit_signed(content, pem.trim_end(), Some("gpgsig"))
+        .commit_signed(content, &gpgsig, Some("gpgsig"))
         .context("writing the report's signed commit")?;
     Ok(commit.into())
 }
@@ -872,13 +877,10 @@ mod tests {
         let buffer = repo
             .commit_create_buffer(&who, &who, "Change\n", &tree, &parents)
             .expect("a buffer");
-        let pem = signer(key)(tree_oid.as_bytes())
-            .expect("signed")
-            .to_pem()
-            .expect("pem");
+        let signature = signer(key)(tree_oid.as_bytes()).expect("signed");
         repo.commit_signed(
             buffer.as_str().expect("text"),
-            pem.trim_end(),
+            &signature_text(&signature).expect("pem"),
             Some("gpgsig"),
         )
         .expect("a commit")
@@ -1013,8 +1015,8 @@ mod tests {
         };
         let at = |node: &NodeId| format!("{PREFIX}{}", node.to_human());
         let gpgsig = |signed: &[u8]| {
-            let pem = signer(&key)(signed).expect("signed").to_pem().expect("pem");
-            format!("gpgsig {}\n\nChange\n", pem.trim_end().replace('\n', "\n "))
+            let pem = signature_text(&signer(&key)(signed).expect("signed")).expect("pem");
+            format!("gpgsig {}\n\nChange\n", pem.replace('\n', "\n "))
         };
         let empty = repo
             .treebuilder(None)
