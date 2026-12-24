@@ -22,7 +22,7 @@ rad carry                                                # what was pushed, what
 
 ## Install
 
-Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3. `rad carry` also passed its two-node test on a build of Radicle 1.11 from just before its release. Other Radicle releases are untested.
+Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3 or 1.11.0. Radicle 1.11.0 needs Git 2.47 and OpenSSH 9.5 or newer. Other Radicle releases are untested.
 
 <details>
 <summary><b>Debian, Ubuntu and derivatives</b></summary>
