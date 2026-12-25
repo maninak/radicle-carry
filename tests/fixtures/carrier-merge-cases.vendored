@@ -1,10 +1,10 @@
-grove-commit: 0064533a1e472239e48f813edbcdb27e9382689b
+grove-commit: b0d2fe442d1c5a6ea1305ee6b2ebbbd010a074c0
 grove-path: packages/core/test/fixtures/carrier-merge-cases.json
-sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
+sha256: c38004e696d47a4ea0ec5ab005132c228f3146d867ffeaaa34771a02c80857db
 
 {
   "version": 1,
-  "about": "The carrier merge rule (carrier merge spec, CM-3, with the stolen-carrier spec's SC-6), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, radicle-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, nodes are names, commits are names whose parents the commits map lists, missing lists commits not held locally. A stamp (merge.stamp, and a revision's stamp) is { \"nid\": <node> } for a stamp that verifies, \"newer\" for a stamp of a version above 1, and absent for none or one that fails. standing gives each node's standing at the judging node (live, held, not-added, forgotten, reported), a node it leaves out being not-added. Rule 7 reads mergeNodes (the nodes stamping the user's Merges of the merged revision, default none), isAuthorNew (the patch author is no delegate and has no merged patch in the repo, default false), a revision's isInUserHistory (its change is in the user's own namespace's history of the patch, default false) and secondNodeWaitOver (the executor held the Merge a day, default false). writerStamps (default false) says the writing node stamps its own changes, so an unstamped revision of the user's does not count and a Merge of one refuses as unstamped-revision. A case marked executorOnly needs a fact only an executor has (its seeding scope, its fetch before the push), so the phone's implementation skips it. expect.verdict is push, up-to-date (the branch already holds the commit, its tip included, so the merge counts with nothing to push and is never pushed again), wait or refuse, with the reason a wait or a refusal names (held-node for a Merge whose node is paused, held-revision for a merged revision whose node is paused). Every fact about the patch and the user is checked before any stamp, since none depends on how the merge was signed. Clauses are checked in this order, the first failing deciding: signer, status, target, allowed, Merge stamp, revision live, newer revision, the merged revision's node, head, commit present, base present, up-to-date, fast-forward, second node. A revision of the user's whose node is not live is skipped when finding the newest, and a revision by anyone else is judged without its stamp. Up-to-date is asked only of a user who has a branch, so for a user with none, a canonical head that already holds the commit gives push, which creates the branch.",
+  "about": "The carrier merge rule (carrier merge spec, CM-3, with the stolen-carrier spec's SC-6), one case list for every implementation. Grove runs it in packages/core/test/carrierMerge.test.ts, radicle-carry vendors a copy whose header names the Grove commit and this file's sha256. Names are symbolic: peers are aliases, nodes are names, commits are names whose parents the commits map lists, missing lists commits not held locally. A stamp (merge.stamp, and a revision's stamp) is { \"nid\": <node> } for a stamp that verifies, \"newer\" for a stamp of a version above 1, and absent for none or one that fails. standing gives each node's standing at the judging node (live, paused, not-added, forgotten, reported), a node it leaves out being not-added. Rule 7 reads mergeNodes (the nodes stamping the user's Merges of the merged revision, default none), isAuthorNew (the merged revision's author is no delegate and the executor has no record of pushing its code in the repo, default false), a revision's isInUserHistory (its change is in the user's own namespace's history of the patch, default false) and secondNodeWaitOver (the Merge waited a day for a second node by the executor's clock, default false). writerStamps (default false) says the writing node stamps its own changes, so an unstamped revision of the user's does not count and a Merge of one refuses as unstamped-revision. A case marked executorOnly needs a fact only an executor has (its seeding scope, its fetch before the push), so the phone's implementation skips it. expect.verdict is push, up-to-date (the branch already holds the commit, its tip included, so the merge counts with nothing to push and is never pushed again), wait or refuse, with the reason a wait or a refusal names (paused-node for a Merge whose node is paused, paused-revision for a merged revision whose node is paused). Every fact about the patch and the user is checked before any stamp, since none depends on how the merge was signed. Clauses are checked in this order, the first failing deciding: signer, status, target, allowed, Merge stamp, revision live, newer revision, the merged revision's node, head, commit present, base present, up-to-date, fast-forward, second node. A revision of the user's whose node is not live is skipped when finding the newest, and a revision by anyone else is judged without its stamp. Up-to-date is asked only of a user who has a branch, so for a user with none, a canonical head that already holds the commit gives push, which creates the branch.",
   "cases": [
     {
       "name": "the patch author's newest revision is pushed",
@@ -782,12 +782,12 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "held" },
+        "standing": { "phone": "paused" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
       },
-      "expect": { "verdict": "wait", "reason": "held-node" }
+      "expect": { "verdict": "wait", "reason": "paused-node" }
     },
     {
       "name": "a Merge from a forgotten node refuses",
@@ -909,7 +909,7 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "held" },
+        "standing": { "phone": "paused" },
         "allowed": [],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"] }
@@ -957,7 +957,7 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "live", "stolen": "held" },
+        "standing": { "phone": "live", "stolen": "paused" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
@@ -1102,12 +1102,12 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "live", "stolen": "held" },
+        "standing": { "phone": "live", "stolen": "paused" },
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
       },
-      "expect": { "verdict": "wait", "reason": "held-revision" }
+      "expect": { "verdict": "wait", "reason": "paused-revision" }
     },
     {
       "name": "a merge of the user's revision from a node not added waits",
@@ -1378,7 +1378,7 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
       "expect": { "verdict": "push" }
     },
     {
-      "name": "a merge from a held node waits though the day is over",
+      "name": "a merge from a paused node waits though the day is over",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -1394,13 +1394,13 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "held" },
+        "standing": { "phone": "paused" },
         "secondNodeWaitOver": true,
         "allowed": ["maninak"],
         "branchTip": "m0",
         "commits": { "m0": [], "a1": ["m0"], "k2": ["a1"] }
       },
-      "expect": { "verdict": "wait", "reason": "held-node" }
+      "expect": { "verdict": "wait", "reason": "paused-node" }
     },
     {
       "name": "a merge from a reported node refuses though the day is over",
@@ -1428,7 +1428,7 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
       "expect": { "verdict": "refuse", "reason": "reported-carrier" }
     },
     {
-      "name": "a second Merge from a held node does not count",
+      "name": "a second Merge from a paused node does not count",
       "facts": {
         "status": "open",
         "isDefaultTarget": true,
@@ -1444,7 +1444,7 @@ sha256: d782ca2ef2e87163f837e91ea268d62592c3fe95a1d2ee0beb8acfba8bd19e48
           "signer": "maninak",
           "stamp": { "nid": "phone" }
         },
-        "standing": { "phone": "live", "laptop": "held" },
+        "standing": { "phone": "live", "laptop": "paused" },
         "mergeNodes": ["phone", "laptop"],
         "allowed": ["maninak"],
         "branchTip": "m0",

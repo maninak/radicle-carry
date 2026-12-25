@@ -489,8 +489,8 @@ impl Wait {
             Wait::NoBase => "no-base",
             Wait::NewerStamp => "newer-stamp",
             Wait::NotAdded => "not-added",
-            Wait::HeldNode => "held-node",
-            Wait::HeldRevision => "held-revision",
+            Wait::HeldNode => "paused-node",
+            Wait::HeldRevision => "paused-revision",
             Wait::NotAddedRevision => "not-added-revision",
             Wait::SecondNode => "second-node",
             Wait::ScopeFollowed => "scope-followed",
@@ -694,7 +694,7 @@ mod case_list {
                 .map(|(nid, standing)| {
                     let standing = match standing.as_str() {
                         "live" => Standing::Live,
-                        "held" => Standing::Held,
+                        "paused" => Standing::Held,
                         "not-added" => Standing::NotAdded,
                         "forgotten" => Standing::Forgotten,
                         "reported" => Standing::Reported,
