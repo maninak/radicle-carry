@@ -111,6 +111,17 @@ check_isolation() {
 }
 
 storage() { echo "$ROOT/$1/storage/${RID#rad:}"; }
+# Copies a running node's repository into a directory. Its git deletes files of its own as a fetch
+# ends, and cp fails on one that goes meanwhile
+copy_live() {
+    for _ in 1 2 3 4 5; do
+        cp -a "$(storage "$1")" "$2" && return
+        rm -rf "${2:?}/${RID#rad:}"
+        sleep 1
+    done
+    fail "could not copy the repository of $1"
+    exit 1
+}
 ref_of() { git --git-dir "$(storage "$1")" rev-parse --verify --quiet "$2" 2>/dev/null; }
 patch_ref() { echo "refs/namespaces/$1/refs/cobs/xyz.radicle.patch/$2"; }
 laptop_main() { ref_of laptop "refs/namespaces/${NID[laptop]}/refs/heads/master"; }
@@ -201,7 +212,7 @@ open_patch() {
 carry_merge() {
     local label=$1 by=${2:-phone} scratch="$ROOT/sim/$1"
     mkdir -p "$scratch"
-    cp -a "$(storage "$by")" "$scratch/"
+    copy_live "$by" "$scratch/"
     TIP=$(CARRY_SIM_STAMP_HOME="$ROOT/$by" as laptop "$SIM" sign "$RID" "$PATCH" "$PATCH" "$COMMIT" "$scratch")
     as "$by" "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 }
@@ -215,7 +226,7 @@ issue_ref() { echo "refs/namespaces/$1/refs/cobs/xyz.radicle.issue/$2"; }
 carry_issue() {
     local label=$1 by=${2:-phone} scratch="$ROOT/sim/issue-$1"
     mkdir -p "$scratch"
-    cp -a "$(storage "$by")" "$scratch/"
+    copy_live "$by" "$scratch/"
     ISSUE=$(CARRY_SIM_STAMP_HOME="$ROOT/$by" as laptop "$SIM" issue "$RID" "issue $label" "$scratch")
     as "$by" "$SIM" publish-issue "$RID" "$ISSUE" "$ISSUE" "$scratch"
 }
@@ -400,7 +411,7 @@ echo r3 >"$ROOT/work/alice/r"
 git -C "$ROOT/work/alice" commit --quiet -am "patch r, a newer revision"
 scratch="$ROOT/sim/r-revise"
 mkdir -p "$scratch"
-cp -a "$(storage tablet)" "$scratch/"
+copy_live tablet "$scratch/"
 git --git-dir "$scratch/${RID#rad:}" fetch --quiet "$ROOT/work/alice" \
     "HEAD:refs/namespaces/${NID[alice]}/refs/heads/r-newer"
 newer=$(as alice "$SIM" revise "$RID" "$PATCH" "$main_r" \
@@ -533,7 +544,7 @@ wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$PATCH")" "$TIP" \
     || { fail "E0: the phone never got the tablet's merge"; exit 1; }
 scratch="$ROOT/sim/f-comment"
 mkdir -p "$scratch"
-cp -a "$(storage phone)" "$scratch/"
+copy_live phone "$scratch/"
 TIP=$(CARRY_SIM_STAMP_HOME="$ROOT/phone" as phone "$SIM" comment "$RID" "$PATCH" "$PATCH" "$scratch")
 as phone "$SIM" publish "$RID" "$PATCH" "$TIP" "$scratch"
 wait_for 60 has_ref laptop "$(patch_ref "${NID[phone]}" "$PATCH")" "$TIP" \
@@ -577,7 +588,7 @@ wait_for 30 laptop_has_merge || { fail "H: the laptop never got the phone's merg
 main_h=$(laptop_main)
 scratch="$ROOT/sim/h-hold"
 mkdir -p "$scratch"
-cp -a "$(storage tablet)" "$scratch/"
+copy_live tablet "$scratch/"
 # The tablet is a node of the user's, so it signs the request with the test identity's private key
 hold=$(as laptop "$SIM" hold "$RID" "${NID[tablet]}" "${NID[phone]}" "$scratch")
 as tablet "$SIM" publish-hold "$RID" "${NID[phone]}" "$hold" "$scratch"
@@ -653,14 +664,14 @@ wait_for 30 has_any_ref tablet "$(patch_ref "${NID[alice]}" "$Q_PATCH")" \
     || { fail "R: the tablet never got patch q"; exit 1; }
 scratch="$ROOT/sim/q-comment"
 mkdir -p "$scratch"
-cp -a "$(storage tablet)" "$scratch/"
+copy_live tablet "$scratch/"
 Q_COMMENT=$(CARRY_SIM_STAMP_HOME="$ROOT/tablet" as laptop "$SIM" comment "$RID" "$Q_PATCH" "$Q_PATCH" "$scratch")
 as tablet "$SIM" publish "$RID" "$Q_PATCH" "$Q_COMMENT" "$scratch"
 wait_for 60 has_ref phone "$(patch_ref "${NID[tablet]}" "$Q_PATCH")" "$Q_COMMENT" \
     || { fail "R: the phone never got the tablet's comment on q"; exit 1; }
 scratch="$ROOT/sim/q-redact"
 mkdir -p "$scratch"
-cp -a "$(storage phone)" "$scratch/"
+copy_live phone "$scratch/"
 Q_REDACT=$(CARRY_SIM_STAMP_HOME="$ROOT/phone" as laptop "$SIM" redact "$RID" "$Q_PATCH" "$Q_PATCH" "$Q_COMMENT" "$scratch")
 as phone "$SIM" publish "$RID" "$Q_PATCH" "$Q_REDACT" "$scratch"
 wait_for 60 has_ref laptop "$(patch_ref "${NID[phone]}" "$Q_PATCH")" "$Q_REDACT" \
@@ -760,6 +771,13 @@ stop_carry
 # While the seed turns S's repo away, rad carry copies nothing anywhere, so nothing would be due here
 as seed rad unblock "$DROPPED" >/dev/null || fail "V: rad unblock failed"
 sigrefs_of() { ref_of "$1" "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs"; }
+# Whether the seed has what the laptop signed last. A `rad` command run the moment the node is up
+# can go by without announcing, so this asks again
+seed_took() {
+    [ "$(sigrefs_of seed)" = "$1" ] && return
+    as laptop rad sync --announce "$RID" --timeout 10sec >/dev/null 2>&1
+    return 1
+}
 # Signed before the lost work, as a seed's later fetch would replace what it announces of that
 carry_issue v tablet
 wait_for 60 has_ref laptop "$(issue_ref "${NID[tablet]}" "$ISSUE")" "$ISSUE" \
@@ -772,7 +790,7 @@ as laptop rad issue open --repo "$RID" --title "after the backup" --description 
 V_NEW=$(sigrefs_of laptop)
 # After a restart heartwood can refuse the laptop until the old session times out, and the laptop
 # dials again ever later, over 2 minutes in all, so the first wait after each is long
-wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$V_NEW" \
+wait_for 240 seed_took "$V_NEW" \
     || { fail "V: the seed never got the work the backup lacks"; exit 1; }
 # heartwood signed S's repo again at this start, as it was signed once with no parent, and will do
 # so in the backup too. A seed that took the backup's would refuse this home's in W
@@ -850,7 +868,7 @@ as laptop rad issue open --repo "$DROPPED" --title "after the backup" --descript
 MAIN=$RID
 RID=$DROPPED
 W_NEW=$(sigrefs_of laptop)
-wait_for 240 has_ref seed "refs/namespaces/${NID[laptop]}/refs/rad/sigrefs" "$W_NEW" \
+wait_for 240 seed_took "$W_NEW" \
     || { fail "W: the seed never got the work the backup lacks"; exit 1; }
 stop_node laptop
 stop_node seed
@@ -955,7 +973,7 @@ has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
 # a copy of the observer's home, whose node is off, and reaches the seed's storage by a plain git
 # fetch, so no node announces it. The fetch the copy waits for is what brings it
 mkdir -p "$ROOT/sim/x-hold" "$ROOT/observer-offline"
-cp -a "$(storage tablet)" "$ROOT/sim/x-hold/"
+copy_live tablet "$ROOT/sim/x-hold/"
 cp -a "$ROOT/observer/." "$ROOT/observer-offline/"
 rm -f "$ROOT/observer-offline/node/control.sock"
 hold=$(as laptop "$SIM" hold "$RID" "${NID[observer]}" "${NID[tablet]}" "$ROOT/sim/x-hold")
