@@ -249,7 +249,7 @@ lint-deb-at dir:
         --suppress-tags shared-library-lacks-prerequisites \
         {{quote(dir)}}/*.deb
 
-# The same layout the `binaries` job archives, so a local tarball and a release one agree.
+# The same layout the `binaries` job archives, so a local tarball and a release one agree, except on Windows.
 
 # Build the release tarball for one target, as CI does
 dist target=`rustc -vV | sed -n 's|host: ||p'`: generated

@@ -2,13 +2,14 @@
 
 What ships, how it is built, and what is not wired up yet.
 
-CI builds the `.deb`, the tarballs and the Nix flake on every push to master, and a version tag publishes the `.deb` and the tarballs.
+CI builds the `.deb`, the tarballs, the Windows `.zip` and the Nix flake on every push to master, and a version tag publishes the `.deb`, the tarballs and the `.zip`.
 
 | Channel | State | Built by |
 |---|---|---|
 | `.deb` (amd64, arm64) | Released on every version tag | `just deb` locally, the `packages` job on every push to master and on a tag |
 | Signed apt repository | Published on every version tag. Shared with radicle-backup | `packaging/apt/publish.sh`, run by the `apt` job |
-| Tarballs (linux musl and macOS on x86_64 and aarch64, Windows and FreeBSD on x86_64) | Released on every version tag | the `binaries` job |
+| Tarballs (linux musl and macOS on x86_64 and aarch64, FreeBSD on x86_64) | Released on every version tag | the `binaries` job |
+| Windows `.zip` (x86_64) | Released on every version tag | the `binaries` job |
 | Signed `sha256sums.txt` | Signed on every version tag | `packaging/release/sign.sh`, run by the `release` job |
 | Nix flake | Built twice and its NixOS module VM-tested in CI | `nix build`, checked twice by the `nix` job |
 | crates.io | Published on every version tag | the `crate` job |
@@ -16,7 +17,7 @@ CI builds the `.deb`, the tarballs and the Nix flake on every push to master, an
 | Homebrew | Template only, needs a tap repository | `packaging/homebrew/render.sh` |
 | AUR | Template only, needs an AUR account and repository | `packaging/aur/render.sh` |
 
-`rad carry service install` writes a systemd user unit and refuses elsewhere. On macOS and FreeBSD `rad carry run` goes under your own service manager, and on Windows you start it in a terminal. The man page and the bash, zsh and fish completions (for `rad-carry`, the binary `rad carry` runs, since `rad carry <TAB>` is rad's own completion) come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs (in a `generated/` folder), the Homebrew and AUR templates and `just install-local` install or ship them.
+`rad carry service install` writes a systemd user unit and refuses elsewhere. On macOS and FreeBSD `rad carry run` goes under your own service manager, and on Windows you start it in a terminal. The man page and the bash, zsh and fish completions (for `rad-carry`, the binary `rad carry` runs, since `rad carry <TAB>` is rad's own completion) come from the hidden `man` and `completions` subcommands, which `just generated` runs. The `deb`, `rpm` and Nix builds, the tarballs and the Windows `.zip` (in a `generated/` folder), the Homebrew and AUR templates and `just install-local` install or ship them.
 
 ## The generated files
 

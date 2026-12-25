@@ -125,8 +125,14 @@ jobs:
           cp docs/nixos.md docs/after-a-restore.md docs/formats.md docs/push-before-login.md docs/how-it-works.svg docs/recursive-OFL.txt docs/example-status.svg docs/example-status.txt docs/example-log.svg docs/example-log.txt "dist/$name/docs/"
           cp -R packaging/generated "dist/$name/generated"
           rm "dist/$name/generated/changelog.Debian"
-          tar -czf "dist/$name.tar.gz" -C dist "$name"
-          artifact="$name.tar.gz"
+          # Windows gets a .zip, because a .tar.gz there needs a tool the machine may not have
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd dist && 7z a -bso0 "$name.zip" "$name" > /dev/null)
+            artifact="$name.zip"
+          else
+            tar -czf "dist/$name.tar.gz" -C dist "$name"
+            artifact="$name.tar.gz"
+          fi
           rm -rf "dist/$name"
           cd dist && sha256sum "$artifact" > "$artifact.sha256" 2>/dev/null \
             || shasum -a 256 "$artifact" > "$artifact.sha256"

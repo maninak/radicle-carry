@@ -24,8 +24,6 @@ rad carry                                                # what was pushed, what
 
 Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3 or 1.11.0. Radicle 1.11.0 needs Git 2.47 and OpenSSH 9.5 or newer. Other Radicle releases are untested.
 
-On Windows with the Radicle CLI in WSL, install `rad carry` in WSL too, as on Linux. Without WSL, see Prebuilt binary below.
-
 <details>
 <summary><b>Debian, Ubuntu and derivatives</b></summary>
 
@@ -75,7 +73,28 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. On Windows without WSL, build Radicle 1.11.0 from source first, because it has no Windows release yet, only test installers from its CI. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. The Windows build passes the unit tests on Windows, but has not run beside a Radicle node there yet. Each tarball also has the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
+For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. Each tarball also has the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+Install it on the side where your Radicle CLI is, because it runs beside the Radicle CLI's node.
+
+**In WSL**, install it as on Linux.
+
+**On Windows itself**, build Radicle 1.11.0 from source first, because it has no Windows release yet, only test installers from its CI. Then run this in PowerShell. It puts `rad-carry.exe` beside your `rad.exe`:
+
+```powershell
+Invoke-WebRequest https://github.com/maninak/radicle-carry/releases/latest/download/rad-carry-x86_64-pc-windows-msvc.zip -UseBasicParsing -OutFile rad-carry-x86_64-pc-windows-msvc.zip
+Expand-Archive rad-carry-x86_64-pc-windows-msvc.zip . -Force
+Copy-Item rad-carry-x86_64-pc-windows-msvc\rad-carry.exe (Split-Path (Get-Command rad).Source)
+```
+
+- `rad carry service install` needs systemd, so start it with `rad carry run` in a terminal and leave it open. Stop it before you update.
+- The Windows build passes the unit tests on Windows, but has not run beside a Radicle node there yet.
+- To check the download, do this before the `Copy-Item` line: put `sha256sums.txt` and `sha256sums.txt.sig` from the [release page](https://github.com/maninak/radicle-carry/releases/latest) in the same folder as the `.zip`, then run `verify.sh` in Git Bash, as under Prebuilt binary.
 
 </details>
 
@@ -181,7 +200,7 @@ An issue or patch whose history has diverged, as when you changed it on a carrie
 
 ## Running in the background
 
-`rad carry` pushes and copies only while the Radicle CLI's node runs. `rad carry service install` needs systemd. In WSL, keep a terminal open, because WSL can stop once you close the last one, and `rad carry` stops with it, even as a service. Without systemd there, use `rad carry run`. On Windows without WSL, start `rad carry run` in a terminal and leave it open, and keep your Radicle home in your user folder, so other accounts cannot read what `rad carry` stores there. Anywhere else, run it from your own service manager.
+`rad carry` pushes and copies only while the Radicle CLI's node runs. `rad carry service install` needs systemd. In WSL, keep a terminal open, because WSL can stop once you close the last one, and `rad carry` stops with it, even as a service. Without systemd there, use `rad carry run`. On Windows without WSL, keep your Radicle home in your user folder, so other accounts cannot read what `rad carry` stores there. Anywhere else, run it from your own service manager.
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running. Run it again after you enable or disable that unit, and after you start it if it was stopped when you installed.
 

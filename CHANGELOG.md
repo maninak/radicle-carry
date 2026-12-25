@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- On Windows, the download is now a `.zip`, which PowerShell unpacks with `Expand-Archive`. It was a `.tar.gz`.
+
 ## [0.3.2] - 2026-12-25
 
 ### Added
