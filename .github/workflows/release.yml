@@ -38,6 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     # The dependency sweep below spaces its requests a second apart over ~270 crates
     timeout-minutes: 25
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -85,6 +88,23 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Only CI runs the suite on Windows and macOS and the integration suite, and crates.io
+      # cannot take a publish back. Every other job waits for this one.
+      - name: Tests passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.conclusion == "success") | .name')
+          # One integration job per Radicle release, read from ci.yml as `ci/pins.sh` reads it
+          integration=$(sed -n 's/^ *- radicle: \([0-9.]*\)$/integration (Radicle \1)/p' .github/workflows/ci.yml)
+          [ -n "$integration" ] || { echo "::error::ci.yml names no Radicle release"; exit 1; }
+          printf 'test (%s-latest)\n' ubuntu macos windows | cat - <(echo "$integration") |
+            while IFS= read -r job; do
+              printf '%s\n' "$passed" | grep -qxF "$job" \
+                || { echo "::error::$job has not passed on this commit. Once it has, run this job again"; exit 1; }
+            done
 
       # Every version in the lockfile, because a release ships the whole tree and a tag has no
       # "before" to diff against. A failure blocks the release. Dispatch with

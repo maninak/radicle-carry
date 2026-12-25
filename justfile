@@ -284,8 +284,7 @@ clean:
 
 # Pushing the tag starts the publish, and crates.io cannot take one back, so this stops
 # before the push. With `push.followTags` on, a push of master carries the tag too unless it has
-# `--no-follow-tags`, so that push is the publish. Push master and check it before this recipe, as
-# CONTRIBUTING.md says.
+# `--no-follow-tags`, so that push is the publish.
 
 # Bump the version, stamp the changelog and tag the release locally
 release version:
@@ -345,8 +344,10 @@ release version:
     git tag -a "v$v" -m "v$v"
     echo
     echo "v$v is committed and tagged, and neither has left this machine. Read it with"
-    echo "'git show v$v'. Push the tag only if CI was green on the master you pushed before this,"
-    echo "and https://github.com/maninak/radicle-carry/blob/master/docs/after-a-restore.md opens."
-    echo "If you pushed none, run 'git push --no-follow-tags github master' now and check both."
+    echo "'git show v$v', then push master alone, whatever push.followTags says:"
+    echo "    git push --no-follow-tags github master"
+    echo "Wait until CI is green on that commit, and check that"
+    echo "https://github.com/maninak/radicle-carry/blob/master/docs/after-a-restore.md opens."
+    echo "Push nothing else until CI finishes. If it fails, see Releasing in CONTRIBUTING.md."
     echo "'git push github v$v' then publishes it: crates.io, apt and the GitHub release."
-    echo "Once that workflow is green, push master to github and to rad, for the release commit."
+    echo "Once that workflow is green, push master to rad."
