@@ -275,6 +275,29 @@ start_carry
 # It holds every push until the user does what status says, and then A's merge must go out
 wait_for 60 status_has "run \`rad unseed $PRIVATE\`" \
     || fail "private: status does not name the repo and the command: $(as laptop "$CARRY" status)"
+
+# A's merge arrives while the scope and that repo both hold every push. Its author's day must not
+# start behind them, as it could then be over with nobody shown that it ran
+open_patch u
+U_PATCH=$PATCH
+open_patch a "$COMMIT"
+wait_for 60 has_any_ref laptop "$(patch_ref "${NID[alice]}" "$PATCH")" \
+    || fail "A: the laptop never got patch a"
+as laptop rad seed "$RID" --scope followed >/dev/null
+carry_merge a
+# The service judged the merge, as status judges storage itself before that
+no_day_runs() { jq -e '(.merges | length > 0) and .waitingSince == {}' "$ROOT/laptop/carry/status.json" >/dev/null; }
+wait_for 60 status_has "rad seed $RID --scope all" \
+    || fail "A: status does not name the scope first: $(as laptop "$CARRY" status)"
+wait_for 60 jq -e '.merges | length > 0' "$ROOT/laptop/carry/status.json" >/dev/null
+no_day_runs || fail "A: the day started while the scope held the merge"
+as laptop rad seed "$RID" --scope all >/dev/null
+# Judged again on its backoff, 30 s and then 60 s
+wait_for 120 status_has "Not pushed until rad carry has read the stop requests" \
+    || fail "A: status does not name the unread repository: $(as laptop "$CARRY" status)"
+no_day_runs || fail "A: the day started before every stop request was read"
+say "A: the day waits for the scope and for the stop requests"
+
 as laptop rad unseed "$PRIVATE" >/dev/null || fail "private: rad unseed failed"
 wait_for 180 log_has "Read the stop requests in every repository, so pushes can go ahead" \
     || { fail "private: pushes still wait after rad unseed"; exit 1; }
@@ -282,11 +305,7 @@ say "private: status named the repo no other node has, and rad unseed ended the 
 
 # --- A: a carried merge is pushed ------------------------------------------
 
-# An unrelated open patch whose head the push brings into main, which the push marks merged
-open_patch u
-U_PATCH=$PATCH
-open_patch a "$COMMIT"
-carry_merge a
+# U is an unrelated open patch whose head the push brings into main, which the push marks merged
 wait_for 60 status_has "no record of pushing this author's code" \
     || fail "A: alice's first code does not wait: $(as laptop "$CARRY" status)"
 [ "$(laptop_main)" = "$COMMIT" ] && fail "A: alice's first code was pushed with no second node and no day"

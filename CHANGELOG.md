@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate.
-- That day starts once nothing else holds the merge back, and starts again if the merge is refused meanwhile.
+- That day starts once nothing else on this computer holds the merge back, and starts again if the merge is refused meanwhile.
 
 ### Fixed
 

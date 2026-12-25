@@ -20,6 +20,10 @@ pub enum Level {
 /// whether the service still runs.
 pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Rule 7's day: a merge that needs a second node is pushed once it has waited for one this
+/// long, by this node's own clock.
+pub const DAY: u64 = 86_400;
+
 /// Seconds since the epoch.
 pub fn now() -> u64 {
     SystemTime::now()
@@ -203,11 +207,8 @@ pub struct Status {
     pub problems: Vec<Problem>,
     #[serde(default)]
     pub merges: Vec<MergeStatus>,
-    /// When each merge began to wait for a second node, in seconds since the epoch by this
-    /// node's own clock, by `<RID>/<patch>/<revision>/<commit>/<node>`. Rule 7's day starts
-    /// here.
-    #[serde(default)]
-    pub waiting_since: std::collections::BTreeMap<String, u64>,
+    #[serde(flatten)]
+    pub waits: Waits,
     /// The authors whose code this node pushed after rule 7 held it, by
     /// `<RID>/<your NID>/<author's NID>`, whose next merges rule 7 lets through. Lost with the
     /// file, and each then waits once more.
@@ -225,6 +226,79 @@ pub struct Status {
     /// Why the sweep cannot read yet, while the node answers but its events cannot be followed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+}
+
+/// When each merge began to wait for a second node, in seconds since the epoch by this node's
+/// own clock, by `<RID>/<patch>/<revision>/<commit>/<node>`. Rule 7's day starts here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waits {
+    #[serde(default)]
+    pub waiting_since: BTreeMap<String, u64>,
+    /// When each began again, while the clock reads earlier than every start it has. The
+    /// earlier ones stay, and the newest the clock is past counts, as a clock that was only
+    /// behind for a while would otherwise end the day early.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub waiting_again_since: BTreeMap<String, Vec<u64>>,
+}
+
+impl Waits {
+    /// The newest start of the merge `key` names that the clock is past.
+    fn in_force(&self, key: &str, now: u64) -> Option<u64> {
+        let again = self.waiting_again_since.get(key).into_iter().flatten();
+        newest_past(again.chain(self.waiting_since.get(key)), now)
+    }
+
+    /// When the merge `key` names began to wait. One with no record starts now, so a lost or
+    /// unreadable status file makes a merge wait again and never lets one through. So does one
+    /// with only times to come, or a clock set back could hold it for years.
+    pub fn began(&self, key: &str, now: u64) -> u64 {
+        self.in_force(key, now).unwrap_or(now)
+    }
+
+    /// Whether the day of the merge `key` names is over. A day with no record never is, however
+    /// long the try that asks has taken.
+    pub fn is_over(&self, key: &str, now: u64) -> bool {
+        self.in_force(key, now)
+            .is_some_and(|since| now >= since.saturating_add(DAY))
+    }
+
+    pub fn has_begun(&self, key: &str) -> bool {
+        self.waiting_since.contains_key(key)
+    }
+
+    /// Records that the merge `key` names waits at `now`.
+    pub fn keep(&mut self, key: &str, now: u64) {
+        if !self.has_begun(key) {
+            self.waiting_since.insert(key.to_owned(), now);
+        } else if self.in_force(key, now).is_none() {
+            let again = self.waiting_again_since.entry(key.to_owned());
+            again.or_default().push(now);
+        }
+    }
+
+    pub fn end(&mut self, key: &str) {
+        self.waiting_since.remove(key);
+        self.waiting_again_since.remove(key);
+    }
+
+    /// Drops every merge `is_kept` says no to, and every start older than the one in force, so
+    /// the next time the clock is behind the day begins again.
+    pub fn retain(&mut self, now: u64, is_kept: impl Fn(&str) -> bool) {
+        self.waiting_since.retain(|key, _| is_kept(key));
+        self.waiting_again_since.retain(|key, starts| {
+            let Some(first) = self.waiting_since.get(key) else {
+                return false;
+            };
+            let in_force = newest_past(starts.iter().chain([first]), now);
+            starts.retain(|since| Some(*since) >= in_force);
+            !starts.is_empty()
+        });
+    }
+}
+
+fn newest_past<'a>(starts: impl Iterator<Item = &'a u64>, now: u64) -> Option<u64> {
+    starts.copied().filter(|since| *since <= now).max()
 }
 
 /// Where the start sweep stands.
@@ -380,6 +454,48 @@ pub fn write_cleared(dir: &Path, cleared: &[Problem]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clock that is only behind for a while must not end a day early, nor make it start over.
+    #[test]
+    fn a_wait_counts_from_its_first_start_again_once_the_clock_is_past_it() {
+        let first = 100 * DAY;
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let mut kept = Waits::default();
+        // Written and read each time, as a restart may come between any two
+        let mut judged = |now: u64| {
+            kept.retain(now, |_| true);
+            kept.keep("merge", now);
+            let status = Status {
+                waits: kept.clone(),
+                ..Status::default()
+            };
+            write_status(dir.path(), &status);
+            kept = read_status(dir.path()).expect("read").waits;
+            kept.began("merge", now)
+        };
+        assert_eq!(judged(first), first);
+        assert_eq!(judged(DAY), DAY);
+        assert_eq!(judged(DAY + 60), DAY);
+        assert_eq!(judged(DAY - 60), DAY - 60, "set back once more");
+        assert_eq!(judged(first + 60), first);
+        assert_eq!(judged(5 * DAY), 5 * DAY, "behind for the second time");
+        assert_eq!(judged(first + 120), first);
+    }
+
+    /// A clock that was years ahead leaves a start years ahead, and the day then runs from when
+    /// the clock was set right.
+    #[test]
+    fn a_first_start_far_ahead_holds_a_merge_for_a_day_and_no_longer() {
+        let mut waits = Waits::default();
+        waits.keep("merge", 9_000);
+        waits.keep("merge", 100);
+        assert_eq!(waits.began("merge", 500), 100);
+        waits.keep("merge", 10);
+        waits.retain(500, |_| true);
+        assert_eq!(waits.began("merge", 500), 100, "behind for a while");
+        waits.end("merge");
+        assert_eq!(waits, Waits::default());
+    }
 
     /// A looser match would hide a later alarm, the only notice of what a push published.
     #[test]
