@@ -36,7 +36,7 @@ pub struct Carried {
     /// Why a stamp the change carries does not count, for the log.
     pub bad_stamp: Option<String>,
     /// Whether `add` set this change aside when it lifted its node's pause, so it is never
-    /// pushed. Merging again writes a new change, which is judged as usual.
+    /// pushed. Only a Merge from another node pushes that revision.
     pub is_set_aside: bool,
 }
 
@@ -286,6 +286,9 @@ pub struct About {
     pub branch: String,
     /// Reads that fell back to the stricter answer, for the log.
     pub notes: Vec<String>,
+    /// Whether the user's own ref holds the Merge, as once the push of a later Merge on the
+    /// patch published both. It then keeps no later change of the patch out.
+    pub is_merge_published: bool,
 }
 
 /// What the executor knows of a Merge beyond storage.
@@ -411,6 +414,7 @@ pub fn facts(
             .position(|(id, _)| id == carried.revision)
             .map(|index| index + 1),
         notes,
+        is_merge_published: user_history.contains(&carried.entry),
     };
     let facts = rule::Facts {
         status,

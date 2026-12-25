@@ -1739,7 +1739,7 @@ impl Service {
                         held.push(copy::Held {
                             subject,
                             why: format!(
-                                "it has a merge of yours that rad carry will not push, so nothing later on this patch will be copied. See {}",
+                                "it has a merge of yours that rad carry will not push, so nothing later on this patch will be copied until a later merge of it is pushed. See {}",
                                 copy::HOLDS
                             ),
                         });
@@ -1922,7 +1922,7 @@ impl Service {
             Err(err) => return Some(Outcome::error(Some(&name), &err, Retry::Backoff)),
         };
         let name = self::name(&about, self.unit, rid, &who);
-        let wait_about = WaitAbout::of(&facts, waiting_since);
+        let wait_about = WaitAbout::of(&facts, &about, waiting_since);
         let verdict = verdict(&self.profile, rid, |objects| {
             rule::judge_carried(scope, fetch, facts, objects)
         });
@@ -2048,7 +2048,7 @@ impl Service {
             }
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         };
-        let wait_about = WaitAbout::of(&facts, waiting_since);
+        let wait_about = WaitAbout::of(&facts, &about, waiting_since);
         match verdict(&self.profile, rid, |objects| rule::judge(&facts, objects)) {
             Ok(Verdict::Push) => {}
             Ok(Verdict::Wait(wait)) => {
@@ -3282,7 +3282,7 @@ fn judge_local(
         );
     }
     let name = name(&about, unit, rid, who);
-    let wait_about = WaitAbout::of(&facts, waiting_since);
+    let wait_about = WaitAbout::of(&facts, &about, waiting_since);
     // One the delegates made moot since reads as merged and holds up no copy
     let is_merged = matches!(
         facts.status,
@@ -3541,7 +3541,7 @@ impl Outcome {
     }
 
     /// `add` set the Merge aside when it took its node back from a pause or a removal, so only
-    /// merging again pushes.
+    /// merging again from another node pushes.
     fn set_aside(name: &Name, about: &WaitAbout) -> Self {
         let node = about.node_text();
         let detail = format!(
@@ -3746,6 +3746,7 @@ struct WaitAbout {
     due: u64,
     /// Whether rule 7 holds the code for its author, whose code this node has yet to push.
     is_author_new: bool,
+    is_merge_published: bool,
 }
 
 impl WaitAbout {
@@ -3755,11 +3756,13 @@ impl WaitAbout {
             revision_node: None,
             due: waiting_since.saturating_add(DAY),
             is_author_new: false,
+            is_merge_published: false,
         }
     }
 
     fn of(
         facts: &rule::Facts<radicle::crypto::PublicKey, Oid, NodeId>,
+        about: &carried::About,
         waiting_since: u64,
     ) -> Self {
         let node = |stamp: &Option<rule::Stamp<NodeId>>| match stamp {
@@ -3775,6 +3778,7 @@ impl WaitAbout {
                 .and_then(|revision| node(&revision.stamp)),
             due: waiting_since.saturating_add(DAY),
             is_author_new: facts.is_author_new,
+            is_merge_published: about.is_merge_published,
         }
     }
 
@@ -4038,7 +4042,12 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
         Refusal::Archived => "the patch is archived".to_owned(),
         Refusal::Merged => "the patch is already merged".to_owned(),
         Refusal::MergedElsewhere => format!(
-            "the patch is already merged, and the {branch} branch doesn't have this commit. Later changes to the patch from that node won't be copied"
+            "the patch is already merged, and the {branch} branch doesn't have this commit{}",
+            if about.is_merge_published {
+                ""
+            } else {
+                ". Later changes to the patch from that node won't be copied"
+            }
         ),
         Refusal::MergedUnverified => format!(
             "the patch is marked as merged, but fewer delegates than the threshold merged the same revision at its head, and the {branch} branch doesn't have the commit this merge names. Check the patch. Merging it with the Radicle CLI on this computer would push it, and may publish every revision on it as yours"
@@ -4659,6 +4668,7 @@ mod tests {
                 canonical_error: None,
                 branch: "main".to_owned(),
                 notes: Vec::new(),
+                is_merge_published: false,
             };
             name(&about, Unit::AtLogin, rid, &who)
         };
