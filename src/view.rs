@@ -999,7 +999,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
                     .map(move |line| format!("{name}: {}", state::printable(line)))
             })
             .collect();
-        notes.push("Don't merge these at this computer unless you know them.".to_owned());
+        notes.push("Don't merge these at this computer unless you recognize them.".to_owned());
         blocks.push(Block {
             mark: Mark::Warn,
             text: "Signed by reported nodes and not merged:".to_owned(),

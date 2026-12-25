@@ -782,7 +782,8 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     }
     let was_removed = config.removed.contains(&nid);
     // A lift or a return sets aside every Merge the node stamped until now, because the user
-    // does not know what it signed while it was paused or removed. Merging again pushes.
+    // does not know what it signed while it was paused or removed. Only merging again
+    // from another node pushes.
     let set_aside = if held.is_some() || was_removed {
         fetch_every_repo(&profile, &name)?;
         stamped_merges(&profile, &nid)?
@@ -1550,7 +1551,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             }
             println!(
                 "  {}",
-                style.dim("Don't merge these at this computer unless you know them.")
+                style.dim("Don't merge these at this computer unless you recognize them.")
             );
         }
         let changed = signed_as_you(profile, &nid);
