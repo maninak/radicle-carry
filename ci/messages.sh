@@ -110,7 +110,7 @@ if [ -f CLAUDE.md ] && ! printf '%s\n' "$files" | grep -qxF CLAUDE.md; then
 	files="$files
 CLAUDE.md"
 fi
-# Split on newlines alone, as a path may hold a space
+# Split on newlines alone, as a path may contain a space
 old_ifs=$IFS
 IFS='
 '
@@ -119,7 +119,7 @@ hits=$(word_hits . $files)
 IFS=$old_ifs
 # Both lists are reported before failing, so one run shows every fix
 if [ -n "$named" ]; then
-	echo "$named" | sed "s/\$/: a file named with \"$w\", name it for what it holds/" | complain
+	echo "$named" | sed "s/\$/: a file named with \"$w\", name it for what it contains/" | complain
 fi
 if [ -n "$hits" ]; then
 	echo "$hits" | sed "s/\$/: never write \"$w\" or a form of it, say push or name the branch/" | complain
@@ -128,13 +128,13 @@ if [ -n "$named" ] || [ -n "$hits" ]; then
 	exit 1
 fi
 
-# A carrier node holds two private keys, its own node key and a locked copy of your Radicle CLI's
+# A carrier node has two private keys, its own node key and a locked copy of your Radicle CLI's
 # private key, so "your key", "your unlocked key" or "that node's key" names no key in particular.
 # Say "your Radicle CLI's private key" for the one rad carry and the Radicle CLI sign with, and
 # "that node's private key" for a carrier's own. This file spells the phrases it bans, and the
 # vendored vectors must stay byte-equal to Grove's, so both are skipped.
 key_phrase="your ([a-z']+ ){0,2}keys?([^[:alnum:]_]|$)|node'?s (own )?key([^[:alnum:]_]|$)|identity keys?([^[:alnum:]_]|$)|user'?s? (own )?key|no key to sign|waiting for the key|writing node.s (private )?key"
-for planted in 'signs with your key.' 'A carrier holding your unlocked key' 'with your Radicle key' \
+for planted in 'signs with your key.' 'A carrier with your unlocked key' 'with your Radicle key' \
 	"signed by that node's own key" 'a Radicle identity key' "the user key's signature" \
 	'waiting for the key' "the writing node's private key" "the user's key" 'your own private key' \
 	'There is no key to sign with.'; do
@@ -152,7 +152,7 @@ for allowed_line in "your Radicle CLI's private key" "that node's private key" '
 done
 key_hits=$(git grep -n -I -i -E "$key_phrase" -- . ':!ci/messages.sh' ':!*.vendored' || [ $? -eq 1 ])
 if [ -n "$key_hits" ]; then
-	echo "$key_hits" | sed 's/$/: name the key by its owner, since a carrier node holds two private keys/' | complain
+	echo "$key_hits" | sed 's/$/: name the key by its owner, since a carrier node has two private keys/' | complain
 	exit 1
 fi
 

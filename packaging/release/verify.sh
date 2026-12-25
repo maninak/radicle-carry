@@ -24,7 +24,7 @@ cd "$DIR"
 [ -f "$SIGNERS" ] || { echo "no allowed_signers at $SIGNERS" >&2; exit 1; }
 
 # A checksum file anyone can rewrite proves nothing, so a signer this project names must sign
-# shellcheck disable=SC2013 # a key blob cannot hold whitespace, so words and lines are the
+# shellcheck disable=SC2013 # a key blob cannot contain whitespace, so words and lines are the
 # same list here
 for signer in $(awk '{print $1}' "$SIGNERS" | sort -u); do
   if ssh-keygen -Y verify -f "$SIGNERS" -I "$signer" -n "$NAMESPACE" \

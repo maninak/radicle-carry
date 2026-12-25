@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 # The publishing job asks for `contents: write` itself, so jobs that `cargo install`
-# third-party build tools hold no token that can push here
+# third-party build tools have no token that can push here
 permissions:
   contents: read
 

@@ -1,5 +1,5 @@
 //! Reading the node stamp: the `node` blob a carrier node puts in each change it makes, which
-//! names that node and carries its own signature over what the change holds.
+//! names that node and carries its own signature over what the change contains.
 //!
 //! The blob is `{"nid":"z6Mk…","sig":"z…","v":1}`. `sig` is the node key's Ed25519 signature
 //! over the payload [`payload`] builds, which binds the repo, the COB type, the object, the
@@ -33,7 +33,7 @@ pub enum Read {
     Newer,
     /// No stamp.
     Unstamped,
-    /// A stamp that does not hold, which counts as no stamp. The caller logs it.
+    /// A stamp that is not valid, which counts as no stamp. The caller logs it.
     Bad {
         reason: &'static str,
         /// The node the stamp claims, when it names one in the right form.
@@ -50,7 +50,7 @@ pub struct Scope<'a> {
     pub object: Option<Oid>,
 }
 
-/// What a change holds that its stamp binds.
+/// What a change contains that its stamp binds.
 #[derive(Debug, Clone)]
 pub struct Content {
     pub manifest: Oid,
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(read_tree(stamped), Read::Node(nid));
     }
 
-    /// A stamp covers the action blobs in order and not their names, so whoever holds the
+    /// A stamp covers the action blobs in order and not their names, so whoever has the
     /// user's private key can number a stamped change again and the stamp still verifies.
     #[test]
     fn only_actions_numbered_from_0_with_no_gap_or_repeat_count() {

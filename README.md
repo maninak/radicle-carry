@@ -75,7 +75,7 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. On Windows without WSL, build Radicle 1.11.0 from source first, because it has no Windows release yet, only test installers from its CI. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. The Windows build passes the unit tests on Windows, but has not run beside a Radicle node there yet. Each tarball also holds the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
+For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. On Windows without WSL, build Radicle 1.11.0 from source first, because it has no Windows release yet, only test installers from its CI. Then run the first two blocks in Git Bash with `x86_64-pc-windows-msvc`, unpack the tarball and put `rad-carry.exe` in a folder on your `PATH`. The Windows build passes the unit tests on Windows, but has not run beside a Radicle node there yet. Each tarball also has the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
 
 </details>
 
@@ -185,7 +185,7 @@ An issue or patch whose history has diverged, as when you changed it on a carrie
 
 `rad carry service install` ties the service to heartwood's user unit `radicle-node.service` when that unit is enabled and running. Run it again after you enable or disable that unit, and after you start it if it was stopped when you installed.
 
-`rad carry` reads your Radicle CLI's private key as `rad` does, from an ssh agent holding it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in. To push before you log in, as after a reboot with lingering on, see [docs/push-before-login.md](docs/push-before-login.md).
+`rad carry` reads your Radicle CLI's private key as `rad` does, from an ssh agent that has it or from `RAD_PASSPHRASE`. If the service cannot reach your agent, `rad carry service install` prints the command that passes it in. To push before you log in, as after a reboot with lingering on, see [docs/push-before-login.md](docs/push-before-login.md).
 
 ### After you restore a backup
 
@@ -195,7 +195,7 @@ If you restored your home another way, check every repository as in that step be
 
 If you reported a node after the backup was made, run `rad carry report <NID>` again before you start `rad carry`. The restored copy does not know of that report.
 
-After each start of the node or of `rad carry`, before `rad carry` first writes in a public repository, it asks your seeds for newer work of yours, and writes nothing there while one has some or has not answered. It does not hold back what the node, `rad` or `git push` sign. It can't ask about a private repository, so check those as above. If your config names no seed, `rad carry` can't check before a push or a copy ([what to do](docs/after-a-restore.md#what-it-cant-check)).
+After each start of the node or of `rad carry`, before `rad carry` first writes in a public repository, it asks your seeds for newer work of yours, and writes nothing there while one has some or has not answered. It does not stop what the node, `rad` or `git push` sign. It can't ask about a private repository, so check those as above. If your config names no seed, `rad carry` can't check before a push or a copy ([what to do](docs/after-a-restore.md#what-it-cant-check)).
 
 Before you start the node, read [what `rad carry` can't check](docs/after-a-restore.md#what-it-cant-check) if you use a `node.connect` node that is often off, or rolled back a virtual machine. The same page says what to do when `rad carry` names a seed.
 
@@ -205,7 +205,7 @@ Don't stress, you are most likely fine. A locked phone's storage is encrypted, a
 
 If you never protected that key on the carrier, treat your Radicle CLI's private key as exposed. `rad carry report` stops what `rad carry` would push or copy, not what a finder signs elsewhere with your Radicle CLI's private key and publishes. The way out is moving to a new identity (see [SECURITY.md](SECURITY.md#what-it-does-not-protect-against)).
 
-A report is public and permanent. It is published in every repository you are a delegate of, and `rad carry add` refuses that node from then on, so a device you find again needs a new carrier node. Whether or not you protected the key, report a lost carrier first, because until then it can still ask `rad carry` to push. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after. What was already copied into your namespace stays published.
+A report you make with `rad carry report` is public and permanent. It is published in every repository you are a delegate of, and `rad carry add` refuses that node from then on, so a device you find again needs a new carrier node. Whether or not you protected the key, report a lost carrier first, because until then it can still ask `rad carry` to push. `rad carry report <NID>` stops a lost carrier for good, for everything it signed before and after. What was already copied into your namespace stays published.
 
 The report waits while one of your seeds has newer work of yours or has not answered yet, and `rad carry report` and `rad carry status` say when it is not out. Until it is, report the node on your other nodes too. [docs/after-a-restore.md](docs/after-a-restore.md) says what to do about that seed, or when the report still doesn't get out.
 

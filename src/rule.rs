@@ -37,8 +37,8 @@ pub enum Liveness {
 pub enum Standing {
     /// Added and not paused.
     Live,
-    /// Paused by a stop request, so what it stamped waits.
-    Held,
+    /// Paused by a report, so what it stamped waits.
+    Paused,
     /// Never added, so what it stamped waits until it is.
     NotAdded,
     /// Removed by the user, so what it stamped is refused.
@@ -99,7 +99,7 @@ pub struct Facts<P, O, N: Ord> {
     /// once two of them are live.
     pub merge_nodes: Vec<N>,
     /// Whether the merged revision's author is no delegate and the writing node has yet to
-    /// push code of that author's in this repo that rule 7 held.
+    /// push code of that author's in this repo that rule 7 made wait.
     pub is_author_new: bool,
     /// Whether the writing node stamps its own changes, so an unstamped revision of the user's
     /// came from no node of theirs. The Radicle CLI cannot stamp, so rad carry passes false.
@@ -120,7 +120,7 @@ pub trait Objects<O> {
 
     fn has_commit(&self, oid: &O) -> Result<bool, Self::Error>;
 
-    /// Whether `ancestor` is `head` or in its history. Both are held.
+    /// Whether `ancestor` is `head` or in its history. Storage has both.
     fn is_ancestor(&self, ancestor: &O, head: &O) -> Result<bool, Self::Error>;
 }
 
@@ -164,9 +164,9 @@ pub enum Wait {
     /// The Merge's node was never added.
     NotAdded,
     /// The Merge's node is paused.
-    HeldNode,
+    PausedNode,
     /// The merged revision's node is paused.
-    HeldRevision,
+    PausedRevision,
     /// The merged revision's node was never added.
     NotAddedRevision,
     /// Rule 7: code that needs a Merge from a second live node, or a day.
@@ -179,7 +179,7 @@ pub enum Wait {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict<O> {
     Push,
-    /// The user's branch already holds the commit, so the merge counts with nothing to push.
+    /// The user's branch already has the commit, so the merge counts with nothing to push.
     UpToDate,
     Wait(Wait),
     Refuse(Refusal<O>),
@@ -285,7 +285,7 @@ fn judge_merge_stamp<P, O, N: Ord>(facts: &Facts<P, O, N>) -> Option<Verdict<O>>
     match standing_of(&facts.standing, nid) {
         Standing::Live => None,
         Standing::NotAdded => Some(Verdict::Wait(Wait::NotAdded)),
-        Standing::Held => Some(Verdict::Wait(Wait::HeldNode)),
+        Standing::Paused => Some(Verdict::Wait(Wait::PausedNode)),
         Standing::Forgotten => Some(Verdict::Refuse(Refusal::ForgottenCarrier)),
         Standing::Reported => Some(Verdict::Refuse(Refusal::ReportedCarrier)),
     }
@@ -313,7 +313,7 @@ fn judge_revision_standing<P: PartialEq, O, N: Ord>(
         facts.does_writer_stamp,
     ) {
         Standing::Live => None,
-        Standing::Held => Some(Verdict::Wait(Wait::HeldRevision)),
+        Standing::Paused => Some(Verdict::Wait(Wait::PausedRevision)),
         Standing::NotAdded => Some(Verdict::Wait(Wait::NotAddedRevision)),
         Standing::Forgotten | Standing::Reported => {
             Some(Verdict::Refuse(Refusal::DisownedRevision))
@@ -358,7 +358,7 @@ fn needs_second_node<P: PartialEq, O, N: Ord>(
 /// the revision's node, head, commit present, base present, up to date, fast-forward, second
 /// node), the first failing clause deciding. Every fact about the patch and the user comes
 /// before the stamp, since none depends on how the merge was signed, and a stamp wait in front
-/// of one would hide a refusal that never clears. Rule 7 asks last, since it only holds back a
+/// of one would hide a refusal that never clears. Rule 7 asks last, since it only delays a
 /// merge that would otherwise be pushed.
 pub fn judge<P, O, N, X>(facts: &Facts<P, O, N>, objects: &X) -> Result<Verdict<O>, X::Error>
 where
@@ -444,7 +444,7 @@ where
         return Ok(Verdict::UpToDate);
     }
     // With no branch, a push creates it with no fast-forward check (radicle-remote-helper push.rs,
-    // `push_ref`), so a merge whose commit the canonical head already holds is pushed too
+    // `push_ref`), so a merge whose commit the canonical head already has is pushed too
     let is_fast_forward = objects.is_ancestor(base, &merge.commit)?
         || (facts.branch_tip.is_none() && objects.is_ancestor(&merge.commit, base)?);
     if !is_fast_forward {
@@ -489,8 +489,8 @@ impl Wait {
             Wait::NoBase => "no-base",
             Wait::NewerStamp => "newer-stamp",
             Wait::NotAdded => "not-added",
-            Wait::HeldNode => "paused-node",
-            Wait::HeldRevision => "paused-revision",
+            Wait::PausedNode => "paused-node",
+            Wait::PausedRevision => "paused-revision",
             Wait::NotAddedRevision => "not-added-revision",
             Wait::SecondNode => "second-node",
             Wait::ScopeFollowed => "scope-followed",
@@ -694,7 +694,7 @@ mod case_list {
                 .map(|(nid, standing)| {
                     let standing = match standing.as_str() {
                         "live" => Standing::Live,
-                        "paused" => Standing::Held,
+                        "paused" => Standing::Paused,
                         "not-added" => Standing::NotAdded,
                         "forgotten" => Standing::Forgotten,
                         "reported" => Standing::Reported,
@@ -759,7 +759,7 @@ mod case_list {
         for vendored in [
             VENDORED,
             include_str!("../tests/fixtures/node-stamp-vectors.vendored"),
-            include_str!("../tests/fixtures/stop-request-vectors.vendored"),
+            include_str!("../tests/fixtures/report-vectors.vendored"),
         ] {
             let (header, body) = split(vendored);
             let actual = format!("{:x}", Sha256::digest(body.as_bytes()));

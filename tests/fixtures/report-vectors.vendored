@@ -1,0 +1,19 @@
+grove-commit: none, a stand-in until Grove's file is vendored
+grove-path: packages/core/test/fixtures/report-vectors.json
+sha256: a8d0f6fb3f65053d94c17e18e7721dc27677feb6f4efbdef673a36c46b4de1f3
+
+{
+  "version": 3,
+  "about": "A stand-in for Grove's packages/core/test/fixtures/report-vectors.json, built with plain git and python until Grove's own file is vendored. The commit sits at refs/carry/reports/<node> in the namespace of `by`, has no parent, and its tree has one blob `report` with `body`, canonical JSON. `gpgsig` is an SSH signature over the tree oid with the Ed25519 seed `userSecretKey` (hex), as a COB change is signed. `ident` is author and committer.",
+  "userSecretKey": "0707070707070707070707070707070707070707070707070707070707070707",
+  "by": "z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX",
+  "node": "z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3",
+  "id": "00112233445566778899aabbccddeeff",
+  "ident": "kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000",
+  "ref": "refs/carry/reports/z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3",
+  "blob": "report",
+  "body": "{\"by\":\"z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX\",\"id\":\"00112233445566778899aabbccddeeff\",\"node\":\"z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\",\"v\":1}",
+  "tree": "403cb28ececf034b7d9b0ace67d8e983a1fd8846",
+  "commitOid": "5702818e44a138792cb9cef57f527474e7e08986",
+  "commit": "tree 403cb28ececf034b7d9b0ace67d8e983a1fd8846\nauthor kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000\ncommitter kostis <did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z> 1765400000 +0000\ngpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg6kpsY+KcUgq+9VB7Ey7F+ZVHdq\n 6+vnuSQh7qaRRG0iwAAAAHcmFkaWNsZQAAAAAAAAAGc2hhMjU2AAAAUwAAAAtzc2gtZWQy\n NTUxOQAAAEDts5+2uiV4GNFZ/WSAGUrQE7aj/bQDvvbD/sLmRpRqt8XoyD4G3e1uKGoCAn\n hEWLnESv4N2gEJr3zWbRo7rpAK\n -----END SSH SIGNATURE-----\n\nPause z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3\n"
+}

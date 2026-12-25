@@ -160,11 +160,11 @@ pub struct MergeStatus {
     pub said: Said,
 }
 
-/// The message of a problem that is a change the copy step held back as it redacts or edits
+/// The message of a problem that is a change the copy step kept out as it redacts or edits
 /// your work its node did not make, or repeats a change of yours, or an object whose changes
 /// have diverged. `status` shows it as waiting, marked `!`, not as an error. Each copy read
 /// rebuilds these, so `run` drops the ones the status file kept when it starts.
-pub const HELD_CHANGE: &str = "A change held back from your namespace";
+pub const KEPT_OUT_CHANGE: &str = "A change kept out of your namespace";
 
 /// The message of a problem that is a repo the copy step could not copy into, with the last
 /// error. Tried again every minute, and dropped on start, as the first copy says it again.
@@ -209,15 +209,15 @@ pub struct Status {
     pub merges: Vec<MergeStatus>,
     #[serde(flatten)]
     pub waits: Waits,
-    /// The authors whose code this node pushed after rule 7 held it, by
+    /// The authors whose code this node pushed after rule 7 made it wait, by
     /// `<RID>/<your NID>/<author's NID>`, whose next merges rule 7 lets through. Lost with the
     /// file, and each then waits once more.
     #[serde(default)]
     pub known_authors: std::collections::BTreeSet<String>,
-    /// The start sweep, which reads every stop request before anything is pushed.
+    /// The start sweep, which reads every report before anything is pushed.
     #[serde(default)]
     pub sweep: Sweep,
-    /// Stop refs that named this node, which rad carry ignores.
+    /// Reports that named this node, which rad carry ignores.
     #[serde(default)]
     pub alarms: Vec<Alarm>,
     /// Takeover notices read.
@@ -251,7 +251,7 @@ impl Waits {
 
     /// When the merge `key` names began to wait. One with no record starts now, so a lost or
     /// unreadable status file makes a merge wait again and never lets one through. So does one
-    /// with only times to come, or a clock set back could hold it for years.
+    /// with only times to come, or a clock set back could keep it waiting for years.
     pub fn began(&self, key: &str, now: u64) -> u64 {
         self.in_force(key, now).unwrap_or(now)
     }
@@ -342,7 +342,7 @@ impl Sweep {
     }
 }
 
-/// A stop ref in the namespace of `by` that named this node.
+/// A report in the namespace of `by` that named this node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alarm {
     pub rid: String,
@@ -485,7 +485,7 @@ mod tests {
     /// A clock that was years ahead leaves a start years ahead, and the day then runs from when
     /// the clock was set right.
     #[test]
-    fn a_first_start_far_ahead_holds_a_merge_for_a_day_and_no_longer() {
+    fn a_first_start_far_ahead_delays_a_merge_for_a_day_and_no_longer() {
         let mut waits = Waits::default();
         waits.keep("merge", 9_000);
         waits.keep("merge", 100);

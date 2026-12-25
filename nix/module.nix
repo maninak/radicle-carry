@@ -43,7 +43,7 @@ let
     pkgs.gitMinimal
     config.services.radicle.package
   ];
-  # Runs `rad-carry` in the namespaces of `rad-carry.service`, which holds the profile's files
+  # Runs `rad-carry` in the namespaces of `rad-carry.service`, which has the profile's files
   # (`services.radicle` mounts config.json and the public key into its own units only, so the
   # host's `/var/lib/radicle` has neither). The same idea as nixpkgs' `rad-system`, which enters
   # the node's namespaces, but the node's are a chroot without rad-carry in it.
@@ -195,9 +195,9 @@ in
         PrivateTmp = true;
         ProtectSystem = "strict";
         ProtectHome = true;
-        # It holds your Radicle CLI's private key, so it gets no more of the system than a push needs. No
-        # MemoryDenyWriteExecute, because the VM test drives no push, so nothing shows that
-        # `git` and `git-remote-rad` still run under it
+        # It has your Radicle CLI's private key, so it gets no more of the system than a push
+        # needs. No MemoryDenyWriteExecute, because the VM test drives no push, so nothing
+        # shows that `git` and `git-remote-rad` still run under it
         CapabilityBoundingSet = "";
         PrivateDevices = true;
         ProtectKernelTunables = true;
@@ -215,7 +215,7 @@ in
         LockPersonality = true;
         SystemCallFilter = [ "@system-service" ];
         UMask = "0077";
-        # Storage and the signed refs are written by the push, and `carry/` holds its own state
+        # Storage and the signed refs are written by the push, and `carry/` has its own state
         ReadWritePaths = [ radHome ];
       };
     };

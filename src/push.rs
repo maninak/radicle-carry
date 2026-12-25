@@ -52,9 +52,9 @@ struct Before {
     signed: Option<Oid>,
     sigrefs: Option<Oid>,
     patch_changes: HashSet<Oid>,
-    /// The user had no branch and the canonical head already held the commit, so the push's
+    /// The user had no branch and the canonical head already had the commit, so the push's
     /// range is empty and it writes no Merge.
-    is_held_by_canonical: bool,
+    is_in_canonical: bool,
 }
 
 /// What the user's signed refs say `branch` is. A namespace with no signed refs yet signs
@@ -193,7 +193,7 @@ pub fn push(
     )?;
     patch_changes.extend(carried::reachable(&repo, Some(carried.entry))?);
     let branch_before = carried::branch_tip(&repo, &user, &branch)?;
-    let is_held_by_canonical = match (branch_before, repo.canonical_head()) {
+    let is_in_canonical = match (branch_before, repo.canonical_head()) {
         (None, Ok((_, canonical))) => {
             carried::Objects(&repo).is_ancestor(&carried.commit, &canonical)?
         }
@@ -205,7 +205,7 @@ pub fn push(
         signed: signed_tip(&repo, &user, &branch, sigrefs)?,
         sigrefs,
         patch_changes,
-        is_held_by_canonical,
+        is_in_canonical,
     };
     let scratch = scratch(carry_dir, &rid, repo.path(), &short)?;
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
@@ -306,9 +306,9 @@ fn after_push(
 
 /// Names a push that advanced main to the commit, signed.
 fn signed_push(wrote_merge: bool, before: &Before) -> AfterPush {
-    // A push onto a canonical head that already holds the commit has an empty range, so it
-    // writes no Merge, and the carrier's own Merge counts once main holds the commit
-    if wrote_merge || before.is_held_by_canonical {
+    // A push onto a canonical head that already has the commit has an empty range, so it
+    // writes no Merge, and the carrier's own Merge counts once main has the commit
+    if wrote_merge || before.is_in_canonical {
         AfterPush::Pushed
     } else {
         AfterPush::PushedWithoutMerge
@@ -386,8 +386,9 @@ pub enum Restore {
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
 /// Puts `branch` back from `advanced` to its `signed` value (deleting it when nothing signed it)
-/// in one ref transaction that first verifies `sigrefs` still holds `sigrefs_before`, because
-/// a write that signed the advanced branch meanwhile would be left naming a branch that is gone.
+/// in one ref transaction that first verifies `sigrefs` still points at `sigrefs_before`,
+/// because a write that signed the advanced branch meanwhile would be left naming a branch
+/// that is gone.
 pub fn restore_unsigned(
     git_dir: &Path,
     sigrefs: &str,
@@ -513,19 +514,19 @@ mod tests {
             signed: Some(signed),
             sigrefs: Some(sigrefs),
             patch_changes: HashSet::new(),
-            is_held_by_canonical: false,
+            is_in_canonical: false,
         }
     }
 
     #[test]
-    fn a_push_onto_a_canonical_head_holding_the_commit_counts_the_carrier_merge() {
+    fn a_push_onto_a_canonical_head_that_has_the_commit_counts_the_carrier_merge() {
         let (_dir, signed, _advanced, sigrefs) = repo();
         let no_branch = Before {
             branch: None,
             signed: None,
             sigrefs: Some(sigrefs),
             patch_changes: HashSet::new(),
-            is_held_by_canonical: true,
+            is_in_canonical: true,
         };
         // A branch the push advanced but wrote no Merge on stays a problem
         assert_eq!(

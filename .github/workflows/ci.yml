@@ -75,7 +75,7 @@ jobs:
 
   # tests/two_nodes.sh against real radicle-node processes on 127.0.0.1, because only it drives
   # the real binaries, and its checks match the CLI's copy word for word. It runs on each release
-  # README's install section names (ci/pins.sh holds them to each other). One of them is the
+  # README's install section names (ci/pins.sh keeps them equal). One of them is the
   # release the `radicle` crate pin stands for (0.25.1 is Radicle 1.10.3).
   integration:
     name: integration (Radicle ${{ matrix.radicle }})

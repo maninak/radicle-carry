@@ -3,14 +3,14 @@
 //! node that fetches only you and the nodes it follows sees them too.
 //!
 //! A change is judged by the node stamp of the change at the tip, never by the namespace that
-//! holds it, so a change a paused, removed or reported node made is not copied wherever it is
+//! has it, so a change a paused, removed or reported node made is not copied wherever it is
 //! found. What a live node's change builds on comes along with it, as heartwood carries every
 //! parent of a change.
 //!
 //! Each copy is a `git push rad` with no force, so git refuses any move that is not a
 //! fast-forward and a ref the Radicle CLI wrote in between is never rewound. The copy signs
-//! nothing, so where your ref and a tip each hold changes the other lacks, it waits for your next
-//! change from the Radicle CLI, which builds on every tip.
+//! nothing, so where your ref and a tip each have changes the other lacks, it waits for your
+//! next change from the Radicle CLI, which builds on every tip.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -62,9 +62,9 @@ impl Kind {
 /// What your ref of one object needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Your ref advances to this tip, which holds everything your ref held.
+    /// Your ref advances to this tip, which has everything your ref had.
     Advance(Oid),
-    /// No one tip holds every other and your ref, so nothing is copied.
+    /// No one tip has every other and your ref, so nothing is copied.
     Diverged,
 }
 
@@ -80,9 +80,10 @@ pub struct Copy {
     pub title: String,
 }
 
-/// Where the README says why a change is held and what a change from the Radicle CLI would
+/// Where the README says why a change is kept out and what a change from the Radicle CLI would
 /// do, by full URL, as a user who installed from a package has no README.
-pub const HOLDS: &str = "https://github.com/maninak/radicle-carry#comments-reviews-and-issues";
+pub const KEPT_OUT_URL: &str =
+    "https://github.com/maninak/radicle-carry#comments-reviews-and-issues";
 
 /// Where the README says why a merge waits on what pushing it would publish, by full URL.
 pub const HOW: &str = "https://github.com/maninak/radicle-carry#how-it-works";
@@ -93,34 +94,35 @@ pub struct Read {
     pub copies: Vec<Copy>,
     /// Tips not copied, each with why.
     pub skipped: Vec<String>,
-    /// Tips held back as they redact or edit your work their node did not make or repeat a
+    /// Tips kept out as they redact or edit your work their node did not make or repeat a
     /// change of yours, which `rad carry status` shows, as one may be a lost node erasing your
-    /// work or anyone replaying it, objects held back as they have diverged, and objects a
+    /// work or anyone replaying it, objects kept out as they have diverged, and objects a
     /// reported node signed changes to as you.
-    pub held: Vec<Held>,
+    pub kept_out: Vec<KeptOut>,
     /// Patches whose carriers' changes wait on a Merge of yours your default branch lacks, by
-    /// patch, with the subject a held row names. Only the merge step knows whether it will
+    /// patch, with the subject a kept-out row names. Only the merge step knows whether it will
     /// push that merge.
     pub unpushed: Vec<(Oid, String)>,
 }
 
-/// A tip held back as it redacts or edits your work its node did not make, or repeats a
-/// change of yours, or an object held back as your changes to it have diverged.
+/// A tip kept out as it redacts or edits your work its node did not make, or repeats a
+/// change of yours, or an object kept out as your changes to it have diverged.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Held {
+pub struct KeptOut {
     /// Which object, such as `Issue "Crash on start"`.
     pub subject: String,
     pub why: String,
 }
 
-/// What your ref of one object needs, from the tips of live nodes it lacks. `holds(a, b)` says
-/// whether `a`'s history holds `b`, `a` included. A tip your ref holds needs nothing, a tip that
-/// holds your ref and every other tip is a fast-forward, and anything else has diverged.
-pub fn decide(own: Option<Oid>, tips: &[Oid], holds: impl Fn(Oid, Oid) -> bool) -> Option<Step> {
+/// What your ref of one object needs, from the tips of live nodes it lacks. `contains(a, b)`
+/// says whether `a`'s history contains `b`, `a` included. A tip your ref has needs nothing, a
+/// tip that has your ref and every other tip is a fast-forward, and anything else has
+/// diverged.
+pub fn decide(own: Option<Oid>, tips: &[Oid], contains: impl Fn(Oid, Oid) -> bool) -> Option<Step> {
     let new: BTreeSet<Oid> = tips
         .iter()
         .copied()
-        .filter(|tip| own.is_none_or(|own| !holds(own, *tip)))
+        .filter(|tip| own.is_none_or(|own| !contains(own, *tip)))
         .collect();
     if new.is_empty() {
         return None;
@@ -132,7 +134,7 @@ pub fn decide(own: Option<Oid>, tips: &[Oid], holds: impl Fn(Oid, Oid) -> bool) 
         .filter(|head| {
             !heads
                 .iter()
-                .any(|other| other != head && holds(*other, *head))
+                .any(|other| other != head && contains(*other, *head))
         })
         .collect();
     match newest.as_slice() {
@@ -198,7 +200,7 @@ fn history(repo: &Repository, tip: Oid) -> HashSet<Oid> {
 fn standing_text(standing: Standing) -> &'static str {
     match standing {
         Standing::Live => "is added",
-        Standing::Held => "is paused",
+        Standing::Paused => "is paused",
         Standing::NotAdded => "is not added",
         Standing::Forgotten => "was removed",
         Standing::Reported => "was reported",
@@ -228,10 +230,10 @@ fn evaluate(repo: &Repository, kind: Kind, object: Oid) -> Option<Evaluated> {
     Some(Evaluated { title, applied })
 }
 
-/// Whether the changes `tip` adds to `own` hold a Merge signed by `user` whose commit your
-/// default branch does not hold yet. The merge step alone decides what is merged, and a copy
+/// Whether the changes `tip` adds to `own` include a Merge signed by `user` whose commit your
+/// default branch does not have yet. The merge step alone decides what is merged, and a copy
 /// would publish such a Merge as yours before it did.
-fn holds_unpushed_merge(
+fn has_unpushed_merge(
     repo: &Repository,
     user: &PublicKey,
     added: impl Iterator<Item = Oid>,
@@ -249,7 +251,7 @@ fn holds_unpushed_merge(
         };
         op.actions.iter().any(|action| match action {
             patch::Action::Merge { commit, .. } => {
-                !main.is_some_and(|main| carried::branch_holds(repo, main, *commit))
+                !main.is_some_and(|main| carried::branch_has(repo, main, *commit))
             }
             _ => false,
         })
@@ -334,7 +336,7 @@ fn rewritten(kind: Kind, object: Oid, entry: &cob::Entry) -> Option<Vec<(Oid, Re
 /// that node did not stamp itself, if one does. A copied redaction or edit of your own work is
 /// published as yours and nothing copied later can bring that text back, so a node redacts or
 /// edits only your work that it made. What others wrote it may change as any delegate may. The
-/// bool says the change is also held back and listed by `status`, not only skipped.
+/// bool says the change is also kept out and listed by `status`, not only skipped.
 fn rewrites_your_work_its_node_did_not_make(
     repo: &Repository,
     user: &PublicKey,
@@ -381,7 +383,7 @@ fn rewrites_your_work_its_node_did_not_make(
                 (
                     match rewrite {
                         Rewrite::Redact => format!(
-                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {HOLDS}"
+                            "the change {change} from {name} deletes the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the deletion in as yours. See {KEPT_OUT_URL}"
                         ),
                         Rewrite::Title => {
                             let title = match kind {
@@ -389,15 +391,15 @@ fn rewrites_your_work_its_node_did_not_make(
                                 Kind::Patch => "title or target branch",
                             };
                             format!(
-                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                                "the change {change} from {name} edits the {title} of this {noun}, which you did not open from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {KEPT_OUT_URL}"
                             )
                         }
                         // The description is the object's first comment or revision
                         Rewrite::Edit if target == object => format!(
-                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the description of this {noun}, which you did not write from {name}. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {KEPT_OUT_URL}"
                         ),
                         Rewrite::Edit => format!(
-                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {HOLDS}"
+                            "the change {change} from {name} edits the comment, revision or review {target}, which {name} did not make. rad carry does not copy that change or any built on it, and a change to this {noun} from the Radicle CLI would take the edit in as yours. See {KEPT_OUT_URL}"
                         ),
                     },
                     true,
@@ -469,7 +471,7 @@ fn ancestor_not_live(
 
 /// Each change signed with your Radicle CLI's private key in the history of any of `tips`
 /// whose signed tree another such change there carries too, with the first such other change.
-/// Neither that signature nor the node stamp covers a change's parents, so anyone holding one
+/// Neither that signature nor the node stamp covers a change's parents, so anyone who has one
 /// of your changes can commit it again under other parents, and it applies as a new action of
 /// yours. One walk over every namespace's history finds the change it repeats.
 fn repeats(
@@ -510,7 +512,7 @@ fn repeats(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unchosen {
     pub patch: Oid,
-    /// What the patch holds, as a clause, such as `a change of yours from phone, which you
+    /// What the patch has, as a clause, such as `a change of yours from phone, which you
     /// reported (1a2b3c4)`.
     pub what: String,
     pub publishes: Publishes,
@@ -530,9 +532,9 @@ pub enum Publishes {
 /// What heartwood's push of `commit` to your default branch would publish as yours that no
 /// live node of yours chose. That push writes a Merge on each open or draft patch whose
 /// revision head lies in the pushed range, and the Merge takes every namespace's tip of that
-/// patch as a parent, a reported node's included, so whatever any namespace holds there is
+/// patch as a parent, a reported node's included, so whatever any namespace has there is
 /// published as yours. Doubt means wait, so this is wider than heartwood: every patch
-/// storage or heartwood's patch cache holds, whatever its state or target, and with no branch
+/// storage or heartwood's patch cache has, whatever its state or target, and with no branch
 /// of yours the whole history of `commit`. An error means the push waits too.
 pub fn merge_would_publish(
     profile: &Profile,
@@ -581,7 +583,7 @@ pub fn merge_would_publish(
 
 /// `merge_would_publish` past what it reads from the profile: the patches with a revision head
 /// in `range`, by storage or by `cached`, and for each the first change any namespace's tip
-/// holds outside your history that no live node of yours chose.
+/// has outside your history that no live node of yours chose.
 fn unchosen(
     repo: &Repository,
     user: &PublicKey,
@@ -675,9 +677,9 @@ fn patch_tips(repo: &Repository, user: &PublicKey) -> Result<Tips, Error> {
 
 /// What a merge push published as yours that no live node of yours chose, on each patch whose
 /// ref of yours advanced from `before`: the first change of yours your ref gained there that
-/// another namespace holds, as heartwood's Merge takes every namespace's tip in, or one this
+/// another namespace has, as heartwood's Merge takes every namespace's tip in, or one this
 /// node cannot read or verify. The Merge heartwood wrote is in your namespace alone, so it is
-/// not judged. `merge_would_publish` holds the push back before it, and this names what a
+/// not judged. `merge_would_publish` stops the push before it, and this names what a
 /// change the node fetched after that read took in, which nothing can take back.
 pub fn published(
     repo: &Repository,
@@ -745,7 +747,7 @@ pub fn published(
     Ok(yours_first(found))
 }
 
-/// Every change the history of any other namespace's tip of `patch` holds.
+/// Every change the history of any other namespace's tip of `patch` has.
 fn others_history(repo: &Repository, user: &PublicKey, patch: Oid) -> Result<HashSet<Oid>, Error> {
     let own = format!(
         "refs/namespaces/{user}/refs/cobs/{}/{patch}",
@@ -776,7 +778,7 @@ fn others_history(repo: &Repository, user: &PublicKey, patch: Oid) -> Result<Has
     Ok(seen)
 }
 
-/// Every patch id any namespace holds a ref of.
+/// Every patch id any namespace has a ref of.
 fn patch_ids(repo: &Repository) -> Result<BTreeSet<Oid>, Error> {
     let prefix = format!("refs/cobs/{}/", patch::TYPENAME.as_str());
     let mut ids = BTreeSet::new();
@@ -804,10 +806,10 @@ type Found = (String, Publishes, Option<String>);
 
 /// The first change a Merge written now on `patch` would publish as yours that no live node
 /// of yours chose, or that this node cannot read or verify. The Merge takes the tip of every
-/// ref heartwood globs for the patch, whatever namespace holds it. A change a live node of
-/// yours stamped passes, whatever it does, as the copy step already holds back from your own
-/// namespace a redaction, edit or repeat, and holding the merge too left it waiting for good
-/// after ordinary actions such as the same comment made twice.
+/// ref heartwood globs for the patch, whatever namespace has it. A change a live node of
+/// yours stamped passes, whatever it does, as the copy step already keeps out of your own
+/// namespace a redaction, edit or repeat, and making the merge wait too left it waiting for
+/// good after ordinary actions such as the same comment made twice.
 fn unchosen_on(repo: &Repository, user: &PublicKey, config: &Config, patch: Oid) -> Option<Found> {
     let unknown = |what: String| Some((what, Publishes::Unknown, None));
     let own_ref = format!(
@@ -895,7 +897,7 @@ fn unchosen_change(
                     format!("{name}, which you reported"),
                     Some("The wait lasts as long as the Radicle CLI's node stores that change".to_owned()),
                 ),
-                Standing::Held => (format!("{name}, which is paused"), add_back),
+                Standing::Paused => (format!("{name}, which is paused"), add_back),
                 Standing::Forgotten => (format!("{name}, which you removed"), add_back),
                 Standing::NotAdded => (format!("node {nid}, which you never added"), add_back),
             }
@@ -921,7 +923,7 @@ fn unchosen_change(
 }
 
 /// Reads what the copy step would write in `repo` for `user`, with standing as `config` says.
-/// `others` holds tips known to be no candidate, as a change never changes, so each pass reads
+/// `others` has tips known to be no candidate, as a change never changes, so each pass reads
 /// only the tips it has not seen.
 pub fn read(
     repo: &Repository,
@@ -943,7 +945,7 @@ pub fn read(
             ) {
                 read.copies.push(copy);
             }
-            reported_holds(repo, user, config, kind, object, &tips, &mut read.held);
+            reported_kept_out(repo, user, config, kind, object, &tips, &mut read.kept_out);
         }
     }
     Ok(read)
@@ -964,7 +966,7 @@ fn plan(
     let rid = repo.id;
     let Read {
         skipped,
-        held,
+        kept_out,
         unpushed,
         ..
     } = read;
@@ -975,7 +977,7 @@ fn plan(
     // Only a tip signed with your Radicle CLI's private key and not yet in your history is a
     // candidate, which git's ancestry and one read of the change tell, so a repo of other
     // peers' changes costs no walk
-    // Each with the namespaces that hold it, as a node publishes what it stamps only under its
+    // Each with the namespaces that have it, as a node publishes what it stamps only under its
     // own, which only it can write, and a copy anyone made sits elsewhere
     let mut signed: BTreeMap<Oid, (cob::Entry, BTreeSet<NodeId>)> = BTreeMap::new();
     for (namespace, tip) in tips {
@@ -1017,7 +1019,11 @@ fn plan(
     let what = |tip: Oid| format!("{rid}: the change {tip} on {} {object}", kind.noun());
     let mut live: BTreeMap<Oid, NodeId> = BTreeMap::new();
     for (tip, (entry, namespaces)) in &signed {
-        if own.is_some_and(|own| histories.get(&own).is_some_and(|held| held.contains(tip))) {
+        if own.is_some_and(|own| {
+            histories
+                .get(&own)
+                .is_some_and(|history| history.contains(tip))
+        }) {
             continue;
         }
         match live_node(repo, config, kind, object, *tip, entry) {
@@ -1046,8 +1052,8 @@ fn plan(
         .and_then(|own| histories.get(&own))
         .cloned()
         .unwrap_or_default();
-    // Only your namespace and the live nodes' own are read, so a copy in anyone else's holds
-    // nothing back
+    // Only your namespace and the live nodes' own are read, so a copy in anyone else's keeps
+    // nothing out
     let twins = repeats(
         repo,
         user,
@@ -1077,25 +1083,24 @@ fn plan(
         {
             let noun = kind.noun();
             let why = format!(
-                "the change {change} has the same signed content as your change {twin} under other parents. rad carry does not copy the repeat or any change built on it, and a change to this {noun} from the Radicle CLI would take it in as yours. See {HOLDS}"
+                "the change {change} has the same signed content as your change {twin} under other parents. rad carry does not copy the repeat or any change built on it, and a change to this {noun} from the Radicle CLI would take it in as yours. See {KEPT_OUT_URL}"
             );
-            held.push(Held {
+            kept_out.push(KeptOut {
                 subject: subject.clone(),
                 why: why.clone(),
             });
             Some(why)
-        } else if let Some((why, is_held)) =
+        } else if let Some((why, is_kept_out)) =
             rewrites_your_work_its_node_did_not_make(repo, user, kind, object, config, &added)
         {
-            if is_held {
-                held.push(Held {
+            if is_kept_out {
+                kept_out.push(KeptOut {
                     subject: subject.clone(),
                     why: why.clone(),
                 });
             }
             Some(why)
-        } else if kind == Kind::Patch
-            && holds_unpushed_merge(repo, user, added.iter().copied(), main)
+        } else if kind == Kind::Patch && has_unpushed_merge(repo, user, added.iter().copied(), main)
         {
             if !unpushed.iter().any(|(patch, _)| *patch == object) {
                 unpushed.push((object, subject.clone()));
@@ -1113,15 +1118,17 @@ fn plan(
     }
     let copied_tips: Vec<Oid> = copied.iter().map(|(tip, _)| *tip).collect();
     let to = match decide(own, &copied_tips, |a, b| {
-        histories.get(&a).is_some_and(|held| held.contains(&b))
+        histories
+            .get(&a)
+            .is_some_and(|history| history.contains(&b))
     })? {
         Step::Advance(to) => to,
         // A copy is only ever a fast-forward, as rad carry signs nothing of its own here
         Step::Diverged => {
-            // Ahead only by merges your default branch holds, the patch is merged, so it gets
+            // Ahead only by merges your default branch has, the patch is merged, so it gets
             // a log line and no status row, which would otherwise stay for good when that node
             // never changes the patch again
-            let (why, is_held) = match only_pushed_merges_ahead(
+            let (why, is_kept_out) = match only_pushed_merges_ahead(
                 repo,
                 user,
                 kind,
@@ -1153,15 +1160,19 @@ fn plan(
                 "{rid}: {} {object} is not copied: {why}",
                 kind.noun()
             ));
-            if is_held {
-                held.push(Held { subject, why });
+            if is_kept_out {
+                kept_out.push(KeptOut { subject, why });
             }
             return None;
         }
     };
     let nodes: BTreeSet<NodeId> = copied
         .iter()
-        .filter(|(tip, _)| histories.get(&to).is_some_and(|held| held.contains(tip)))
+        .filter(|(tip, _)| {
+            histories
+                .get(&to)
+                .is_some_and(|history| history.contains(tip))
+        })
         .map(|(_, nid)| *nid)
         .collect();
     Some(Copy {
@@ -1173,9 +1184,9 @@ fn plan(
     })
 }
 
-/// The newest copied tip when the copied tips agree and all your side holds beyond it is
+/// The newest copied tip when the copied tips agree and all your side has beyond it is
 /// unstamped Merges signed with your Radicle CLI's private key of commits your default branch
-/// holds, which is what heartwood writes when rad carry pushes a merge, so the side waits for
+/// has, which is what heartwood writes when rad carry pushes a merge, so the side waits for
 /// that node to sync and write again. `None` for anything else, which is a real divergence.
 #[allow(clippy::too_many_arguments)]
 fn only_pushed_merges_ahead(
@@ -1191,7 +1202,9 @@ fn only_pushed_merges_ahead(
     let main = main?;
     let own_history = histories.get(&own?)?;
     let Some(Step::Advance(newest)) = decide(None, copied, |a, b| {
-        histories.get(&a).is_some_and(|held| held.contains(&b))
+        histories
+            .get(&a)
+            .is_some_and(|history| history.contains(&b))
     }) else {
         return None;
     };
@@ -1212,14 +1225,14 @@ fn only_pushed_merges_ahead(
                     !op.actions.is_empty()
                         && op.actions.iter().all(|action| {
                             matches!(action, patch::Action::Merge { commit, .. }
-                                if carried::branch_holds(repo, main, *commit))
+                                if carried::branch_has(repo, main, *commit))
                         })
                 })
         })
         .then_some(newest)
 }
 
-/// How a held row names an object, such as `Issue 1a2b3c4 "Crash on start"`.
+/// How a kept-out row names an object, such as `Issue 1a2b3c4 "Crash on start"`.
 fn subject(kind: Kind, object: Oid, title: Option<&str>) -> String {
     let noun = match kind {
         Kind::Issue => "Issue",
@@ -1232,9 +1245,9 @@ fn subject(kind: Kind, object: Oid, title: Option<&str>) -> String {
     }
 }
 
-/// Whether `tip`'s history holds, outside `own_history`, a change signed with your Radicle
+/// Whether `tip`'s history has, outside `own_history`, a change signed with your Radicle
 /// CLI's private key or one this node cannot read.
-fn holds_yours_outside(
+fn has_yours_outside(
     repo: &Repository,
     user: &PublicKey,
     own: Option<Oid>,
@@ -1255,18 +1268,18 @@ fn holds_yours_outside(
         .any(|change| !repo.load(*change).is_ok_and(|entry| entry.author() != user))
 }
 
-/// A `!` row for each reported node whose namespace holds a change to this object signed with
+/// A `!` row for each reported node whose namespace has a change to this object signed with
 /// your Radicle CLI's private key that yours lacks, as nothing else would show it once that
 /// node's tips stop being read, and a change to it from the Radicle CLI would publish it as
 /// yours.
-fn reported_holds(
+fn reported_kept_out(
     repo: &Repository,
     user: &PublicKey,
     config: &Config,
     kind: Kind,
     object: Oid,
     tips: &[(NodeId, Oid)],
-    held: &mut Vec<Held>,
+    kept_out: &mut Vec<KeptOut>,
 ) {
     let reported: Vec<&(NodeId, Oid)> = tips
         .iter()
@@ -1282,7 +1295,7 @@ fn reported_holds(
     let own_history = own.map(|own| history(repo, own)).unwrap_or_default();
     let mut title = None;
     for (nid, tip) in reported {
-        if !holds_yours_outside(repo, user, own, &own_history, *tip) {
+        if !has_yours_outside(repo, user, own, &own_history, *tip) {
             continue;
         }
         let title =
@@ -1291,16 +1304,16 @@ fn reported_holds(
             .name_of(nid)
             .map_or_else(|| format!("node {nid}"), str::to_owned);
         let noun = kind.noun();
-        held.push(Held {
+        kept_out.push(KeptOut {
             subject: subject(kind, object, title.as_deref()),
             why: format!(
-                "{name}, which you reported, signed changes to it as you that your namespace lacks. A change to this {noun} from the Radicle CLI would publish them as yours. See {HOLDS}"
+                "{name}, which you reported, signed changes to it as you that your namespace lacks. A change to this {noun} from the Radicle CLI would publish them as yours. See {KEPT_OUT_URL}"
             ),
         });
     }
 }
 
-/// Each issue and patch where `nid`'s namespace holds a change signed with your Radicle CLI's
+/// Each issue and patch where `nid`'s namespace has a change signed with your Radicle CLI's
 /// private key, or one this node cannot read, that your namespace lacks, by kind and object,
 /// with its title when it evaluates.
 pub fn signed_in(
@@ -1319,7 +1332,7 @@ pub fn signed_in(
                 .find(|(namespace, _)| namespace == user)
                 .map(|(_, tip)| *tip);
             let own_history = own.map(|own| history(repo, own)).unwrap_or_default();
-            if holds_yours_outside(repo, user, own, &own_history, *tip) {
+            if has_yours_outside(repo, user, own, &own_history, *tip) {
                 found.push((
                     kind,
                     object,
@@ -1336,7 +1349,7 @@ pub fn signed_in(
 /// the user to make one, as no check could name each change it would take in.
 fn diverged_why(kind: Kind) -> String {
     format!(
-        "its histories from your nodes have diverged. rad carry does not copy it while they stay diverged, and a change to this {} from the Radicle CLI would take in every side as yours. See {HOLDS}",
+        "its histories from your nodes have diverged. rad carry does not copy it while they stay diverged, and a change to this {} from the Radicle CLI would take in every side as yours. See {KEPT_OUT_URL}",
         kind.noun()
     )
 }
@@ -1460,7 +1473,7 @@ mod tests {
     }
 
     /// A history as a parent map, so each test draws its graph.
-    fn holds<'a>(parents: &'a [(u8, &'a [u8])]) -> impl Fn(Oid, Oid) -> bool + 'a {
+    fn contains<'a>(parents: &'a [(u8, &'a [u8])]) -> impl Fn(Oid, Oid) -> bool + 'a {
         move |a, b| {
             let mut queue = vec![a];
             let mut seen = HashSet::new();
@@ -1482,16 +1495,16 @@ mod tests {
     }
 
     #[test]
-    fn a_tip_on_top_of_your_ref_is_a_fast_forward_and_one_you_hold_needs_nothing() {
+    fn a_tip_on_top_of_your_ref_is_a_fast_forward_and_one_you_have_needs_nothing() {
         // 1 is the root, 2 yours on it, 3 a carrier's on 2
         let graph: &[(u8, &[u8])] = &[(2, &[1]), (3, &[2])];
         assert_eq!(
-            decide(Some(oid(2)), &[oid(3)], holds(graph)),
+            decide(Some(oid(2)), &[oid(3)], contains(graph)),
             Some(Step::Advance(oid(3)))
         );
-        assert_eq!(decide(Some(oid(3)), &[oid(2)], holds(graph)), None);
+        assert_eq!(decide(Some(oid(3)), &[oid(2)], contains(graph)), None);
         assert_eq!(
-            decide(None, &[oid(1), oid(3)], holds(graph)),
+            decide(None, &[oid(1), oid(3)], contains(graph)),
             Some(Step::Advance(oid(3)))
         );
     }
@@ -1501,11 +1514,11 @@ mod tests {
         // 2 is yours and 3 a carrier's, both on the root 1, and 4 a second carrier's on 3
         let graph: &[(u8, &[u8])] = &[(2, &[1]), (3, &[1]), (4, &[3])];
         assert_eq!(
-            decide(Some(oid(2)), &[oid(3), oid(4)], holds(graph)),
+            decide(Some(oid(2)), &[oid(3), oid(4)], contains(graph)),
             Some(Step::Diverged)
         );
         assert_eq!(
-            decide(None, &[oid(2), oid(4)], holds(graph)),
+            decide(None, &[oid(2), oid(4)], contains(graph)),
             Some(Step::Diverged)
         );
     }
@@ -1538,7 +1551,7 @@ mod tests {
         let root_commit = local.find_commit(root).expect("the root");
         let ours = commit("ours", &[&root_commit]);
         let theirs = commit("theirs", &[&root_commit]);
-        // The remote holds every object, as storage does behind the scratch repo's alternates
+        // The remote has every object, as storage does behind the scratch repo's alternates
         let objects = remote.join("objects");
         std::fs::write(
             scratch.join("objects").join("info").join("alternates"),
@@ -1667,7 +1680,7 @@ mod tests {
         let user = radicle::crypto::SigningKey::from(key(7));
         let signature = radicle::crypto::ExtendedSignature::try_sign(&user, new_tree.as_bytes())
             .expect("signed");
-        let gpgsig = crate::hold::signature_text(&signature).expect("pem");
+        let gpgsig = crate::report::signature_text(&signature).expect("pem");
         backend
             .commit_signed(&content, &gpgsig, Some("gpgsig"))
             .expect("a commit")
@@ -1710,8 +1723,8 @@ mod tests {
             Standing::Live => {}
             Standing::NotAdded => config.carriers.clear(),
             Standing::Forgotten => config.removed.push(nid),
-            Standing::Held => {
-                config.held = serde_json::from_value(serde_json::json!([
+            Standing::Paused => {
+                config.paused = serde_json::from_value(serde_json::json!([
                     { "nid": nid.to_human(), "by": public(9).to_human(), "id": "x", "seen": 1 },
                 ]))
                 .expect("a pause")
@@ -1728,7 +1741,7 @@ mod tests {
     }
 
     /// The stolen-node gap: a change a paused, removed, reported or never added node stamped is
-    /// never written as yours, and neither is one no node stamped, wherever storage holds it.
+    /// never written as yours, and neither is one no node stamped, wherever storage has it.
     #[test]
     fn only_a_change_a_live_node_stamped_is_copied() {
         let (_dir, repo) = storage();
@@ -1756,7 +1769,7 @@ mod tests {
             }]
         );
         for standing in [
-            Standing::Held,
+            Standing::Paused,
             Standing::Forgotten,
             Standing::Reported,
             Standing::NotAdded,
@@ -1836,7 +1849,7 @@ mod tests {
     /// phone's have diverged, nothing is copied. It waits for your next change from the Radicle
     /// CLI, which builds on every tip, and status lists it.
     #[test]
-    fn a_diverged_object_is_held() {
+    fn a_diverged_object_is_kept_out() {
         let (_dir, repo, issue, ..) = diverged();
         // Without the tablet's change, as that node is not live
         repo.backend
@@ -1853,7 +1866,7 @@ mod tests {
             "{:?}",
             read.skipped
         );
-        let whys: Vec<&str> = read.held.iter().map(|held| held.why.as_str()).collect();
+        let whys: Vec<&str> = read.kept_out.iter().map(|kept| kept.why.as_str()).collect();
         assert_eq!(
             whys,
             [
@@ -1863,10 +1876,10 @@ mod tests {
     }
 
     /// A change from the Radicle CLI takes in every tip's whole history, so where a live node's
-    /// change is built on the reported tablet's, whose own ref this repo does not hold, it would
-    /// publish the tablet's change as yours, and no advice is given.
+    /// change is built on the reported tablet's, whose own ref this repo does not have, it
+    /// would publish the tablet's change as yours, and no advice is given.
     #[test]
-    fn a_diverged_object_over_a_reported_nodes_change_is_held_without_advice() {
+    fn a_diverged_object_over_a_reported_nodes_change_is_kept_out_without_advice() {
         let (_dir, repo, issue, own, ..) = diverged();
         let user = radicle::crypto::SigningKey::from(key(7));
         let ref_of = |node: u8| issue_ref(&public(node), issue);
@@ -1895,7 +1908,7 @@ mod tests {
         config.carriers.push(config_carrier(9));
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
-        let whys: Vec<&str> = read.held.iter().map(|held| held.why.as_str()).collect();
+        let whys: Vec<&str> = read.kept_out.iter().map(|kept| kept.why.as_str()).collect();
         assert_eq!(
             whys,
             [
@@ -1905,10 +1918,10 @@ mod tests {
     }
 
     /// A change from the Radicle CLI takes in every tip, so where the reported tablet's change
-    /// of yours is among them, a hold that advised one would publish it as yours. No held line
-    /// tells the user to make one.
+    /// of yours is among them, a row that advised one would publish it as yours. No kept-out
+    /// row tells the user to make one.
     #[test]
-    fn a_redaction_hold_over_a_reported_nodes_change_gives_no_advice() {
+    fn a_redaction_kept_out_over_a_reported_nodes_change_gives_no_advice() {
         let (_dir, repo) = storage();
         let (issue, laptop) = issue_with_comment(&repo);
         let id = ObjectId::from(issue);
@@ -1941,7 +1954,7 @@ mod tests {
         let config = reported_tablet(config(Standing::Live, 8));
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
-        let whys: Vec<String> = read.held.into_iter().map(|held| held.why).collect();
+        let whys: Vec<String> = read.kept_out.into_iter().map(|kept| kept.why).collect();
         assert_eq!(
             whys,
             [
@@ -1998,8 +2011,9 @@ mod tests {
 
     /// Anyone can commit a live phone's old change again with other parents, and it still
     /// verifies, as neither signature covers parents. Over your newer change it would apply as
-    /// your newest action. In a stranger's namespace it is no candidate and holds nothing back,
-    /// and in the phone's own, as when the phone built on it, it is held and status lists it.
+    /// your newest action. In a stranger's namespace it is no candidate and keeps nothing out,
+    /// and in the phone's own, as when the phone built on it, it is kept out and status lists
+    /// it.
     #[test]
     fn a_change_committed_again_under_other_parents_is_not_copied() {
         let (_dir, repo) = storage();
@@ -2048,7 +2062,7 @@ mod tests {
             set(5, graft);
             let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
             assert_eq!(read.copies, Vec::new(), "{:?}", read.skipped);
-            assert_eq!(read.held, Vec::new());
+            assert_eq!(read.kept_out, Vec::new());
             assert!(
                 read.skipped.iter().any(
                     |line| line.contains(&format!("{graft}")) && line.contains("own namespace")
@@ -2067,7 +2081,7 @@ mod tests {
                 "{:?}",
                 read.skipped
             );
-            assert_eq!(read.held.len(), 1, "{:?}", read.held);
+            assert_eq!(read.kept_out.len(), 1, "{:?}", read.kept_out);
         }
         // The phone's next change copies while a stranger's copy sits beside it
         repo.backend
@@ -2085,14 +2099,14 @@ mod tests {
         set(8, next);
         set(5, grafts[0]);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(read.held, Vec::new());
+        assert_eq!(read.kept_out, Vec::new());
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
         assert_eq!(read.copies[0].to, next);
     }
 
     /// A live node can redact or edit only your work that it made itself. Its redaction or
-    /// edit of the laptop's comment is held, since nothing copied can bring that text back,
-    /// and its redaction of its own comment is copied.
+    /// edit of the laptop's comment is kept out, since nothing copied can bring that text
+    /// back, and its redaction of its own comment is copied.
     #[test]
     fn a_redaction_or_edit_of_your_work_another_node_made_is_not_copied() {
         let (_dir, repo) = storage();
@@ -2128,9 +2142,9 @@ mod tests {
             read.skipped
         );
         assert_eq!(
-            read.held
+            read.kept_out
                 .iter()
-                .map(|held| held.subject.clone())
+                .map(|kept| kept.subject.clone())
                 .collect::<Vec<_>>(),
             vec![format!("Issue {} \"an issue\"", &issue.to_string()[..7])]
         );
@@ -2162,7 +2176,7 @@ mod tests {
                 "{:?}",
                 read.skipped
             );
-            assert_eq!(read.held.len(), 1, "{:?}", read.held);
+            assert_eq!(read.kept_out.len(), 1, "{:?}", read.kept_out);
             repo.backend
                 .find_reference(&phones)
                 .and_then(|mut reference| reference.delete())
@@ -2186,7 +2200,7 @@ mod tests {
         set(&phones, redaction);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.skipped, Vec::<String>::new());
-        assert_eq!(read.held, Vec::new());
+        assert_eq!(read.kept_out, Vec::new());
         assert_eq!(read.copies.len(), 1);
         assert_eq!(read.copies[0].to, redaction);
 
@@ -2213,14 +2227,14 @@ mod tests {
         set(&mine, laptop);
         set(&phones, edit);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(read.held, Vec::new(), "{:?}", read.skipped);
+        assert_eq!(read.kept_out, Vec::new(), "{:?}", read.skipped);
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
         assert_eq!(read.copies[0].to, edit);
     }
 
     /// heartwood walks every parent of a change whatever object it names, so a change of
     /// another kind under a live node's tip hides nothing: the reported tablet's change under
-    /// it still holds the tip back.
+    /// it still keeps the tip out.
     #[test]
     fn a_change_of_another_kind_under_a_tip_hides_nothing_under_it() {
         let (_dir, repo, issue, _, phone, tablet) = diverged();
@@ -2348,7 +2362,7 @@ mod tests {
     }
 
     /// The merge step alone decides what is merged. A phone's change on top of its own Merge of
-    /// yours waits until your default branch holds the merged commit.
+    /// yours waits until your default branch has the merged commit.
     #[test]
     fn a_merge_of_yours_is_not_copied_before_it_is_pushed() {
         let (_dir, repo) = storage();
@@ -2591,7 +2605,7 @@ mod tests {
         let config = config(Standing::Live, 8);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
-        assert_eq!(read.held, Vec::new());
+        assert_eq!(read.kept_out, Vec::new());
         assert!(
             read.skipped
                 .iter()
@@ -2611,14 +2625,14 @@ mod tests {
         set(7, other);
         set(8, comment);
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
-        assert_eq!(read.held.len(), 1);
+        assert_eq!(read.kept_out.len(), 1);
     }
 
     /// heartwood's merge push writes a Merge whose parents are every namespace's tip of each
     /// patch it merges, so a change of yours the reported phone wrote there would be published
     /// as yours. The merge waits while one is there, and a live phone's change lets it go.
     #[test]
-    fn a_merge_waits_while_any_namespace_holds_a_change_of_yours_no_live_node_made() {
+    fn a_merge_waits_while_any_namespace_has_a_change_of_yours_no_live_node_made() {
         let (_dir, repo) = storage();
         let tree = repo.backend.treebuilder(None).expect("a tree");
         let tree = repo
@@ -2702,7 +2716,7 @@ mod tests {
             .expect("read"),
             Vec::new()
         );
-        // A push whose range holds no revision head of the patch writes no Merge on it
+        // A push whose range has no revision head of the patch writes no Merge on it
         assert_eq!(
             unchosen(
                 &repo,

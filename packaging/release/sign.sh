@@ -4,7 +4,7 @@
 #
 # Sign a release's checksum file with an ssh key named in packaging/release/allowed_signers.
 #
-#   ./packaging/release/sign.sh <directory holding sha256sums.txt>
+#   ./packaging/release/sign.sh <directory with sha256sums.txt>
 #
 # The key comes from, in order:
 #   RELEASE_SIGNING_KEY  the private key itself, in the environment. What CI uses.
@@ -12,7 +12,7 @@
 #   ssh-agent            whatever is loaded, if neither is set. What a person uses.
 set -euo pipefail
 
-DIR="${1:?usage: sign.sh <directory holding sha256sums.txt>}"
+DIR="${1:?usage: sign.sh <directory with sha256sums.txt>}"
 SUMS="$DIR/sha256sums.txt"
 NAMESPACE="radicle.tools"
 

@@ -78,8 +78,8 @@ pub fn seeding(profile: &Profile, rid: &RepoId) -> Result<Seeding, Error> {
 pub enum Fetched {
     /// At least one seed answered, and so did each of your preferred seeds that seeds it.
     Reached,
-    /// One of your preferred seeds that seeds it did not answer, whatever else did, so a stop
-    /// request or a Merge sitting only there was not read. Each such seed, with why.
+    /// One of your preferred seeds that seeds it did not answer, whatever else did, so a
+    /// report or a Merge sitting only there was not read. Each such seed, with why.
     Missed { seeds: Vec<(NodeId, String)> },
     /// No seed keeps it: the node knows none other than itself, connected or not, as for a
     /// repo `rad init` made that was never published, or each it knows refused it. `dropped`
@@ -98,11 +98,11 @@ pub enum Answer {
     Fetched,
     /// It closed every fetch of the repo before sending anything, over a session that stayed
     /// up, for `REFUSAL_SETTLES`, which is what heartwood's node does for a repo it does not
-    /// have or blocks. A stop request lives in the repo's refs, so a seed without the repo
-    /// holds none. One that keeps the repo but turns it away serves none, so waiting on it
+    /// have or blocks. A report lives in the repo's refs, so a seed without the repo
+    /// has none. One that keeps the repo but turns it away serves none, so waiting on it
     /// waits for good.
     Refused,
-    /// It did not answer, with why, so it may hold what this node has not read.
+    /// It did not answer, with why, so it may have what this node has not read.
     Failed(String),
 }
 
@@ -156,7 +156,7 @@ pub struct Refusals {
     unstarted: Option<String>,
     /// How many streams of your node's events have ended, counted by the thread that reads them.
     ended: Arc<AtomicU64>,
-    /// That count when the stream began in which the seeds showed what `shown` holds.
+    /// That count when the stream began in which the seeds showed what `shown` has.
     asked_in: u64,
 }
 
@@ -220,7 +220,7 @@ impl Refusals {
     }
 }
 
-/// How long a seed that gave a `Probe` no answer is not asked again, as each try holds up every
+/// How long a seed that gave a `Probe` no answer is not asked again, as each try delays every
 /// other repo and leaves one more node in the seed's database.
 const UNSHOWN_PAUSE: Duration = Duration::from_secs(5 * 60);
 
@@ -235,7 +235,7 @@ fn refusal_window(seen: Option<(Instant, Instant)>, now: Instant) -> (Instant, I
 
 /// Fetches `rid` from every connected node that seeds it, as `rad sync --fetch` does from the
 /// connected ones, and from each of your preferred seeds the node knows seeds it, connected or
-/// not, since a stop request may sit only there.
+/// not, since a report may sit only there.
 pub fn fetch(
     node: &mut Node,
     profile: &Profile,
@@ -398,7 +398,7 @@ const RESTORED: &str =
 
 /// Why a report waits in a repo only this computer has, as a private one can be. See
 /// `is_quiet` in `src/main.rs` for when it needs the user.
-pub const NO_HOLDER: &str = "no other node is known to have this repository yet, so the report waits until one does. If a seed of yours has it, check that the seed is running";
+pub const NO_OTHER_NODE: &str = "no other node is known to have this repository yet, so the report waits until one does. If a seed of yours has it, check that the seed is running";
 
 /// What rad carry is about to sign in a repo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -410,8 +410,8 @@ enum Signing {
 }
 
 /// Whether what a node says of your signed refs counts. One you reported or blocked never does,
-/// or a stolen node could hold back its own report. One you added does, as it can be the only
-/// seed that has your newer work.
+/// or a stolen node could keep its own report from going out. One you added does, as it can be
+/// the only seed that has your newer work.
 fn is_counted(standing: rule::Standing, is_blocked: bool) -> bool {
     !is_blocked && standing != rule::Standing::Reported
 }
@@ -462,7 +462,7 @@ fn addresses(profile: &Profile) -> BTreeMap<NodeId, Vec<Address>> {
 
 /// Refuses to sign a merge or a copy in `rid` until each seed in your config that is known to have
 /// the repo has answered a fetch of it, and as `refuse_unshown` and `refuse_fork` do. The fetch can
-/// bring a stop request or a change the write must heed, so ask before anything is read for the
+/// bring a report or a change the write must heed, so ask before anything is read for the
 /// write, and before `carry/lock` is taken, as a silent seed takes `FETCH_TIMEOUT`.
 pub fn ask_seeds(
     profile: &Profile,
@@ -478,8 +478,8 @@ pub fn ask_seeds(
 /// CLI's node running as you. It fetches nothing, see `ask_seeds`. A pass is not proof. A node
 /// keeps and relays only the last announcement of a repo from each node, which may name another
 /// namespace than yours, and heartwood ignores what a seed has in your own namespace when it
-/// fetches a repo it holds. So call it right before each write, with the `refusals` of the ask, as
-/// the home can have changed since.
+/// fetches a repo it has. So call it right before each write, with the `refusals` of the ask,
+/// as the home can have changed since.
 pub fn refuse_fork(
     profile: &Profile,
     config: &Config,
@@ -520,13 +520,13 @@ fn refuse(
         .seeds_for(rid, [*profile.id()])
         .context("asking the node for seeds")?;
     let mut compared = counted(profile, config, configured(profile))?;
-    let holders = counted(profile, config, seeds.iter().map(|seed| seed.nid))?;
-    if signing == Signing::Report && holders.is_empty() {
-        return Err(Error::refusal(NO_HOLDER));
+    let sources = counted(profile, config, seeds.iter().map(|seed| seed.nid))?;
+    if signing == Signing::Report && sources.is_empty() {
+        return Err(Error::refusal(NO_OTHER_NODE));
     }
-    let awaited: BTreeSet<NodeId> = compared.intersection(&holders).copied().collect();
+    let awaited: BTreeSet<NodeId> = compared.intersection(&sources).copied().collect();
     let names_seed = !compared.is_empty();
-    let connected: BTreeSet<NodeId> = holders
+    let connected: BTreeSet<NodeId> = sources
         .iter()
         .filter(|nid| seeds.is_connected(nid))
         .copied()
@@ -564,7 +564,7 @@ fn refuse(
         Some(refusals) => match unanswered(signing, &awaited, &answers) {
             Some(why) => Err(Error::wait(why)),
             None => refuse_unshown(
-                &mut node, profile, config, rid, &holders, &answers, refusals,
+                &mut node, profile, config, rid, &sources, &answers, refusals,
             ),
         },
     }
@@ -585,7 +585,7 @@ fn is_public(profile: &Profile, rid: RepoId) -> Result<bool, Error> {
 /// in `rid`, once while this runs, and while yours here do not build on them. This is what tells a
 /// home restored from a backup, as nothing in the home can. Each preferred seed is waited for. A
 /// `node.connect` peer is only while it is known to have the repo, as one that is often off would
-/// hold back repos it never had, and is asked anyway where it is up. A private repo is not
+/// delay repos it never had, and is asked anyway where it is up. A private repo is not
 /// asked about, as a seed only shows it to a node on its allow list, and its id must not reach
 /// other seeds. `answers` are those of the fetch your own node just made.
 fn refuse_unshown(
@@ -593,7 +593,7 @@ fn refuse_unshown(
     profile: &Profile,
     config: &Config,
     rid: RepoId,
-    holders: &BTreeSet<NodeId>,
+    sources: &BTreeSet<NodeId>,
     answers: &BTreeMap<NodeId, Answer>,
     refusals: &mut Refusals,
 ) -> Result<(), Error> {
@@ -609,7 +609,7 @@ fn refuse_unshown(
     // time each turns the fetch away counts from now
     let mut waits = None;
     for (nid, addresses) in addresses(profile) {
-        let is_awaited = preferred.contains(&nid) || holders.contains(&nid);
+        let is_awaited = preferred.contains(&nid) || sources.contains(&nid);
         if !seeds.contains(&nid) || refusals.shown.contains_key(&(rid, nid)) {
             continue;
         }
@@ -1012,7 +1012,7 @@ pub fn is_report_taken(
         .storage
         .repository(rid)
         .context("opening the repo")?;
-    let name = format!("{}{}", crate::hold::PREFIX, reported.to_human());
+    let name = format!("{}{}", crate::report::PREFIX, reported.to_human());
     for head in heads {
         if names_ref(&repo.backend, head, &name)? {
             return Ok(true);
@@ -1033,14 +1033,15 @@ fn names_ref(repo: &raw::Repository, head: raw::Oid, name: &str) -> Result<bool,
     let tree = commit.tree().context(READING)?;
     let entry = tree.get_path(Path::new("refs")).context(READING)?;
     let blob = repo.find_blob(entry.id()).context(READING)?;
-    Ok(String::from_utf8_lossy(blob.content())
-        .lines()
-        .any(|line| line.split_once(' ').is_some_and(|(_, held)| held == name)))
+    Ok(String::from_utf8_lossy(blob.content()).lines().any(|line| {
+        line.split_once(' ')
+            .is_some_and(|(_, listed)| listed == name)
+    }))
 }
 
 /// Refuses while one of `seeds` announces signed refs of yours that yours in `rid` do not build
 /// on. Signing over them forks your history for good, and seeds then refuse it. heartwood never
-/// fetches a node's own refs into a repo it holds, so no fetch catches up.
+/// fetches a node's own refs into a repo it has, so no fetch catches up.
 fn refuse_behind(profile: &Profile, rid: RepoId, seeds: &BTreeSet<NodeId>) -> Result<(), Error> {
     const READING: &str = "reading which of your signed refs each node has";
     let database = profile.database().context("opening the node's database")?;
@@ -1076,7 +1077,7 @@ fn ahead(
     };
     for (nid, head) in announced {
         let head = raw::Oid::from(*head);
-        let is_held = match (own, repo.find_commit(head)) {
+        let is_built_on = match (own, repo.find_commit(head)) {
             (None, _) => false,
             (Some(own), Ok(_)) => {
                 own == head
@@ -1087,7 +1088,7 @@ fn ahead(
             (Some(_), Err(err)) if err.code() == raw::ErrorCode::NotFound => false,
             (Some(_), Err(err)) => return Err(err).context("reading your signed refs"),
         };
-        if !is_held {
+        if !is_built_on {
             return Ok(Some(*nid));
         }
     }
@@ -1200,7 +1201,7 @@ mod tests {
         let repo = raw::Repository::init_bare(dir.path()).expect("a repo");
         let who = raw::Signature::new("t", "t@t", &raw::Time::new(1, 0)).expect("who");
         let oid = "ab".repeat(20);
-        let listed = format!("{oid} refs/carry/hold/one\n{oid} refs/heads/master\n");
+        let listed = format!("{oid} refs/carry/reports/one\n{oid} refs/heads/master\n");
         let blob = repo.blob(listed.as_bytes()).expect("a blob");
         let mut tree = repo.treebuilder(None).expect("a tree");
         tree.insert("refs", blob, 0o100_644).expect("an entry");
@@ -1211,15 +1212,15 @@ mod tests {
             .commit(None, &who, &who, "refs", &tree, &[])
             .expect("a commit");
         let names = |head, name| names_ref(&repo, head, name).expect("read");
-        assert!(names(head, "refs/carry/hold/one"));
-        assert!(!names(head, "refs/carry/hold/on"));
+        assert!(names(head, "refs/carry/reports/one"));
+        assert!(!names(head, "refs/carry/reports/on"));
         let lacking = raw::Oid::from_str(&oid).expect("an oid");
-        assert!(!names(lacking, "refs/carry/hold/one"));
+        assert!(!names(lacking, "refs/carry/reports/one"));
     }
 
     /// Anything signed over newer work of yours splits your history for good, so a seed that did
-    /// not answer holds it back, and one that dropped the repo speaks for itself only. A push or a
-    /// copy needs no other node, as a config may name no seed.
+    /// not answer makes it wait, and one that dropped the repo speaks for itself only. A push
+    /// or a copy needs no other node, as a config may name no seed.
     #[test]
     fn a_write_waits_for_each_awaited_seed_and_a_report_for_one_node_that_has_the_repo_too() {
         let awaited: BTreeSet<NodeId> = [nid(1)].into();
@@ -1329,14 +1330,14 @@ mod tests {
         assert_eq!(told(&[2], &[1, 5], false), set(&[1, 2]));
     }
 
-    /// A stolen node must not hold back the report of it, but one you added can be the only
+    /// A stolen node must not delay the report of it, but one you added can be the only
     /// seed that has your newer work.
     #[test]
     fn every_node_counts_but_a_reported_or_blocked_one() {
         use rule::Standing;
         for standing in [
             Standing::Live,
-            Standing::Held,
+            Standing::Paused,
             Standing::NotAdded,
             Standing::Forgotten,
         ] {
@@ -1346,7 +1347,7 @@ mod tests {
         assert!(!is_counted(Standing::Reported, false));
     }
 
-    /// A stop request may sit only at one of your preferred seeds, so one that seeds the repo
+    /// A report may sit only at one of your preferred seeds, so one that seeds the repo
     /// and did not answer, or was never asked as it is not connected, is missed though another
     /// seed answered. A preferred seed the node does not know seeds the repo is not.
     #[test]
@@ -1384,7 +1385,7 @@ mod tests {
     }
 
     /// A seed that has turned away every fetch of the repo for ten minutes, over a session
-    /// that stayed up, holds no stop request it will give, so it stops counting as a seed of
+    /// that stayed up, has no report it will give, so it stops counting as a seed of
     /// it. A shorter refusal may be a seed that keeps the repo and failed for a moment, and a
     /// seed that is down did not answer, so both still wait.
     #[test]

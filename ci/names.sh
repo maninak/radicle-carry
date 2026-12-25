@@ -44,7 +44,7 @@ enforce() {
 	rules=$((rules + 1))
 }
 
-# A local named after how the value arrived, not what it holds. The four binding forms are
+# A local named after how the value arrived, not what it is. The four binding forms are
 # `let`, a tuple, `if let`/`while let` and `for`. A closure parameter `|val|` cannot be told
 # from a bitwise or without parsing.
 placeholders='out|err|res|ret|val|tmp|data|thing|item|result'
@@ -67,12 +67,12 @@ enforce rule_named_for_nothing \
     let ret = two();
     let thing = three();
     let result = four();' \
-	'a local named after how it arrived, not what it holds'
+	'a local named after how it arrived, not what it is'
 
 # A bool that does not read as a claim, so a call site cannot be checked by eye. `src/main.rs`
 # is exempt, because the command line is declared there and each flag's field is a long flag
 # scripts use.
-claims='(is|are|has|have|was|were|can|should|must|will|does|did|uses|holds|needs|keeps|stops|starts|retires|assumes)'
+claims='(is|are|has|have|was|were|can|should|must|will|does|did|uses|needs|keeps|stops|starts|retires|assumes)'
 visibility='(pub(\([^)]*\))? )?'
 rule_bool_without_a_claim() {
 	# shellcheck disable=SC2086 # split on purpose, see rule one

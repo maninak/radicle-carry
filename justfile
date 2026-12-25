@@ -3,7 +3,7 @@
 default:
     @just --list
 
-# The workflow runs these same `ci/` checks, and `ci/pins.sh` holds the two lists equal
+# The workflow runs these same `ci/` checks, and `ci/pins.sh` keeps the two lists equal
 
 # What CI runs on every push, in the order that fails fastest
 check: fmt-check audit-map names messages shell pins examples-check lint test
@@ -45,14 +45,14 @@ shell:
 pins:
     ci/pins.sh
 
-# Copy Grove's shared fixtures in (the carrier merge case list, the node stamp vectors and the stop
-# request vectors), each with a header naming its commit and sha256, so the code here and Grove's
-# run the same bytes. Vendor from a committed Grove checkout.
+# Copy Grove's shared fixtures in (the carrier merge case list, the node stamp vectors and the
+# report vectors), each with a header naming its commit and sha256, so the code here and
+# Grove's run the same bytes. Vendor from a committed Grove checkout.
 vendor-cases grove:
     #!/usr/bin/env sh
     set -eu
     commit=$(git -C "{{grove}}" rev-parse HEAD)
-    for name in carrier-merge-cases node-stamp-vectors stop-request-vectors; do
+    for name in carrier-merge-cases node-stamp-vectors report-vectors; do
         src=packages/core/test/fixtures/$name.json
         if [ ! -f "{{grove}}/$src" ]; then
             echo "{{grove}} has no $src" >&2
@@ -74,14 +74,15 @@ vendor-cases grove:
         echo "vendored $src at $commit"
     done
 
-# The tests only hold the vendored bytes to their own headers, so this is the one check that the
-# copies here are still Grove's. Run it on every fixture bump and every radicle pin bump.
+# The tests only check the vendored bytes against their own headers, so this is the one check
+# that the copies here are still Grove's. Run it on every fixture bump and every radicle pin
+# bump.
 
 # Fail unless each of Grove's fixtures at the checkout's HEAD has the sha256 its vendored header names
 cases-drift grove:
     #!/usr/bin/env sh
     set -eu
-    for name in carrier-merge-cases node-stamp-vectors stop-request-vectors; do
+    for name in carrier-merge-cases node-stamp-vectors report-vectors; do
         src=packages/core/test/fixtures/$name.json
         want=$(sed -n 's/^sha256: //p' "tests/fixtures/$name.vendored")
         if ! git -C "{{grove}}" cat-file -e "HEAD:$src" 2>/dev/null; then

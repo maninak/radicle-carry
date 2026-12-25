@@ -2,11 +2,11 @@
 //! profile's key and publishes it in another node's namespace, as Grove does on a phone.
 //!
 //! `carry_sim sign <rid> <patch> <revision> <commit> <scratch-storage>` runs as the signer
-//! (`RAD_HOME` of the key holder) and prints the patch tip it wrote in the scratch storage.
+//! (`RAD_HOME` of that profile) and prints the patch tip it wrote in the scratch storage.
 //! `carry_sim comment <rid> <patch> <revision> <scratch-storage>` does the same for a comment by
-//! the profile's key, which takes every tip the scratch storage holds as a parent.
+//! the profile's key, which takes every tip the scratch storage has as a parent.
 //! `carry_sim revise <rid> <patch> <base> <head> <scratch-storage>` adds a revision by the
-//! profile's key, whose head commit the scratch storage must hold.
+//! profile's key, whose head commit the scratch storage must have.
 //! `carry_sim redact <rid> <patch> <revision> <comment> <scratch-storage>` deletes a comment
 //! on that revision as the profile's key.
 //! `carry_sim publish <rid> <patch> <tip> <scratch-storage>` runs as the carrier, takes that
@@ -15,10 +15,10 @@
 //! prints its id, which is also its tip, and
 //! `carry_sim publish-issue <rid> <issue> <tip> <scratch-storage>` publishes it as `publish`
 //! does a patch.
-//! `carry_sim hold <rid> <by> <node> <scratch-storage>` runs as the user and writes a stop
-//! request from node `by` naming node `node`, printing its commit, and
-//! `carry_sim publish-hold <rid> <node> <commit> <scratch-storage>` runs as `by` and publishes
-//! it at `refs/carry/hold/<node>` in its own namespace.
+//! `carry_sim report <rid> <by> <node> <scratch-storage>` runs as the user and writes a report
+//! from node `by` naming node `node`, printing its commit, and
+//! `carry_sim publish-report <rid> <node> <commit> <scratch-storage>` runs as `by` and
+//! publishes it at `refs/carry/reports/<node>` in its own namespace.
 //!
 //! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment`, `revise`,
 //! `redact` and `issue` stamp the change with that node's private key, as a carrier node names
@@ -78,11 +78,11 @@ fn main() -> ExitCode {
             tip,
             scratch,
         ),
-        ["hold", rid, by, node, scratch] => hold(rid, by, node, scratch),
-        ["publish-hold", rid, node, commit, scratch] => {
-            publish(rid, &format!("refs/carry/hold/{node}"), commit, scratch)
+        ["report", rid, by, node, scratch] => report(rid, by, node, scratch),
+        ["publish-report", rid, node, commit, scratch] => {
+            publish(rid, &format!("refs/carry/reports/{node}"), commit, scratch)
         }
-        _ => Err("usage: carry_sim sign|comment|revise|redact|publish|issue|publish-issue|hold|publish-hold ...".into()),
+        _ => Err("usage: carry_sim sign|comment|revise|redact|publish|issue|publish-issue|report|publish-report ...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -268,9 +268,9 @@ fn stamp(
     Ok(repo.commit_signed(&content, pem.trim_end(), Some("gpgsig"))?)
 }
 
-/// Writes a stop request from `by` naming `node`, signed by the profile's key, in the scratch
+/// Writes a report from `by` naming `node`, signed by the profile's key, in the scratch
 /// storage, and prints its commit.
-fn hold(rid: &str, by: &str, node: &str, scratch: &str) -> Result<()> {
+fn report(rid: &str, by: &str, node: &str, scratch: &str) -> Result<()> {
     let profile = Profile::load()?;
     let rid: RepoId = rid.parse()?;
     let signer = profile.signer()?;
@@ -287,7 +287,7 @@ fn hold(rid: &str, by: &str, node: &str, scratch: &str) -> Result<()> {
     let body = format!(r#"{{"by":"{by}","id":"{id}","node":"{node}","v":1}}"#);
     let blob = repo.blob(body.as_bytes())?;
     let mut builder = repo.treebuilder(None)?;
-    builder.insert("hold", blob, 0o100644)?;
+    builder.insert("report", blob, 0o100644)?;
     let tree = repo.find_tree(builder.write()?)?;
     let who = git::raw::Signature::now(
         profile.config.alias().as_str(),
@@ -327,7 +327,7 @@ fn publish(rid: &str, reference: &str, tip: &str, scratch: &str) -> Result<()> {
         .args(["fetch", "--quiet", "--no-tags"])
         .arg(format!("{scratch}/{z}"))
         .arg(format!("{tip}:{target}"))
-        // A stop request is a parentless commit, so a later one replaces it
+        // A report is a parentless commit, so a later one replaces it
         .status()?;
     if !status.success() {
         return Err("git fetch of the signed change failed".into());

@@ -13,7 +13,7 @@
 # that drifts from the pool gives apt clients an unexplained hash mismatch.
 #
 # Needs apt-utils (apt-ftparchive), gpg and rclone. In CI, APT_GPG_PRIVATE_KEY and
-# APT_GPG_PASSPHRASE hold the signing key, and R2_* the bucket credentials.
+# APT_GPG_PASSPHRASE are the signing key, and R2_* the bucket credentials.
 set -euo pipefail
 
 INCOMING="${1:?usage: publish.sh <directory of .deb files>}"

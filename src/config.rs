@@ -45,31 +45,31 @@ pub struct Carrier {
     pub other: BTreeMap<String, serde_json::Value>,
 }
 
-/// A node a stop request paused: nothing it stamped is pushed until `add` lifts the pause or
+/// A node a report paused: nothing it stamped is pushed until `add` lifts the pause or
 /// `report` makes it final.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct Held {
+pub struct Paused {
     pub nid: NodeId,
     /// Its `add` name, when it was added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The node whose namespace holds the request.
+    /// The node whose namespace has the report.
     pub by: NodeId,
-    /// The request's id, or its tree when its body carries no id this build reads, which `add`
+    /// The report's id, or its tree when its body carries no id this build reads, which `add`
     /// answers.
     pub id: String,
-    /// When this node read the request, in seconds since the epoch.
+    /// When this node read the report, in seconds since the epoch.
     pub seen: u64,
-    /// Set when the request's body is of a version this build cannot read in full. It pauses
+    /// Set when the report's body is of a version this build cannot read in full. It pauses
     /// all the same.
     #[serde(default, rename = "unread", skip_serializing_if = "std::ops::Not::not")]
     pub is_unread: bool,
 }
 
-/// A stop request `add` answered: the node it paused and its id, or its tree when its body
-/// carries no id this build reads. Keyed by the request's id and not its tree, because a node of
-/// the user's that changes its key writes the same request again in its new namespace, which
+/// A report `add` answered: the node it paused and its id, or its tree when its body
+/// carries no id this build reads. Keyed by the report's id and not its tree, because a node
+/// of the user's that changes its key writes the same report again in its new namespace, which
 /// is a new tree.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Answered {
@@ -122,18 +122,15 @@ pub struct Config {
     pub carriers: Vec<Carrier>,
     /// Carriers `rm` removed. Rule 1 refuses a Merge their stamp names and rule 3 stops
     /// counting a revision it names, wherever the change is found.
-    // `forgotten` is the key an older config wrote, and without the alias its removed carriers
-    // would load as none and could push again. Revisit when 0.1.0 has shipped with `removed`
-    // for a release cycle.
-    #[serde(default, alias = "forgotten")]
-    pub removed: Vec<NodeId>,
-    /// Nodes a stop request paused.
     #[serde(default)]
-    pub held: Vec<Held>,
+    pub removed: Vec<NodeId>,
+    /// Nodes a report paused.
+    #[serde(default)]
+    pub paused: Vec<Paused>,
     /// Nodes reported stolen.
     #[serde(default)]
     pub reported: Vec<Reported>,
-    /// The stop requests `add` answered, which pause nothing again.
+    /// The reports `add` answered, which pause nothing again.
     #[serde(default)]
     pub answered: Vec<Answered>,
     /// Acts queued while the node was down.
@@ -158,7 +155,7 @@ impl Default for Config {
             version: VERSION,
             carriers: Vec::new(),
             removed: Vec::new(),
-            held: Vec::new(),
+            paused: Vec::new(),
             reported: Vec::new(),
             answered: Vec::new(),
             pending: Vec::new(),
@@ -177,8 +174,8 @@ impl Config {
         self.reported.iter().find(|reported| reported.nid == *nid)
     }
 
-    pub fn held(&self, nid: &NodeId) -> Option<&Held> {
-        self.held.iter().find(|held| held.nid == *nid)
+    pub fn paused(&self, nid: &NodeId) -> Option<&Paused> {
+        self.paused.iter().find(|paused| paused.nid == *nid)
     }
 
     /// Where `nid` stands. The strictest list it is on decides, so a node on two lists never
@@ -188,8 +185,8 @@ impl Config {
             Standing::Reported
         } else if self.removed.contains(nid) {
             Standing::Forgotten
-        } else if self.held(nid).is_some() {
-            Standing::Held
+        } else if self.paused(nid).is_some() {
+            Standing::Paused
         } else if self.carrier(nid).is_some() {
             Standing::Live
         } else {
@@ -204,7 +201,7 @@ impl Config {
             .iter()
             .map(|carrier| carrier.nid)
             .chain(self.removed.iter().copied())
-            .chain(self.held.iter().map(|held| held.nid))
+            .chain(self.paused.iter().map(|paused| paused.nid))
             .chain(self.reported.iter().map(|reported| reported.nid));
         nids.map(|nid| (nid, self.standing(&nid))).collect()
     }
@@ -214,7 +211,7 @@ impl Config {
         self.carrier(nid)
             .map(|carrier| carrier.name.as_str())
             .or_else(|| self.reported(nid).map(|reported| reported.name.as_str()))
-            .or_else(|| self.held(nid).and_then(|held| held.name.as_deref()))
+            .or_else(|| self.paused(nid).and_then(|paused| paused.name.as_deref()))
     }
 }
 
@@ -485,7 +482,7 @@ mod tests {
         let phone = "z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3";
         let old = "z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX";
         let v1 = format!(
-            r#"{{"version":1,"carriers":[{{"nid":"{phone}","name":"phone","added":1,"followedBefore":false}}],"forgotten":["{old}"],"later":{{"kept":true}}}}"#
+            r#"{{"version":1,"carriers":[{{"nid":"{phone}","name":"phone","added":1,"followedBefore":false}}],"removed":["{old}"],"later":{{"kept":true}}}}"#
         );
         fs::write(path(dir.path()), &v1).expect("the config is written");
         let config = load(dir.path()).expect("a version 1 config reads");

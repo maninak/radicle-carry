@@ -5,10 +5,10 @@ mod config;
 mod copy;
 mod credits;
 mod error;
-mod hold;
 mod node;
 mod probe;
 mod push;
+mod report;
 mod rule;
 mod run;
 mod service;
@@ -485,7 +485,8 @@ fn parse_name(name: &str) -> Result<String, String> {
 
 /// The `--name` argument of an `add` command printed for `name` to paste, a `<name>` placeholder
 /// unless every character of `name` reads as plain text inside single quotes in any shell, since
-/// a user may paste it into fish, which quotes differently, and a name may hold bidi controls.
+/// a user may paste it into fish, which quotes differently, and a name may contain bidi
+/// controls.
 fn name_arg(name: &str) -> String {
     let is_plain = !name.is_empty()
         && name
@@ -591,7 +592,7 @@ fn print_after_push(style: Style, line: Option<&str>) {
 }
 
 /// Fetches every watched repo before `add` takes a node back, so a Merge it signed while
-/// paused or removed that a seed holds and this node did not fetch yet is set aside too. One
+/// paused or removed that a seed has and this node did not fetch yet is set aside too. One
 /// that cannot be fetched refuses the `add`, because that Merge would push once it arrived.
 fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     let shown = state::printable(name);
@@ -663,10 +664,10 @@ fn fetch_every_repo(profile: &Profile, name: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every Merge `nid` stamped that storage holds now, of a commit your default branch lacks,
+/// Every Merge `nid` stamped that storage has now, of a commit your default branch lacks,
 /// for `add` to set aside when it lifts a pause or takes back a removed node, each with
 /// whether its patch may still be open. One on an archived or merged patch is set aside too,
-/// since that patch can be opened again, while one your branch holds has nothing to push. A
+/// since that patch can be opened again, while one your branch has leaves nothing to push. A
 /// repo that cannot be read refuses the `add`, because a Merge left out would be pushed.
 fn stamped_merges(
     profile: &Profile,
@@ -707,20 +708,20 @@ fn stamped_merges(
     Ok(found)
 }
 
-/// Every stop request in storage that names `nid`, which `add` answers so none of them pauses
+/// Every report in storage that names `nid`, which `add` answers so none of them pauses
 /// it again.
-fn requests_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<hold::Request>, Failure> {
-    let mut requests = Vec::new();
+fn reports_naming(profile: &Profile, nid: &NodeId) -> Result<Vec<report::Report>, Failure> {
+    let mut reports = Vec::new();
     for rid in run::repos(profile.storage.path())? {
-        let read = run::read_repo_stops(profile, rid)
-            .map_err(|err| Error::msg(format!("reading the stop requests in {rid}"), err))?;
-        requests.extend(
-            read.requests
+        let read = run::read_repo_reports(profile, rid)
+            .map_err(|err| Error::msg(format!("reading the reports in {rid}"), err))?;
+        reports.extend(
+            read.reports
                 .into_iter()
-                .filter(|request| request.node == *nid),
+                .filter(|report| report.node == *nid),
         );
     }
-    Ok(requests)
+    Ok(reports)
 }
 
 /// How a message names a reported node at its start: its name, or `Node <NID>` when it had none.
@@ -750,18 +751,18 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         )));
     }
     // The report is still in storage when a restored home lost the config that named it. A
-    // storage this cannot read holds every push, so the error shows there
-    if requests_naming(&profile, &nid)
-        .is_ok_and(|requests| requests.iter().any(|request| request.is_final))
+    // storage this cannot read stops every push, so the error shows there
+    if reports_naming(&profile, &nid)
+        .is_ok_and(|reports| reports.iter().any(|report| report.is_final))
     {
         return Err(refused(format!(
             "Node {nid} was reported stolen, and a report is final. Reset that node and add its new Node ID"
         )));
     }
-    let held = config.held(&nid).cloned();
+    let paused = config.paused(&nid).cloned();
     let name = name
         .or_else(|| config.carrier(&nid).map(|carrier| carrier.name.clone()))
-        .or_else(|| held.as_ref().and_then(|held| held.name.clone()))
+        .or_else(|| paused.as_ref().and_then(|paused| paused.name.clone()))
         .unwrap_or_else(|| {
             carrier_name(
                 profile
@@ -772,7 +773,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
             )
         });
     let is_added = config.carrier(&nid).is_some();
-    if is_added && held.is_none() {
+    if is_added && paused.is_none() {
         println!(
             "{} {} was already added.",
             style.dot_mark(),
@@ -784,14 +785,14 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
     // A lift or a return sets aside every Merge the node stamped until now, because the user
     // does not know what it signed while it was paused or removed. Only merging again
     // from another node pushes.
-    let set_aside = if held.is_some() || was_removed {
+    let set_aside = if paused.is_some() || was_removed {
         fetch_every_repo(&profile, &name)?;
         stamped_merges(&profile, &nid)?
     } else {
         Vec::new()
     };
-    let answered = if held.is_some() {
-        requests_naming(&profile, &nid)?
+    let answered = if paused.is_some() {
+        reports_naming(&profile, &nid)?
     } else {
         Vec::new()
     };
@@ -866,7 +867,7 @@ fn add(nid: NodeId, name: Option<String>) -> Result<(), Failure> {
         &format!(
             "{verb} {}{}",
             log_who(&name, &nid),
-            if held.is_some() {
+            if paused.is_some() {
                 " push again after a pause"
             } else {
                 ""
@@ -964,7 +965,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
     // Removing comes first and needs no node and no profile, because it is what stops a
     // node's merges
     config.carriers.retain(|carrier| carrier.nid != nid);
-    config.held.retain(|held| held.nid != nid);
+    config.paused.retain(|paused| paused.nid != nid);
     if !config.removed.contains(&nid) {
         config.removed.push(nid);
     }
@@ -1028,7 +1029,7 @@ fn rm(nid: NodeId) -> Result<(), Failure> {
 }
 
 /// Unfollows `nid` through the running node, unless the user blocked it, since `rad unfollow`
-/// deletes the row whatever it holds, a block too. The error says why it could not run now.
+/// deletes the row whatever it says, a block too. The error says why it could not run now.
 fn unfollow_now(nid: &NodeId) -> Result<String, String> {
     let profile = try_profile().map_err(|err| format!("the profile does not load: {err}"))?;
     let policy = profile
@@ -1066,10 +1067,10 @@ fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String)
         .map(|carrier| carrier.nid)
         .chain(
             config
-                .held
+                .paused
                 .iter()
-                .filter(|held| held.name.as_deref() == Some(node))
-                .map(|held| held.nid),
+                .filter(|paused| paused.name.as_deref() == Some(node))
+                .map(|paused| paused.nid),
         )
         .collect();
     match named.as_slice() {
@@ -1091,7 +1092,7 @@ fn report_target(config: &config::Config, node: &str) -> Result<(NodeId, String)
     }
 }
 
-/// One line for each reason, after the repos it holds for, as one cause often stops many.
+/// One line for each reason, after the repos it is true of, as one cause often stops many.
 fn by_reason(failed: Vec<(RepoId, String)>) -> Vec<String> {
     let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (rid, reason) in failed {
@@ -1103,27 +1104,28 @@ fn by_reason(failed: Vec<(RepoId, String)>) -> Vec<String> {
         .collect()
 }
 
-/// The repos where the user is a delegate that hold no final report of `nid`, as after a restored
-/// backup or in a repo made since. One that cannot be read is left out, as the start sweep names
-/// it.
+/// The repos where the user is a delegate that have no final report of `nid`, as after a
+/// restored backup or in a repo made since. One that cannot be read is left out, as the start
+/// sweep names it.
 fn lacking_report(profile: &Profile, nid: &NodeId) -> Vec<RepoId> {
     let (delegate, _) = run::delegate_repos(profile).unwrap_or_default();
     delegate
         .into_iter()
         .filter(|rid| {
-            run::read_repo_stops(profile, *rid).is_ok_and(|read| {
+            run::read_repo_reports(profile, *rid).is_ok_and(|read| {
                 !read
-                    .requests
+                    .reports
                     .iter()
-                    .any(|request| request.is_final && request.node == *nid)
+                    .any(|report| report.is_final && report.node == *nid)
             })
         })
         .collect()
 }
 
-/// In how many repos of those that hold the report of `reported` a seed has it, and in how many
-/// none is known to, with who `node::takers` says that is. A repo among `lacking`, gone from storage or no longer seeded counts in
-/// neither, as this node offers it to none, and one that cannot be read as not known.
+/// In how many repos of those that have the report of `reported` a seed has it, and in how
+/// many none is known to, with who `node::takers` says that is. A repo among `lacking`, gone
+/// from storage or no longer seeded counts in neither, as this node offers it to none, and one
+/// that cannot be read as not known.
 fn report_reach(
     profile: &Profile,
     config: &config::Config,
@@ -1165,7 +1167,7 @@ fn unpublished(profile: &Profile, config: &config::Config) -> Vec<(RepoId, Strin
 /// no other node is no worry only once the report `reached` another repo, else no node of the
 /// user's has heard of it, as after a restore without `node.db` with the seed down.
 fn is_quiet(reason: &str, reached: usize) -> bool {
-    reason == node::NO_HOLDER && reached > 0
+    reason == node::NO_OTHER_NODE && reached > 0
 }
 
 /// Asks the user to type `name`, or takes `--confirm`. A report cannot be undone, so nothing
@@ -1276,10 +1278,12 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
 
     let (_lock, after_push) = take_lock(&dir)?;
     let mut config = config::load(&dir).context("reading your carriers")?;
-    let id = hold::new_id().context("making the report's id")?;
+    let id = report::new_id().context("making the report's id")?;
     config.carriers.retain(|carrier| carrier.nid != nid);
-    // Its own stop requests are void, so a node it paused counts again
-    config.held.retain(|held| held.nid != nid && held.by != nid);
+    // Its own reports are void, so a node it paused counts again
+    config
+        .paused
+        .retain(|paused| paused.nid != nid && paused.by != nid);
     config.pending.retain(|pending| pending.nid != nid);
     config.pending.push(config::Pending {
         act: config::Act::Block,
@@ -1291,7 +1295,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
         nid,
         rid: None,
     });
-    // The same report again where it is already made, so every repo holds one commit
+    // The same report again where it is already made, so every repo has the same commit
     let reported = match config.reported.iter_mut().find(|entry| entry.nid == nid) {
         Some(reported) => {
             let lacking = lacking.as_deref().unwrap_or_default();
@@ -1405,7 +1409,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
                         eprintln!("Asking your seeds whether they have newer work of yours.");
                     }
                     for rid in &delegate {
-                        match hold::publish_report(
+                        match report::publish_report(
                             profile,
                             &dir,
                             *rid,
@@ -1571,7 +1575,7 @@ fn report(node: &str, confirm: Option<&str>) -> Result<ExitCode, Failure> {
             }
             println!(
                 "  {}",
-                style.dim(&format!("A change to one of these from the Radicle CLI would publish them as yours. rad carry does not copy them, and `rad carry status` lists them. See {}", copy::HOLDS))
+                style.dim(&format!("A change to one of these from the Radicle CLI would publish them as yours. rad carry does not copy them, and `rad carry status` lists them. See {}", copy::KEPT_OUT_URL))
             );
         }
     }
@@ -1755,7 +1759,7 @@ fn signed_by(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
     })
 }
 
-/// The issues and patches where `nid`'s namespace holds a change signed with your Radicle
+/// The issues and patches where `nid`'s namespace has a change signed with your Radicle
 /// CLI's private key that the user's namespace lacks, by repo name.
 fn signed_as_you(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> {
     let user = *profile.id();
@@ -1784,7 +1788,7 @@ fn signed_as_you(profile: &Profile, nid: &NodeId) -> Vec<(String, Vec<String>)> 
 }
 
 /// What `list` finds in each repo, by repo name. A repo that cannot be read is logged and
-/// listed with a line saying so, since the list then may miss what it holds.
+/// listed with a line saying so, since the list then may miss what it has.
 fn per_repo(
     profile: &Profile,
     nid: &NodeId,
@@ -1851,16 +1855,16 @@ fn list() -> Result<(), Failure> {
     for line in view::list(style, unit, &carriers, state::now()) {
         println!("{line}");
     }
-    for held in &config.held {
-        let name = held
+    for paused in &config.paused {
+        let name = paused
             .name
             .as_deref()
-            .map_or_else(|| format!("node {}", short(&held.nid)), state::printable);
+            .map_or_else(|| format!("node {}", short(&paused.nid)), state::printable);
         println!(
             "{}  {}  {}",
             style.bold(&name),
             style.dim("paused"),
-            held.nid
+            paused.nid
         );
     }
     for reported in &config.reported {
@@ -1957,17 +1961,17 @@ fn status() -> Result<ExitCode, Failure> {
         .map(|carrier| carrier.name.clone())
         .collect();
     let paused: Vec<view::PausedNode> = config
-        .held
+        .paused
         .iter()
-        .map(|held| view::PausedNode {
-            name: held
+        .map(|paused| view::PausedNode {
+            name: paused
                 .name
                 .clone()
-                .unwrap_or_else(|| format!("node {}", short(&held.nid))),
-            nid: held.nid.to_string(),
-            by: held.by.to_string(),
-            seen: held.seen,
-            is_unread: held.is_unread,
+                .unwrap_or_else(|| format!("node {}", short(&paused.nid))),
+            nid: paused.nid.to_string(),
+            by: paused.by.to_string(),
+            seen: paused.seen,
+            is_unread: paused.is_unread,
         })
         .collect();
     let reported: Vec<view::ReportedNode> = config
@@ -2164,7 +2168,7 @@ fn run() -> Result<(), Failure> {
 }
 
 /// Refuses to start with no key source at all. Exiting lets systemd restart rad carry with the
-/// manager's current environment, which may hold an agent by then.
+/// manager's current environment, which may have an agent by then.
 fn require_key_source(profile: &Profile) -> Result<(), Failure> {
     if let Err(error) = profile.signer()
         && env::var_os("SSH_AUTH_SOCK").is_none()
@@ -2204,14 +2208,15 @@ mod tests {
     /// for a report no node heard of leaves the user's other nodes using a stolen one.
     #[test]
     fn a_waiting_report_is_quiet_only_where_no_other_node_has_the_repo_and_it_reached_another() {
-        assert!(is_quiet(node::NO_HOLDER, 1));
-        assert!(!is_quiet(node::NO_HOLDER, 0));
+        assert!(is_quiet(node::NO_OTHER_NODE, 1));
+        assert!(!is_quiet(node::NO_OTHER_NODE, 0));
         assert!(!is_quiet("no node that has this repository answered", 1));
     }
 
     /// A printed command is pasted into whatever shell the user runs, fish among them, which
-    /// quotes differently, and a name may hold bidi controls that reorder what is shown. Only a
-    /// name of plain characters is printed, and otherwise a placeholder the user fills in.
+    /// quotes differently, and a name may contain bidi controls that reorder what is shown.
+    /// Only a name of plain characters is printed, and otherwise a placeholder the user fills
+    /// in.
     #[test]
     fn a_name_is_put_in_a_command_to_paste_only_when_every_shell_reads_it_as_text() {
         assert_eq!(name_arg("Pixel 8 phone"), " --name='Pixel 8 phone'");

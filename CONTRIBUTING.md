@@ -25,11 +25,11 @@ Match these habits:
 - Pure functions are kept apart from the ones that read the environment, so the logic is testable without a process to configure. `src/rule.rs` takes nothing from outside.
 - Deterministic output. Sorted collections, no iteration order leaking into a file or a log line.
 - Dependencies are added reluctantly and justified in the pull request. CI refuses a crate version or a GitHub Action younger than a week, and an action not pinned to a commit SHA. Run `just deps` before committing: it lists the actions that are behind and refuses any new crate version under a week old. Pin a refused one back with `cargo update -p <crate> --precise <older version>`. A security fix may be younger than a week. CI's dependency-age check fails on it, so say why in the pull request.
-- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so the crates under it match the ones it was tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. The lock departs from heartwood's in two crates, `serde_json` 1.0.157 and `libz-sys` 1.1.33, which carry advisory fixes, so a copy of a release's lock must keep both. Move the pin with a Radicle release, in its own commit: copy that release's lock in, set the version and its `sha256` in the integration matrix of `.github/workflows/ci.yml` and the README's install line to it (`ci/pins.sh` holds them together), then run `just integration` with that release's binaries on `PATH` and `just cases-drift <grove checkout>`.
+- **The `radicle` crate is pinned to one exact version, and `Cargo.lock` is seeded from heartwood's own lock**, so the crates under it match the ones it was tested with. Never run a blanket `cargo update`, because a newer `indexmap` already breaks `radicle` 0.25.1. The lock departs from heartwood's in two crates, `serde_json` 1.0.157 and `libz-sys` 1.1.33, which carry advisory fixes, so a copy of a release's lock must keep both. Move the pin with a Radicle release, in its own commit: copy that release's lock in, set the version and its `sha256` in the integration matrix of `.github/workflows/ci.yml` and the README's install line to it (`ci/pins.sh` checks that they match), then run `just integration` with that release's binaries on `PATH` and `just cases-drift <grove checkout>`.
 - Test names are sentences about behaviour, in snake_case, with no `test_` prefix: `a_merge_by_a_grove_nobody_listed_is_refused`.
 - Comments say *why*. The code already says what it does.
 
-Every constraint states its reason. If you meet one whose reason no longer holds, say so and propose the change.
+Every constraint states its reason. If you meet one whose reason is no longer true, say so and propose the change.
 
 ## Messages and docs
 
@@ -66,7 +66,7 @@ The integration tests start real `radicle-node` processes, so `rad`, `radicle-no
 
 ## The shared rule cases
 
-`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `stop-request-vectors.vendored` the stop refs and the final report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them manually. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only holds a copy to its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
+`tests/fixtures/carrier-merge-cases.vendored` is the case list the Grove side tests its own copy of the rule against, `node-stamp-vectors.vendored` the stamps both sides read, and `report-vectors.vendored` the report both sides read and write. Each header names the Grove commit the file came from and the sha256 of the bytes after the header. Never edit them manually. Take new copies with `just vendor-cases <grove checkout>`, and run `just cases-drift <grove checkout>` on every fixture bump and every `radicle` pin bump, because the test only checks a copy against its own header. Grove's source is not public yet, so only the maintainer can run `just cases-drift`.
 
 ## The diagram
 

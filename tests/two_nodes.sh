@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 # rad carry against local radicle-node processes: a carried merge is pushed, a newer revision or a
-# stopped node stops it, a merge from a node never added or removed is never pushed, a stop
-# request pauses a node until `add` lifts it, a report made with the node down is acted on before
-# anything is pushed, the retries back off, a laptop that slept pushes on waking, and the push
-# problems status keeps. What a live node of the user's signed on an issue reaches a node that
-# fetches only the delegates, and what a paused or reported node signed does not, not even through
-# heartwood's merge push, whose Merge takes every namespace's tip as a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and repo is a
-# throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and preferred seeds only there, so nothing reaches the network.
-# A home restored from a backup is not written in while a seed of the user's has newer work of the user's,
-# also when that seed announces nothing.
-# A home that lost rad carry's own files publishes no report by itself, and one the user asks for
-# waits until each seed of the user's that has the repo answered, or any node where none is named.
-# A copy waits for those seeds too, and nothing counts as out before a seed has it.
-# A seed that blocks a repo turns a fetch away in the words rad carry counts as a refusal, and rad
-# carry tells such a preferred seed from one that is down.
-# A seed added to config.json counts once the node starts again, with rad carry left running, and a
-# home replaced by one with a different key stops rad carry, which writes nothing there but the log
-# line that says why.
-# A config that names no seed is logged once at start and once each time the node starts again.
+# stopped node stops it, a merge from a node never added or removed is never pushed, a report
+# from another node pauses a node until `add` lifts it, a report made with the node down is
+# acted on before anything is pushed, the retries back off, a laptop that slept pushes on
+# waking, and the push problems status keeps. What a live node of the user's signed on an issue
+# reaches a node that fetches only the delegates, and what a paused or reported node signed
+# does not, not even through heartwood's merge push, whose Merge takes every namespace's tip as
+# a parent. Every change the user's nodes sign carries its node's stamp. Every node, key and
+# repo is a throwaway under one temp dir, listening on 127.0.0.1 with no bootstrap seeds and
+# preferred seeds only there, so nothing reaches the network. A home restored from a backup is
+# not written in while a seed of the user's has newer work of the user's, also when that seed
+# announces nothing. A home that lost rad carry's own files publishes no report by itself, and
+# one the user asks for waits until each seed of the user's that has the repo answered, or any
+# node where none is named. A copy waits for those seeds too, and nothing counts as out before
+# a seed has it. A seed that blocks a repo turns a fetch away in the words rad carry counts as
+# a refusal, and rad carry tells such a preferred seed from one that is down. A seed added to
+# config.json counts once the node starts again, with rad carry left running, and a home
+# replaced by one with a different key stops rad carry, which writes nothing there but the log
+# line that says why. A config that names no seed is logged once at start and once each time
+# the node starts again.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
 # Needs rad, radicle-node and git-remote-rad of a Radicle release README names, on PATH.
@@ -187,7 +188,7 @@ as tablet rad clone "$RID" --scope all "$ROOT/work/tablet" >/dev/null
 say "repo $RID cloned by alice, phone and tablet (scope all) and observer (scope followed)"
 
 # Opens a patch by alice on the user's current main, or on the commit `$2`, and waits for the
-# phone to hold it. Sets PATCH and COMMIT.
+# phone to have it. Sets PATCH and COMMIT.
 open_patch() {
     local label=$1 base=${2:-} main out
     main=$(laptop_main)
@@ -234,7 +235,7 @@ carry_issue() {
 laptop_has_merge() { has_ref laptop "$(patch_ref "${NID[${1:-phone}]}" "$PATCH")" "$TIP"; }
 # The laptop's node finished the fetch that brought what the phone last published. It writes the
 # refs, then the patches they touch to its cache, then the signed refs to node.db, so this last
-# write says the cache is done. The node may hold node.db's write lock for a moment, so wait it out
+# write says the cache is done. The node may keep node.db locked for a moment, so wait it out
 laptop_fetched_phone() {
     local sigrefs
     sigrefs=$(ref_of phone "refs/namespaces/${NID[phone]}/refs/rad/sigrefs") || return 1
@@ -283,12 +284,12 @@ follows_phone || fail "add did not follow the phone"
 jq -e '.carriers[0].followedBefore == false' "$ROOT/laptop/carry/config.json" >/dev/null \
     || fail "add did not record followedBefore false"
 start_carry
-# It holds every push until the user does what status says, and then A's merge must go out
+# It stops every push until the user does what status says, and then A's merge must go out
 wait_for 60 status_has "run \`rad unseed $PRIVATE\`" \
     || fail "private: status does not name the repo and the command: $(as laptop "$CARRY" status)"
 
-# A's merge arrives while the scope and that repo both hold every push. Its author's day must not
-# start behind them, as it could then be over with nobody shown that it ran
+# A's merge arrives while the scope and that repo both stop every push. Its author's day must
+# not start behind them, as it could then be over with nobody shown that it ran
 open_patch u
 U_PATCH=$PATCH
 open_patch a "$COMMIT"
@@ -301,16 +302,16 @@ no_day_runs() { jq -e '(.merges | length > 0) and .waitingSince == {}' "$ROOT/la
 wait_for 60 status_has "rad seed $RID --scope all" \
     || fail "A: status does not name the scope first: $(as laptop "$CARRY" status)"
 wait_for 60 jq -e '.merges | length > 0' "$ROOT/laptop/carry/status.json" >/dev/null
-no_day_runs || fail "A: the day started while the scope held the merge"
+no_day_runs || fail "A: the day started while the merge waited on the scope"
 as laptop rad seed "$RID" --scope all >/dev/null
 # Judged again on its backoff, 30 s and then 60 s
-wait_for 120 status_has "Not pushed until rad carry has read the stop requests" \
+wait_for 120 status_has "Not pushed until rad carry has read the reports" \
     || fail "A: status does not name the unread repository: $(as laptop "$CARRY" status)"
-no_day_runs || fail "A: the day started before every stop request was read"
-say "A: the day waits for the scope and for the stop requests"
+no_day_runs || fail "A: the day started before every report was read"
+say "A: the day waits for the scope and for the reports"
 
 as laptop rad unseed "$PRIVATE" >/dev/null || fail "private: rad unseed failed"
-wait_for 180 log_has "Read the stop requests in every repository, so pushes can go ahead" \
+wait_for 180 log_has "Read the reports in every repository, so pushes can go ahead" \
     || { fail "private: pushes still wait after rad unseed"; exit 1; }
 say "private: status named the repo no other node has, and rad unseed ended the wait"
 
@@ -343,7 +344,7 @@ else
 fi
 wait_for 30 has_ref observer refs/heads/master "$COMMIT" || fail "A: the observer's canonical main did not advance"
 wait_for 30 bash -c "RAD_HOME='$ROOT/laptop' rad patch show $U_PATCH --repo $RID 2>/dev/null | grep -qi merged" \
-    || fail "A: the unrelated patch whose head main now holds was not marked merged"
+    || fail "A: the unrelated patch whose head main now has was not marked merged"
 say "A: idle rad carry resident memory $(ps -o rss= -p "$CARRY_PID" | tr -d ' ') KiB"
 
 # --- I: an issue opened on the phone reaches a node that fetches only the delegates ---------
@@ -398,7 +399,7 @@ else
     say "B: the fetch before the push brought R2 and R1's merge was refused"
 fi
 
-# --- B2: a newer revision only another node's namespace holds refuses ------
+# --- B2: a newer revision only another node's namespace has refuses ------
 
 stop_carry
 open_patch r
@@ -496,7 +497,7 @@ if wait_for 60 log_has "R1 of \"patch k\" in $RID from phone (node ${NID[phone]:
     fetches=$(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true)
     sleep 75
     fetches=$(( $(grep -c 'Received command Fetch(' "$ROOT/laptop/node.log" || true) - fetches ))
-    # The backoff steps are 30 s then 60 s, so 75 s hold at most two retries
+    # The backoff steps are 30 s then 60 s, so 75 s have at most two retries
     [ "$fetches" -le 2 ] || fail "F: $fetches fetches in 75 s while waiting for your Radicle CLI's private key"
     say "F: $fetches fetches in 75 s while waiting for your Radicle CLI's private key"
 else
@@ -520,7 +521,7 @@ carry_merge g
 wait_for 30 laptop_has_merge || { fail "G: the laptop never got the phone's merge"; exit 1; }
 wait_for 30 laptop_fetched_phone || { fail "G: the laptop's node never finished fetching the merge"; exit 1; }
 # The push marks merged only the patches heartwood's cache lists as open
-# The node may hold the cache's write lock for a moment, so wait it out
+# The node may keep the cache locked for a moment, so wait it out
 sqlite3 -cmd ".timeout 10000" "$ROOT/laptop/cobs/cache.db" "delete from patches where id = '$PATCH'"
 start_carry
 wait_for 60 log_has "R1 of \"patch g\" in $RID from phone (node ${NID[phone]: -8}): the master branch advanced to the revision's head but no Merge" \
@@ -573,7 +574,7 @@ jq -e --arg key "$RID/$PATCH/" --arg node "${NID[phone]}" \
 sleep 10
 [ "$(laptop_main)" = "$main_e" ] || fail "E: adding the node again pushed what it signed while removed"
 
-# --- H: a stop request pauses the phone before anything is pushed, and add lifts it ---------
+# --- H: another node's report pauses the phone before anything is pushed, and add lifts it --
 
 # The tablet merges again at the end of H. Added now, it pushes the merge F left waiting first,
 # so patch h opens on that master and the tablet's merge of it is a fast-forward.
@@ -586,29 +587,30 @@ open_patch h
 carry_merge h
 wait_for 30 laptop_has_merge || { fail "H: the laptop never got the phone's merge"; exit 1; }
 main_h=$(laptop_main)
-scratch="$ROOT/sim/h-hold"
+scratch="$ROOT/sim/h-report"
 mkdir -p "$scratch"
 copy_live tablet "$scratch/"
-# The tablet is a node of the user's, so it signs the request with the test identity's private key
-hold=$(as laptop "$SIM" hold "$RID" "${NID[tablet]}" "${NID[phone]}" "$scratch")
-as tablet "$SIM" publish-hold "$RID" "${NID[phone]}" "$hold" "$scratch"
-hold_ref="refs/namespaces/${NID[tablet]}/refs/carry/hold/${NID[phone]}"
-wait_for 60 has_ref laptop "$hold_ref" "$hold" \
-    || { fail "H: the laptop never got the stop request"; exit 1; }
+# The tablet is a node of the user's, so it signs the report with the test identity's private
+# key
+tablet_report=$(as laptop "$SIM" report "$RID" "${NID[tablet]}" "${NID[phone]}" "$scratch")
+as tablet "$SIM" publish-report "$RID" "${NID[phone]}" "$tablet_report" "$scratch"
+tablet_report_ref="refs/namespaces/${NID[tablet]}/refs/carry/reports/${NID[phone]}"
+wait_for 60 has_ref laptop "$tablet_report_ref" "$tablet_report" \
+    || { fail "H: the laptop never got the report"; exit 1; }
 # Published while rad carry was off, so its first pass must read it before it pushes
 start_carry
-wait_for 60 log_has "Paused phone (node ${NID[phone]: -8}): node ${NID[tablet]} asked in $RID" \
-    || fail "H: the stop request did not pause the phone"
+wait_for 60 log_has "Paused phone (node ${NID[phone]: -8}): node ${NID[tablet]} asked for the pause in $RID" \
+    || fail "H: the report did not pause the phone"
 wait_for 30 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8}): waiting, as node ${NID[phone]} is paused" \
     || fail "H: the paused phone's merge does not wait"
 [ "$(laptop_main)" = "$main_h" ] || fail "H: a paused node's merge was pushed"
-log_has "Pushed R1 of \"patch h\"" && fail "H: the merge was pushed before the stop request was read"
+log_has "Pushed R1 of \"patch h\"" && fail "H: the merge was pushed before the report was read"
 status_has "Paused phone." || fail "H: status does not show the pause"
 carry_issue h
 wait_for 60 has_ref laptop "$(issue_ref "${NID[phone]}" "$ISSUE")" "$ISSUE" \
     || fail "H: the laptop never got the paused phone's issue, so the case is not set up"
 wait_for 30 log_has "on issue $ISSUE is not copied: node ${NID[phone]} is paused" \
-    || fail "H: the copy step did not say it holds back the paused phone's issue"
+    || fail "H: the copy step did not say it keeps out the paused phone's issue"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
     && fail "H: the paused phone's issue was copied into the laptop's namespace"
 H_ISSUE=$ISSUE
@@ -627,8 +629,8 @@ wait_for 90 log_has "R1 of \"patch h\" in $RID from phone (node ${NID[phone]: -8
 # Unlike a merge, an issue the phone opened while paused is copied once the pause is lifted
 wait_for 60 has_ref laptop "$(issue_ref "${NID[laptop]}" "$H_ISSUE")" "$H_ISSUE" \
     || fail "H: the issue the phone opened while paused was not copied once the pause was lifted"
-jq -e '.held == []' "$ROOT/laptop/carry/config.json" >/dev/null \
-    || fail "H: the answered request paused the phone again"
+jq -e '.paused == []' "$ROOT/laptop/carry/config.json" >/dev/null \
+    || fail "H: the answered report paused the phone again"
 # The same Merge from the phone again is the set-aside one, so it takes another node of the user's
 carry_merge h-again
 sleep 10
@@ -686,7 +688,7 @@ as laptop "$CARRY" report phone --confirm phonee >/dev/null 2>&1 \
     && fail "R: report ran with the wrong name typed"
 [ "$(sha256sum <"$ROOT/laptop/carry/config.json")" = "$config_before" ] \
     || fail "R: a refused report changed the config"
-# Exit 3, as the phone's namespace holds changes signed as the user that the laptop's lacks
+# Exit 3, as the phone's namespace has changes signed as the user that the laptop's lacks
 code=0
 out=$(as laptop "$CARRY" report phone --confirm phone) || code=$?
 [ "$code" = 3 ] || fail "R: report with the node down exited $code, not 3: $out"
@@ -710,13 +712,13 @@ wait_for 30 log_has "R1 of \"patch s\" in $RID from phone (node ${NID[phone]: -8
 git --git-dir "$(storage laptop)" merge-base --is-ancestor "$S_COMMIT" \
     "refs/namespaces/${NID[laptop]}/refs/heads/master" \
     && fail "R: a reported node's merge was pushed"
-report_ref="refs/namespaces/${NID[laptop]}/refs/carry/hold/${NID[phone]}"
+report_ref="refs/namespaces/${NID[laptop]}/refs/carry/reports/${NID[phone]}"
 # The service tries once a minute
 wait_for 90 has_any_ref observer "$report_ref" \
     || fail "R: the final report never reached another node"
 as laptop "$CARRY" add "${NID[phone]}" >/dev/null 2>&1 && fail "R: add took back a reported node"
 wait_for 30 log_has "on issue $R_ISSUE is not copied: node ${NID[phone]} was reported" \
-    || fail "R: the copy step did not say it holds back the reported phone's issue"
+    || fail "R: the copy step did not say it keeps out the reported phone's issue"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$R_ISSUE")" \
     && fail "R: the reported phone's issue was copied into the laptop's namespace"
 PATCH=$Q_PATCH
@@ -735,7 +737,8 @@ wait_for 90 status_has "a change of yours from phone, which you reported (${Q_RE
 
 # --- S: a seed that blocks a repo turns the fetch away in the words rad carry counts ---------
 # src/node.rs matches heartwood's reason byte for byte, and a reworded reason would make a seed
-# that dropped a repo wait for good, so this holds the pinned release to the one copy there
+# that dropped a repo wait for good, so this checks the pinned release against the one copy
+# there
 REFUSED=$(sed -n 's/^pub const REFUSED: &str = "\(.*\)";$/\1/p' "$(dirname "$0")/../src/node.rs")
 [ -n "$REFUSED" ] || { fail "S: no REFUSED constant in src/node.rs"; exit 1; }
 mkdir -p "$ROOT/work/dropped"
@@ -752,14 +755,14 @@ grep -qF -- "${NID[seed]}: $REFUSED" <<<"$S_OUT" \
 # rad carry's own fetch tells a preferred seed that turned it away over a session that stayed up
 # from one that is down, as only the first stops counting once it has lasted. This checks the
 # reason through the node's control socket and that a steady session counts, not that a broken
-# session check would refuse to, nor the 10 minutes, which the unit tests in src/node.rs hold
+# session check would refuse to, nor the 10 minutes, which the unit tests in src/node.rs check
 stop_carry
 config="$ROOT/laptop/config.json"
 jq --arg seed "${NID[seed]}@127.0.0.1:${PORT[seed]}" '.preferredSeeds = [$seed]' "$config" \
     >"$config.tmp" && mv "$config.tmp" "$config"
 start_carry
 turned_away() {
-    grep -F -- "$DROPPED: couldn't read its stop requests" "$ROOT/laptop/carry/log" \
+    grep -F -- "$DROPPED: couldn't read its reports" "$ROOT/laptop/carry/log" \
         | grep -qF -- "your preferred seed was not read (${NID[seed]}: it turned the fetch away"
 }
 wait_for 60 turned_away \
@@ -856,7 +859,7 @@ stop_node laptop
 rm -rf "$ROOT/laptop"
 mv "$ROOT/laptop-lost" "$ROOT/laptop"
 rm -rf "$ROOT/laptop/carry"
-# Started anew, the seed holds no old session that would turn the laptop away
+# Started anew, the seed has no old session that would turn the laptop away
 stop_node seed
 start_node seed
 # As a disk snapshot leaves it, node.db included, which names the seed's head of that day
@@ -914,7 +917,7 @@ out=$(as laptop "$CARRY" report "${NID[phone]}") || code=$?
 grep -qF "Publish the report in $DROPPED" <<<"$out" || fail "W: the report is not kept queued: $out"
 start_node seed
 wait_for 240 log_has "seed ${NID[seed]} has newer work of yours than this computer" \
-    || fail "W: the queued report was not held back once the seed was connected"
+    || fail "W: the queued report did not wait once the seed was connected"
 [ "$(sigrefs_of laptop)" = "$W_BEHIND" ] || fail "W: rad carry signed over the backup, which split the history"
 
 # A restored copy that lacks nothing publishes the report, though its seed, quiet for longer than
@@ -941,7 +944,7 @@ wait_for 240 has_any_ref seed "$report_ref" \
     || fail "W: the report never went out from a restored copy that lacks nothing"
 
 # --- X: a copy waits for a seed that is down, and nothing is out before a seed has it ----------
-# The observer has both repos, so only the wait for the seed can hold the copy back
+# The observer has both repos, so only the wait for the seed can delay the copy
 
 stop_carry
 stop_node laptop
@@ -969,26 +972,26 @@ wait_for 120 log_has "waiting for an answer from ${NID[seed]}" \
     || fail "X: the copy did not wait for the seed that is down"
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
     && fail "X: rad carry copied while a seed that is down could have newer work"
-# The observer asks to pause the tablet, and only the seed that is down holds that. It is signed in
-# a copy of the observer's home, whose node is off, and reaches the seed's storage by a plain git
-# fetch, so no node announces it. The fetch the copy waits for is what brings it
-mkdir -p "$ROOT/sim/x-hold" "$ROOT/observer-offline"
-copy_live tablet "$ROOT/sim/x-hold/"
+# The observer asks to pause the tablet, and only the seed that is down has that. It is signed
+# in a copy of the observer's home, whose node is off, and reaches the seed's storage by a
+# plain git fetch, so no node announces it. The fetch the copy waits for is what brings it
+mkdir -p "$ROOT/sim/x-report" "$ROOT/observer-offline"
+copy_live tablet "$ROOT/sim/x-report/"
 cp -a "$ROOT/observer/." "$ROOT/observer-offline/"
 rm -f "$ROOT/observer-offline/node/control.sock"
-hold=$(as laptop "$SIM" hold "$RID" "${NID[observer]}" "${NID[tablet]}" "$ROOT/sim/x-hold")
-as observer-offline "$SIM" publish-hold "$RID" "${NID[tablet]}" "$hold" "$ROOT/sim/x-hold" >/dev/null 2>&1 || true
+observer_report=$(as laptop "$SIM" report "$RID" "${NID[observer]}" "${NID[tablet]}" "$ROOT/sim/x-report")
+as observer-offline "$SIM" publish-report "$RID" "${NID[tablet]}" "$observer_report" "$ROOT/sim/x-report" >/dev/null 2>&1 || true
 git --git-dir "$(storage seed)" fetch --quiet "$(storage observer-offline)" \
     "+refs/namespaces/${NID[observer]}/*:refs/namespaces/${NID[observer]}/*"
-hold_ref="refs/namespaces/${NID[observer]}/refs/carry/hold/${NID[tablet]}"
-has_ref seed "$hold_ref" "$hold" || { fail "X: the seed does not hold the stop request"; exit 1; }
-has_any_ref laptop "$hold_ref" && fail "X: the laptop has the stop request early, so the case shows nothing"
+observer_report_ref="refs/namespaces/${NID[observer]}/refs/carry/reports/${NID[tablet]}"
+has_ref seed "$observer_report_ref" "$observer_report" || { fail "X: the seed does not have the report"; exit 1; }
+has_any_ref laptop "$observer_report_ref" && fail "X: the laptop has the report early, so the case shows nothing"
 start_node seed
-wait_for 300 log_has "Paused tablet (node ${NID[tablet]: -8}): node ${NID[observer]} asked in $RID" \
-    || fail "X: the stop request the seed held did not pause the tablet"
+wait_for 300 log_has "Paused tablet (node ${NID[tablet]: -8}): node ${NID[observer]} asked for the pause in $RID" \
+    || fail "X: the report the seed had did not pause the tablet"
 sleep 5
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" \
-    && fail "X: rad carry copied what the tablet signed though its own fetch brought the stop request"
+    && fail "X: rad carry copied what the tablet signed though its own fetch brought the report"
 # They can serve the repo and take nothing
 chmod -R a-w "$(storage seed)" "$(storage observer)"
 as laptop "$CARRY" add "${NID[tablet]}" >/dev/null || fail "X: add did not lift the tablet's pause"
@@ -1065,7 +1068,7 @@ y_told() {
 wait_for 240 y_told || fail "Y: rad carry did not say that the seed has other work"
 [ "$(sigrefs_of laptop)" = "$Y_OWN" ] || fail "Y: rad carry signed over what only the seed has"
 
-# --- Z: a seed whose every fetch fails holds the copy back and is named with the reason ---------
+# --- Z: a seed whose every fetch fails delays the copy and is named with the reason ---------
 # The seed gets another history of the delegate alice, which heartwood refuses to fetch
 
 stop_carry
@@ -1088,7 +1091,7 @@ wait_for 240 log_has "a fetch from ${NID[seed]} failed (" \
     || fail "Z: rad carry did not say that a fetch from the seed failed"
 log_has "$RID: not copying yet, waiting for an answer from ${NID[seed]}" \
     && fail "Z: rad carry waits for an answer the seed gave"
-wait_for 60 status_has "so nothing is written here until one works" || fail "Z: status does not say what holds the copy back"
+wait_for 60 status_has "so nothing is written here until one works" || fail "Z: status does not say why the copy waits"
 [ "$(sigrefs_of laptop)" = "$Y_OWN" ] || fail "Z: rad carry wrote though the seed could not be read"
 
 # --- J: a seed added to config.json counts once the node starts again, with rad carry left running ---
@@ -1106,7 +1109,7 @@ jq --arg observer "${NID[observer]}@127.0.0.1:${PORT[observer]}" '.node.connect 
 rm -f "$ROOT/laptop/carry/log"
 start_node laptop
 start_carry
-wait_for 60 log_has "Reading the stop requests in every repository" || fail "J: rad carry never reached the node"
+wait_for 60 log_has "Reading the reports in every repository" || fail "J: rad carry never reached the node"
 stop_node laptop
 cp "$ROOT/both-seeds.json" "$ROOT/laptop/config.json"
 start_node laptop
@@ -1122,17 +1125,17 @@ wait_for 240 j_told || fail "J: rad carry did not say that it waits for the seed
 has_any_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" && fail "J: rad carry copied without asking the seed added to config.json"
 
 # --- K: a home replaced by one with a different key, with rad carry left running ----------------
-# The storage stays, with the reports of the user the home had before. Held still until the home is
+# The storage stays, with the reports of the user the home had before. Frozen until the home is
 # replaced, rad carry learns that its node stopped only with the new home in place
 
-has_any_ref laptop "$report_ref" || { fail "K: the storage holds no report, so the case shows nothing"; exit 1; }
+has_any_ref laptop "$report_ref" || { fail "K: the storage has no report, so the case shows nothing"; exit 1; }
 kill -STOP "$CARRY_PID"
 stop_node laptop
 mv "$ROOT/laptop" "$ROOT/laptop-before"
 cp -a "$ROOT/laptop-before" "$ROOT/laptop"
 rm -rf "$ROOT/laptop/keys" "$ROOT/laptop/carry/log"
 cp -a "$ROOT/alice/keys" "$ROOT/laptop/keys"
-jq '.carriers = [] | .held = [] | .reported = [] | .pending = []' "$ROOT/laptop-before/carry/config.json" \
+jq '.carriers = [] | .paused = [] | .reported = [] | .pending = []' "$ROOT/laptop-before/carry/config.json" \
     >"$ROOT/laptop/carry/config.json"
 echo '{"marker": "the status of the new home"}' >"$ROOT/laptop/carry/status.json"
 cp "$ROOT/laptop/carry/config.json" "$ROOT/k-config.json"
@@ -1161,7 +1164,7 @@ rm -f "$ROOT/laptop/node/control.sock" "$ROOT/laptop/carry/log"
 config="$ROOT/laptop/config.json"
 jq '.preferredSeeds = [] | .node.connect = []' "$config" >"$config.tmp" && mv "$config.tmp" "$config"
 unnamed_said() { [ "$(grep -cF "Your config names no seed" "$ROOT/laptop/carry/log")" = "$1" ]; }
-swept() { [ "$(grep -cF "Reading the stop requests in every repository" "$ROOT/laptop/carry/log")" -ge "$1" ]; }
+swept() { [ "$(grep -cF "Reading the reports in every repository" "$ROOT/laptop/carry/log")" -ge "$1" ]; }
 start_carry
 wait_for 30 unnamed_said 1 || fail "N: the log does not say at start that no seed is named"
 start_node laptop

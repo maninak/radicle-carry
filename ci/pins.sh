@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 
-# Facts one file owns and others repeat, held to each other
+# Facts one file owns and others repeat, checked against each other
 
 set -eu
 

@@ -134,7 +134,7 @@ pub enum Service {
 pub struct StatusInput<'a> {
     pub status: Option<&'a Status>,
     pub now: u64,
-    /// What storage holds, used when the service is not running and so not keeping `status`
+    /// What storage has, used when the service is not running and so not keeping `status`
     /// current.
     pub stored: &'a [MergeStatus],
     /// The names of the added carriers.
@@ -147,7 +147,8 @@ pub struct StatusInput<'a> {
     pub key_problem: KeyProblem,
     /// What reading storage could not read.
     pub errors: &'a [String],
-    /// What pauses, reports, queued acts and stop refs add, from `standing_blocks`.
+    /// What paused and reported nodes, queued acts and reports of this node add, from
+    /// `standing_blocks`.
     pub standing: &'a [Block],
 }
 
@@ -353,7 +354,7 @@ fn merges_to_show<'a>(
             })
             .collect(),
         // Before its first sweep judges anything the service lists no merge, so what storage
-        // holds shows meanwhile
+        // has shows meanwhile
         (Some(status), _) if status.merges.is_empty() && status.sweep != state::Sweep::Done => {
             stored.iter().map(|merge| (merge, own(merge))).collect()
         }
@@ -448,16 +449,16 @@ fn sections(
         list.push((key, row));
     }
     for problem in problems {
-        // A held change waits for the user like a held merge, and a copy or work no seed has yet
-        // waits for a seed, so none is an error
-        let held = match problem.message.as_str() {
-            state::HELD_CHANGE | state::COPY_WAITS | state::UNTAKEN => Some(Mark::Warn),
+        // A kept-out change waits for the user like a merge that waits, and a copy or work no
+        // seed has yet waits for a seed, so none is an error
+        let waits = match problem.message.as_str() {
+            state::KEPT_OUT_CHANGE | state::COPY_WAITS | state::UNTAKEN => Some(Mark::Warn),
             _ => None,
         };
-        let is_held = held.is_some();
+        let is_waiting = waits.is_some();
         let row = Row {
             repo: repo_of(&problem.rid, &problem.said),
-            mark: held.unwrap_or(Mark::Fail),
+            mark: waits.unwrap_or(Mark::Fail),
             text: problem_text(problem, now),
             is_dim: false,
             notes: vec![problem.rid.clone()],
@@ -467,7 +468,7 @@ fn sections(
                 .flatten(),
         };
         let key = format!("{}\t{}\t{}", row.repo, problem.rid, problem.message);
-        if is_held {
+        if is_waiting {
             sections.waiting.push((key, row));
         } else {
             sections.went_wrong.push((key, row));
@@ -778,9 +779,9 @@ pub fn status(style: Style, input: &StatusInput<'_>) -> Report {
 pub struct PausedNode {
     pub name: String,
     pub nid: String,
-    /// The node whose stop request paused it.
+    /// The node whose report paused it.
     pub by: String,
-    /// When this node read the request.
+    /// When this node read the report.
     pub seen: u64,
     pub is_unread: bool,
 }
@@ -791,11 +792,11 @@ pub struct ReportedNode {
     pub nid: String,
     /// How many repos a seed has its report from.
     pub reached: usize,
-    /// How many repos hold its report on this computer only, as far as is known.
+    /// How many repos have its report on this computer only, as far as is known.
     pub untaken: usize,
     /// Who is not known to have it from those, as `node::takers` says.
     pub takers: &'static str,
-    /// How many repos where you are a delegate hold no report of it, with no publish queued.
+    /// How many repos where you are a delegate have no report of it, with no publish queued.
     pub lacking: usize,
     /// How many repos its publish is still queued for, or `None` for every repo where you are a
     /// delegate, not yet listed.
@@ -803,7 +804,7 @@ pub struct ReportedNode {
 }
 
 /// What `status` says beyond the merges: pauses, reports, what reported nodes signed, queued
-/// acts, takeover notices, stop refs naming this node, and the start sweep.
+/// acts, takeover notices, reports naming this node, and the start sweep.
 pub struct Standings<'a> {
     pub paused: &'a [PausedNode],
     pub reported: &'a [ReportedNode],
@@ -858,7 +859,7 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             unpublished,
         }) => blocks.push(Block {
             mark: Mark::Fail,
-            text: "Couldn't read the stop requests in every repository, so nothing is pushed yet."
+            text: "Couldn't read the reports in every repository, so nothing is pushed yet."
                 .to_owned(),
             notes: rids
                 .iter()
@@ -882,19 +883,19 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
                 )])
                 .collect(),
             // The fix differs by reason (a fetch, a seed to name, a broken repo to move), and
-            // only the log holds the reason
+            // only the log has the reason
             commands: Vec::new(),
         }),
         Some(state::Sweep::Reading) => blocks.push(match standings.stalled {
             Some(why) => Block {
                 mark: Mark::Fail,
-                text: format!("Couldn't read the stop requests yet, so nothing is pushed: {why}."),
+                text: format!("Couldn't read the reports yet, so nothing is pushed: {why}."),
                 notes: vec![format!("`{}` says more.", carry_command(unit, "log"))],
                 commands: Vec::new(),
             },
             None => Block {
                 mark: Mark::Neutral,
-                text: "Nothing is pushed until the stop requests in every repository are read."
+                text: "Nothing is pushed until the reports in every repository are read."
                     .to_owned(),
                 notes: Vec::new(),
                 commands: Vec::new(),
@@ -910,10 +911,10 @@ pub fn standing_blocks(unit: Unit, standings: &Standings<'_>) -> Vec<Block> {
             term::ago(paused.seen, standings.now)
         )];
         if paused.is_unread {
-            notes.push(
-                "The request is in a newer format. Update rad carry to read the rest of it."
-                    .to_owned(),
-            );
+            notes.push(format!(
+                "What node {} published to pause {name} is in a newer format. Update rad carry to read the rest of it.",
+                paused.by
+            ));
         }
         blocks.push(Block {
             mark: Mark::Fail,
@@ -1420,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_service_shows_what_storage_holds_with_the_last_error_it_recorded() {
+    fn a_stopped_service_shows_what_storage_has_with_the_last_error_it_recorded() {
         let mut recorded = merge("waiting", said("R1 \"x\" from Pixel", "Not fetched yet"));
         recorded.last_error = Some("push refused".to_owned());
         let status = Status {
@@ -1431,16 +1432,14 @@ mod tests {
             "waiting",
             said(
                 "R1 \"x\" from Pixel",
-                "Ready to push once rad carry has read every stop request and fetched",
+                "Ready to push once rad carry has read every report and fetched",
             ),
         )];
         let carriers = ["Pixel".to_owned()];
         let mut stopped = input(Some(&status), &stored, &carriers);
         stopped.now = 1_000 + 4 * state::HEARTBEAT.as_secs();
         let text = status_of(&stopped).lines.join("\n");
-        assert!(
-            text.contains("Ready to push once rad carry has read every stop request and fetched.")
-        );
+        assert!(text.contains("Ready to push once rad carry has read every report and fetched."));
         assert!(!text.contains("Not fetched yet"));
         assert!(text.contains("Last error, when rad carry last ran: push refused"));
     }

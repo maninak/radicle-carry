@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate.
-- That day starts once nothing else on this computer holds the merge back, and starts again if the merge is refused meanwhile.
+- That day starts once nothing else on this computer keeps the merge waiting, and starts again if the merge is refused meanwhile.
+- Reports are read from and written to `refs/carry/reports/<NID>`, as a blob named `report`. Update Grove too, because one from before this change can't pause a node here. `config.json` lists paused nodes under `paused`.
 - `rad carry status` shows a merge under "Won't be pushed" when the delegates merged the patch at another commit.
 
 ### Fixed

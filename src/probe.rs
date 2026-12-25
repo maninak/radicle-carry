@@ -1,6 +1,6 @@
 //! A short-lived node with a throwaway key that asks a seed for the user's newest signed refs in
 //! a public repo. The user's own node cannot, as heartwood never fetches a node's own refs into a
-//! repo it holds.
+//! repo it has.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -22,8 +22,8 @@ use radicle::storage::refs::FeatureLevel;
 
 use crate::config;
 use crate::error::{Context as _, Error};
-use crate::hold;
 use crate::node::{FETCH_TIMEOUT, REFUSED};
+use crate::report;
 use crate::service::{self, Unit};
 
 const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -207,7 +207,7 @@ pub fn clear_leftover(carry_dir: &Path) -> Result<(), Error> {
 }
 
 /// The `node` section of the user's config with everything that names the user or reaches another
-/// node taken out, so that proxy, Tor and network settings still hold.
+/// node taken out, so that proxy, Tor and network settings still apply.
 fn config_from(users: &str) -> Result<serde_json::Value, Error> {
     let mut config: serde_json::Value =
         serde_json::from_str(users).context("reading the node's config")?;
@@ -284,7 +284,7 @@ impl Probe {
         let home = Home::new(&path).context(STARTING)?;
         let keystore = Keystore::new(&home.keys());
         let own = keystore
-            .init("rad-carry", None, Seed::new(hold::random_bytes()?))
+            .init("rad-carry", None, Seed::new(report::random_bytes()?))
             .context(STARTING)?;
         let users = fs::read_to_string(profile.home.config()).context(STARTING)?;
         fs::write(home.config(), config_from(&users)?.to_string()).context(STARTING)?;

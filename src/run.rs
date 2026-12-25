@@ -18,12 +18,12 @@ use radicle::node::{Event, Handle as _, Node, NodeId};
 use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::carried::{self, Carried};
-use crate::config::{self, Act, Answered, Config, Held};
+use crate::config::{self, Act, Answered, Config, Paused};
 use crate::copy;
 use crate::error::{Context as _, Error};
-use crate::hold;
 use crate::node::{self, Fetched, Seeding};
 use crate::push::{self, AfterPush};
+use crate::report;
 use crate::rule::{self, Fetch, Refusal, Standing, Verdict, Wait};
 use crate::service::{self, Unit};
 use crate::state::{self, DAY, Level, MergeStatus, Problem, Said, Sweep};
@@ -91,7 +91,7 @@ enum State {
     UpToDate,
     Refused,
     /// The delegates merged the patch at another commit. It shows as refused, but needs
-    /// nothing from the user, so the copy step does not mark the patch as held.
+    /// nothing from the user, so the copy step does not mark the patch as kept out.
     MergedElsewhere,
     /// The patch is merged, so the merge needs no word in the log or the status.
     Done,
@@ -117,8 +117,8 @@ struct Tracked {
     said: Said,
     /// The next retry, by its step in `BACKOFF`, for a merge that waits.
     retry: Option<(usize, Instant)>,
-    /// When rule 7 stops holding it, by this node's own clock, for a merge only that rule
-    /// holds.
+    /// When rule 7 lets it go, by this node's own clock, for a merge that waits only on that
+    /// rule.
     due: Option<u64>,
     last_error: Option<String>,
 }
@@ -140,8 +140,8 @@ struct Service {
     /// How this service runs, which decides the commands its messages name.
     unit: Unit,
     is_node_running: bool,
-    /// Whether rad carry holds a live subscription to the node's events. A sweep counts as done
-    /// only while it does, because a stop request that arrives with no subscription is not seen.
+    /// Whether rad carry has a live subscription to the node's events. A sweep counts as done
+    /// only while it does, because a report that arrives with no subscription is not seen.
     is_subscribed: bool,
     /// Why the sweep cannot read yet though the node answers, shown by `status`.
     stalled: Option<String>,
@@ -156,8 +156,9 @@ struct Service {
     /// When each merge began to wait for a second node, by `waiting_key`, kept across
     /// restarts.
     waits: state::Waits,
-    /// The authors rule 7 no longer holds, by `carried::author_key`, kept across restarts.
-    /// Only a push of code it held adds one, so nothing a stranger publishes can grow it.
+    /// The authors rule 7 no longer makes wait, by `carried::author_key`, kept across
+    /// restarts. Only a push of code that waited adds one, so nothing a stranger publishes can
+    /// grow it.
     known_authors: BTreeSet<String>,
     /// The start sweep. Nothing is pushed until it is `Done`.
     sweep: Sweep,
@@ -177,11 +178,11 @@ struct Service {
     copy_waits: BTreeMap<RepoId, String>,
     /// Issue and patch tips the copy step read and found no change of yours, which it skips.
     not_yours: std::collections::HashSet<Oid>,
-    /// Tips the copy step held back as they redact or edit your work their node did not make,
-    /// or repeat a change of yours, and objects it held back as they have diverged, by repo, as
+    /// Tips the copy step kept out as they redact or edit your work their node did not make,
+    /// or repeat a change of yours, and objects it kept out as they have diverged, by repo, as
     /// its last read of that repo found them. `status` shows each as a problem. Tried again at
     /// each heartbeat, as a change of yours from the Radicle CLI that clears one wakes nothing.
-    copy_held: BTreeMap<RepoId, Vec<copy::Held>>,
+    copy_kept_out: BTreeMap<RepoId, Vec<copy::KeptOut>>,
     /// The head of your signed refs after rad carry's last push or copy in each repo where it
     /// is not known to be out yet, which `status` shows. Kept across restarts through the status
     /// file, `None` while the head could not be read since.
@@ -231,7 +232,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
             .into_iter()
             .filter(|problem| {
                 ![
-                    state::HELD_CHANGE,
+                    state::KEPT_OUT_CHANGE,
                     state::COPY_FAILED,
                     state::COPY_WAITS,
                     state::UNTAKEN,
@@ -252,7 +253,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
         copy_waits: BTreeMap::new(),
         not_yours: std::collections::HashSet::new(),
         refusals: node::Refusals::new(ended),
-        copy_held: BTreeMap::new(),
+        copy_kept_out: BTreeMap::new(),
         untaken: BTreeMap::new(),
     };
     state::log(&service.dir, Level::Info, "rad carry started");
@@ -313,7 +314,7 @@ pub fn run(profile: Profile) -> Result<(), Error> {
                     Err(why) => return Err(service.stopped(&why)),
                 };
                 service.warn_of_no_seed();
-                // Events before this subscribe were not seen, so a stop request may have
+                // Events before this subscribe were not seen, so a report may have
                 // arrived unread, and nothing is pushed until every repo is read again
                 service.stalled = None;
                 service.sweep = Sweep::Reading;
@@ -402,8 +403,9 @@ const NO_SEED: &str = "Your config names no seed, so rad carry can't check for n
 
 const OTHER_HOME: &str = "your Radicle home is not the one rad carry started with. If no service runs rad carry, start it again";
 
-/// Whether the home of `keystore` now holds a different key than that of `user`, so what is there is
-/// not for this run to write. A key file that is missing or cannot be read does not say so.
+/// Whether the home of `keystore` now has a different key than that of `user`, so what is
+/// there is not for this run to write. A key file that is missing or cannot be read does not
+/// say so.
 fn has_other_key(keystore: &Keystore, user: &NodeId) -> bool {
     matches!(keystore.public_key(), Ok(Some(key)) if key != *user)
 }
@@ -431,13 +433,13 @@ fn load_profile() -> Result<Profile, radicle::profile::Error> {
 /// the last subscribe. The event thread, the status and the log stay with the home rad carry
 /// started with, so rad carry stops for another home, or a different key in it.
 fn reloaded(
-    held: &Profile,
+    current: &Profile,
     loaded: Result<Profile, radicle::profile::Error>,
 ) -> Result<Profile, String> {
     let profile = loaded.map_err(|err| {
         format!("your Radicle profile does not load ({err}). If no service runs rad carry, start it again once it loads")
     })?;
-    if profile.id() != held.id() || profile.home.path() != held.home.path() {
+    if profile.id() != current.id() || profile.home.path() != current.home.path() {
         return Err(OTHER_HOME.to_owned());
     }
     Ok(profile)
@@ -540,7 +542,7 @@ fn in_order(due: &[&BTreeSet<RepoId>], refusals: &node::Refusals) -> Vec<RepoId>
 }
 
 /// The repos in storage, by their directory names. Storage that cannot be listed is an error,
-/// since a repo left out would have its stop requests go unread. A name that is no RID is no
+/// since a repo left out would have its reports go unread. A name that is no RID is no
 /// repo, and is skipped.
 pub fn repos(storage: &Path) -> Result<Vec<RepoId>, Error> {
     let context = || {
@@ -578,13 +580,14 @@ impl Service {
             if let Some(config) = self.config() {
                 publishes.extend(config.pending.iter().filter_map(pending_repo));
             }
-            // A held repo too, as your own change from the Radicle CLI that clears a hold only
+            // A repo with something kept out too, as your own change from the Radicle CLI that
+            // clears it only
             // announces your refs, which wakes nothing
             copies.extend(
                 self.copy_failed
                     .keys()
                     .chain(self.copy_waits.keys())
-                    .chain(self.copy_held.keys())
+                    .chain(self.copy_kept_out.keys())
                     .copied(),
             );
         }
@@ -663,7 +666,8 @@ impl Service {
 
     /// Reads the head of your signed refs in each of `rids`, repos with work not known to be out yet,
     /// again after a start of rad carry or of the node. It stands for the head of then, which is at
-    /// most as new. One that cannot be read keeps the head held, if any, and its row in `status`.
+    /// most as new. One that cannot be read keeps the head it had, if any, and its row in
+    /// `status`.
     fn read_heads(&mut self, rids: Vec<RepoId>) {
         for rid in rids {
             match own_head(&self.profile, rid) {
@@ -742,7 +746,8 @@ impl Service {
         }
     }
 
-    /// Logs `NO_SEED` where it holds, once at start and once each time the config is read again.
+    /// Logs `NO_SEED` where it is true, once at start and once each time the config is read
+    /// again.
     fn warn_of_no_seed(&mut self) {
         if node::names_no_seed(&self.profile) {
             self.log_once(Level::Error, NO_SEED.to_owned());
@@ -809,9 +814,9 @@ impl Service {
         }
     }
 
-    /// The start sweep: fetches every watched repo, reads every stop ref and runs what `rm`
+    /// The start sweep: fetches every watched repo, reads every report and runs what `rm`
     /// and `report` queued, before anything is pushed. A watched repo it cannot fetch keeps every
-    /// push in every repo waiting, because standing is global and an unread stop request could
+    /// push in every repo waiting, because standing is global and an unread report could
     /// sit in that repo.
     fn sweep_repos(&mut self, rids: &[RepoId]) {
         if !self.is_subscribed {
@@ -825,7 +830,7 @@ impl Service {
             // again, and the timer does
             self.log_once(
                 Level::Error,
-                "The Radicle CLI's node did not answer, so the stop requests will be read again shortly"
+                "The Radicle CLI's node did not answer, so the reports will be read again shortly"
                     .to_owned(),
             );
             self.stalled = Some("the Radicle CLI's node did not answer".to_owned());
@@ -837,7 +842,7 @@ impl Service {
             state::log(
                 &self.dir,
                 Level::Info,
-                "Reading the stop requests in every repository before pushing anything",
+                "Reading the reports in every repository before pushing anything",
             );
         }
         let user = *self.profile.id();
@@ -868,7 +873,7 @@ impl Service {
         let mut unpublished = Vec::new();
         let mut unread_unpublished = Vec::new();
         let mut seeds: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        // Taken out for the sweep, whose stop ref reads borrow the service
+        // Taken out for the sweep, whose report reads borrow the service
         let mut refusals = std::mem::take(&mut self.refusals);
         let mut unread = sweep(
             &watched,
@@ -905,16 +910,16 @@ impl Service {
                     }
                 }
             },
-            |rid| self.read_stops(rid),
+            |rid| self.read_reports(rid),
         );
         self.refusals = refusals;
-        // A repo that is not watched holds no push of rad carry's, but its stop refs still count,
-        // so one that cannot be read holds every push as a watched one does
+        // A repo that is not watched stops no push of rad carry's, but its reports still
+        // count, so one that cannot be read stops every push as a watched one does
         for rid in rids
             .iter()
             .filter(|rid| !watched.contains(rid) && !unknown.iter().any(|(at, _)| at == *rid))
         {
-            if let Err(reason) = self.read_stops(*rid) {
+            if let Err(reason) = self.read_reports(*rid) {
                 unread.push((*rid, reason));
             }
         }
@@ -923,10 +928,10 @@ impl Service {
             self.log_once(
                 Level::Info,
                 if dropped.is_empty() {
-                    format!("{rid}: no other node is known to seed it and none wrote to it, so it has no stop request")
+                    format!("{rid}: no other node is known to seed it and none wrote to it, so it has no report")
                 } else {
                     format!(
-                        "{rid}: {}, and no carrier is added, so no stop request in it can pause a node",
+                        "{rid}: {}, and no carrier is added, so no report in it can pause a node",
                         no_seed_has(&dropped)
                     )
                 },
@@ -937,7 +942,7 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "{rid}: couldn't read its stop requests, so nothing is pushed in any repository yet ({reason})"
+                    "{rid}: couldn't read its reports, so nothing is pushed in any repository yet ({reason})"
                 ),
             );
         }
@@ -947,7 +952,7 @@ impl Service {
             state::log(
                 &self.dir,
                 Level::Info,
-                "Read the stop requests in every repository, so pushes can go ahead",
+                "Read the reports in every repository, so pushes can go ahead",
             );
             self.sweep = Sweep::Done;
             self.sweep_retry = None;
@@ -968,7 +973,8 @@ impl Service {
     }
 
     /// The lock, `None` at once while another command holds it, or where it cannot be taken, which is
-    /// logged, or in a home that now holds a different key, whose config is not for this run to save.
+    /// logged, or in a home that now has a different key, whose config is not for this run to
+    /// save.
     fn try_lock(&self) -> Option<config::Lock> {
         let lock = config::try_lock(&self.dir).unwrap_or_else(|err| {
             state::log(&self.dir, Level::Error, &err.to_string());
@@ -1050,17 +1056,17 @@ impl Service {
         Some(config)
     }
 
-    /// Reads `rid`'s stop requests and takeover notices. A request pauses the node its ref
-    /// names, unless that node is reported, the request's writer is reported, or `add`
+    /// Reads `rid`'s reports and takeover notices. A report pauses the node its ref
+    /// names, unless that node is reported, the report's writer is reported, or `add`
     /// answered it. Nothing read here ever lifts a pause.
-    fn read_stops(&mut self, rid: RepoId) -> Result<(), String> {
-        let read = read_repo_stops(&self.profile, rid);
+    fn read_reports(&mut self, rid: RepoId) -> Result<(), String> {
+        let read = read_repo_reports(&self.profile, rid);
         let read = match read {
             Ok(read) => read,
             Err(err) => {
                 self.log_once(
                     Level::Error,
-                    format!("{rid}: cannot read its stop requests ({err})"),
+                    format!("{rid}: cannot read its reports ({err})"),
                 );
                 return Err(err);
             }
@@ -1073,7 +1079,7 @@ impl Service {
             self.log_once(
                 Level::Error,
                 format!(
-                    "{rid}: node {by} published a stop request naming the Radicle CLI's node, which rad carry ignores. Report the node that tried: `{}`",
+                    "{rid}: node {by} published a report naming the Radicle CLI's node, which rad carry ignores. Report the node that tried: `{}`",
                     view::carry_command(self.unit, &format!("report {by}"))
                 ),
             );
@@ -1106,12 +1112,12 @@ impl Service {
                 by: notice.by.to_string(),
                 act: notice.act.clone(),
             }));
-        if read.requests.is_empty() {
+        if read.reports.is_empty() {
             return Ok(());
         }
         let config = self.config().ok_or("cannot read your carriers")?;
         let is_replaced = || self.is_home_replaced();
-        let applied = match record_requests(&self.dir, config, rid, read.requests, is_replaced) {
+        let applied = match record_reports(&self.dir, config, rid, read.reports, is_replaced) {
             Ok(Some(applied)) => applied,
             // The run loop logs it, and stops
             Ok(None) => return Err(OTHER_HOME.to_owned()),
@@ -1123,7 +1129,7 @@ impl Service {
         for by in &applied.from_reported {
             self.log_once(
                 Level::Info,
-                format!("{rid}: ignored a stop request from node {by}, which was reported stolen"),
+                format!("{rid}: ignored a report from node {by}, which was reported stolen"),
             );
         }
         for (nid, name) in &applied.reported {
@@ -1138,7 +1144,7 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
+                    "Paused {who}: node {by} asked for the pause in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
                     view::carry_command(self.unit, &format!("report {nid}")),
                     view::carry_command(self.unit, &format!("add {nid}")),
                 ),
@@ -1163,11 +1169,11 @@ impl Service {
         );
     }
 
-    /// Reads the stop refs of every repo in storage and applies their requests to `config`,
+    /// Reads the reports of every repo in storage and applies them to `config`,
     /// saving it if one paused a node. The caller holds the lock. A repo that cannot be read is
-    /// an error and marks the sweep unread, because a request in it could name the node about
+    /// an error and marks the sweep unread, because a report in it could name the node about
     /// to be pushed for.
-    fn apply_stored_stops(&mut self, config: &mut Config) -> Result<(), Error> {
+    fn apply_stored_reports(&mut self, config: &mut Config) -> Result<(), Error> {
         // The home may have been replaced while the caller waited for the lock
         if self.is_home_replaced() {
             return Err(Error::refusal(OTHER_HOME));
@@ -1180,20 +1186,20 @@ impl Service {
                 return Err(err);
             }
         };
-        let requests = match stored_requests(&rids, |rid| read_repo_stops(&profile, rid)) {
-            Ok(requests) => requests,
+        let reports = match stored_reports(&rids, |rid| read_repo_reports(&profile, rid)) {
+            Ok(reports) => reports,
             Err((rid, reason)) => {
                 self.log_once(
                     Level::Error,
                     format!(
-                        "{rid}: couldn't read its stop requests, so nothing is pushed in any repository yet ({reason})"
+                        "{rid}: couldn't read its reports, so nothing is pushed in any repository yet ({reason})"
                     ),
                 );
                 self.sweep.mark_unread(rid);
                 // A push runs only after a sweep that started subscribed
                 self.arm_sweep_retry();
                 return Err(Error::msg(
-                    "reading every stop request before the push",
+                    "reading every report before the push",
                     format!("{rid}: {reason}"),
                 ));
             }
@@ -1202,8 +1208,8 @@ impl Service {
         let mut paused = Vec::new();
         let mut reported = Vec::new();
         let mut has_changed = false;
-        for (rid, requests) in requests {
-            let applied = apply_requests(config, rid, requests, now);
+        for (rid, reports) in reports {
+            let applied = apply_reports(config, rid, reports, now);
             has_changed |= applied.has_changed;
             reported.extend(applied.reported.into_iter().map(|report| (rid, report)));
             paused.extend(applied.paused.into_iter().map(|pause| (rid, pause)));
@@ -1225,7 +1231,7 @@ impl Service {
                 &self.dir,
                 Level::Error,
                 &format!(
-                    "Paused {who}: node {by} asked in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
+                    "Paused {who}: node {by} asked for the pause in {rid}. Nothing the paused node signed is pushed while it is paused. If it was taken, report it: `{}`. If it is safe, add it again: `{}`",
                     view::carry_command(self.unit, &format!("report {nid}")),
                     view::carry_command(self.unit, &format!("add {nid}")),
                 ),
@@ -1329,7 +1335,7 @@ impl Service {
                     pending.rid.as_deref().map(str::parse::<RepoId>),
                     config.reported(&nid),
                 ) {
-                    (Some(Ok(rid)), Some(reported)) => match hold::publish_report(
+                    (Some(Ok(rid)), Some(reported)) => match report::publish_report(
                         &self.profile,
                         &self.dir,
                         rid,
@@ -1402,7 +1408,7 @@ impl Service {
         }
     }
 
-    /// Storage could not be listed, so a repo's stop requests may go unread: nothing is pushed
+    /// Storage could not be listed, so a repo's reports may go unread: nothing is pushed
     /// until a sweep lists and reads every repo again.
     fn unlisted(&mut self, err: &Error) {
         self.log_once(
@@ -1447,14 +1453,14 @@ impl Service {
             state::log(
                 &self.dir,
                 Level::Info,
-                "A carrier is added, so rad carry reads the stop requests in every repository again before pushing or copying anything",
+                "A carrier is added, so rad carry reads the reports in every repository again before pushing or copying anything",
             );
             self.sweep = Sweep::Reading;
             self.sweep_retry = Some((0, Instant::now()));
         }
     }
 
-    /// Reads `rid`'s stop requests, judges again every user Merge in it, then copies into your
+    /// Reads `rid`'s reports, judges again every user Merge in it, then copies into your
     /// namespace what nodes you added signed on its issues and patches.
     fn pass_repo(&mut self, rid: RepoId, wake: &Wake) {
         self.judge_repo(rid, wake);
@@ -1463,13 +1469,13 @@ impl Service {
         self.copy_repo(rid);
     }
 
-    /// Reads `rid`'s stop requests, then judges again every user Merge in it.
+    /// Reads `rid`'s reports, then judges again every user Merge in it.
     fn judge_repo(&mut self, rid: RepoId, wake: &Wake) {
         self.is_node_running = node::running(&self.profile).is_some();
-        // A stop request that cannot be read or recorded could name any node, so every push
+        // A report that cannot be read or recorded could name any node, so every push
         // waits for the next full sweep
-        // read_stops logged why
-        if self.read_stops(rid).is_err() {
+        // read_reports logged why
+        if self.read_reports(rid).is_err() {
             self.sweep.mark_unread(rid);
             if self.is_subscribed {
                 self.arm_sweep_retry();
@@ -1499,12 +1505,12 @@ impl Service {
         self.tracked
             .retain(|key, _| key.rid != rid || keys.contains(key));
         let prefix = format!("{rid}/");
-        let held: BTreeSet<String> = merges
+        let present: BTreeSet<String> = merges
             .iter()
             .map(|found| waiting_key(rid, &found.carried))
             .collect();
         self.waits.retain(state::now(), |key| {
-            !key.starts_with(&prefix) || held.contains(key)
+            !key.starts_with(&prefix) || present.contains(key)
         });
         for found in merges {
             let key = key(rid, &found.carried);
@@ -1524,9 +1530,9 @@ impl Service {
     }
 
     /// Copies into your namespace what nodes you added signed on issues and patches in `rid`.
-    /// It writes as you, so it waits for what a push waits for: the sweep's read of every stop
-    /// request, the node, your Radicle CLI's private key, and standing and every stored stop
-    /// request read again under the lock right before the write.
+    /// It writes as you, so it waits for what a push waits for: the sweep's read of every
+    /// report, the node, your Radicle CLI's private key, and standing and every stored report
+    /// read again under the lock right before the write.
     fn copy_repo(&mut self, rid: RepoId) {
         if self.sweep != Sweep::Done {
             return;
@@ -1536,7 +1542,7 @@ impl Service {
             Ok(Seeding::Seeded(_)) => {}
             Ok(Seeding::NotSeeded) => {
                 self.copy_failed.remove(&rid);
-                self.copy_held.remove(&rid);
+                self.copy_kept_out.remove(&rid);
                 return;
             }
             Err(err) => {
@@ -1626,8 +1632,8 @@ impl Service {
         if self.sweep != Sweep::Done {
             return;
         }
-        // A stop request that reached storage while rad carry missed its event still stops this
-        if let Err(failure) = self.apply_stored_stops(&mut config) {
+        // A report that reached storage while rad carry missed its event still stops this
+        if let Err(failure) = self.apply_stored_reports(&mut config) {
             let why = format!("not copying ({failure})");
             self.log_once(Level::Error, format!("{rid}: {why}"));
             self.copy_failed.insert(rid, why);
@@ -1720,7 +1726,7 @@ impl Service {
                 for line in read.skipped {
                     self.log_once(Level::Info, line);
                 }
-                let mut held = read.held;
+                let mut kept_out = read.kept_out;
                 // A Merge the merge step refused, or `add` set aside, would keep every later
                 // change to that patch out for good. A patch it has not judged yet, as when
                 // this pass deferred the merges, is no claim, and one with a Merge of yours
@@ -1736,26 +1742,26 @@ impl Service {
                         && !states.contains(&&State::Waiting)
                         && !states.contains(&&State::Done);
                     if is_refused {
-                        held.push(copy::Held {
+                        kept_out.push(copy::KeptOut {
                             subject,
                             why: format!(
                                 "it has a merge of yours that rad carry will not push, so nothing later on this patch will be copied until a later merge of it is pushed. See {}",
-                                copy::HOLDS
+                                copy::KEPT_OUT_URL
                             ),
                         });
                     }
                 }
-                if held.is_empty() {
-                    self.copy_held.remove(&rid);
+                if kept_out.is_empty() {
+                    self.copy_kept_out.remove(&rid);
                 } else {
-                    self.copy_held.insert(rid, held);
+                    self.copy_kept_out.insert(rid, kept_out);
                 }
                 Some(read.copies)
             }
             Err(err) => {
-                // What it held when it last read the repo stays shown beside the error, as a
-                // `!` that turns into nothing would say all is well. The next heartbeat reads
-                // it again
+                // What it kept out when it last read the repo stays shown beside the error, as
+                // a `!` that turns into nothing would say all is well. The next heartbeat
+                // reads it again
                 let why = format!("not copying ({err})");
                 self.log_once(Level::Error, format!("{rid}: {why}"));
                 self.copy_failed.insert(rid, why);
@@ -1873,7 +1879,7 @@ impl Service {
             Local::Drop => return None,
             Local::Settled(outcome) => return Some(outcome),
             Local::NeedsSecondNode { name, outcome } => {
-                let outcome = self.or_held(rid, carried, &name, config, outcome);
+                let outcome = self.or_other_wait(rid, carried, &name, config, outcome);
                 return (is_due || outcome.needs_second_node).then_some(outcome);
             }
             Local::Open { scope, name, .. } => (scope, name),
@@ -1900,7 +1906,7 @@ impl Service {
         // `no-fetch` wait decides, and the reason it failed goes with it
         let (fetch, fetch_error) =
             match node::fetch(&mut node, &self.profile, rid, &mut self.refusals) {
-                // A stop request may sit only at a preferred seed, so the push waits for each
+                // A report may sit only at a preferred seed, so the push waits for each
                 Ok(Fetched::Missed { seeds }) => {
                     (Fetch::NoNode, Some(preferred_unread(self.unit, &seeds)))
                 }
@@ -1939,14 +1945,14 @@ impl Service {
             Ok(verdict) => Outcome::settled(&verdict, &name, rid, found, &wait_about),
             Err(err) => Outcome::error(Some(&name), &err, Retry::Backoff),
         };
-        Some(self.or_held(rid, carried, &name, config, outcome))
+        Some(self.or_other_wait(rid, carried, &name, config, outcome))
     }
 
-    /// `outcome`, or what else holds the merge while its wait for a second node has yet to
-    /// begin, so its day never runs out behind a wait that was there first. A day that runs
-    /// goes on when one of these comes up, and stays what the status shows, as the push asks for
-    /// all of them again.
-    fn or_held(
+    /// `outcome`, or what else keeps the merge waiting while its wait for a second node has
+    /// yet to begin, so its day never runs out behind a wait that was there first. A day that
+    /// runs goes on when one of these comes up, and stays what the status shows, as the push
+    /// asks for all of them again.
+    fn or_other_wait(
         &self,
         rid: RepoId,
         carried: &Carried,
@@ -1957,7 +1963,7 @@ impl Service {
         if !outcome.needs_second_node || self.waits.has_begun(&waiting_key(rid, carried)) {
             return outcome;
         }
-        hold_on_this_computer(&self.profile, &self.sweep, rid, carried, name, config)
+        wait_on_this_computer(&self.profile, &self.sweep, rid, carried, name, config)
             .unwrap_or(outcome)
     }
 
@@ -1995,7 +2001,7 @@ impl Service {
             return wait;
         }
         // Standing is read again under the lock `rm`, `report` and `add` take, so a stop typed
-        // at any time before this point holds for this push
+        // at any time before this point applies to this push
         let dir = self.dir.clone();
         let took = config::lock(&self.dir, || {
             state::log(
@@ -2033,9 +2039,9 @@ impl Service {
         if config.refused.contains(&carried.key(rid)) {
             return Outcome::set_aside(name, &WaitAbout::of_merge(carried, waiting_since));
         }
-        // Every stop request storage holds now is applied before the rule runs, so one that
+        // Every report storage has now is applied before the rule runs, so one that
         // reached the node while rad carry missed its event still stops this push
-        if let Err(failure) = self.apply_stored_stops(&mut config) {
+        if let Err(failure) = self.apply_stored_reports(&mut config) {
             return Outcome::error(Some(name), &failure, Retry::Backoff);
         }
         let context = context(rid, &config, found, &self.waits, &self.known_authors);
@@ -2065,12 +2071,12 @@ impl Service {
             Err(err) => return Outcome::error(Some(name), &err, Retry::Backoff),
         }
         // Read again under the lock, with standing as it is now, as a report typed while the
-        // first read ran must hold for this push
+        // first read ran must apply to this push
         if let Some(wait) = unchosen_wait(&self.profile, rid, carried, name, &config) {
             return wait;
         }
-        // The rule held this author's code and let it through, so it waited its day or a
-        // second node merged it, and the author's next merges need not
+        // The rule made this author's code wait and then let it through, so it waited its day
+        // or a second node merged it, and the author's next merges need not
         let cleared = facts
             .revisions
             .iter()
@@ -2122,7 +2128,7 @@ impl Service {
         has_other_key(&self.profile.keystore, self.profile.id())
     }
 
-    /// An error that stops the run where the home now holds a different key.
+    /// An error that stops the run where the home now has a different key.
     fn check_home(&self) -> Result<(), Error> {
         if self.is_home_replaced() {
             return Err(self.stopped(OTHER_HOME));
@@ -2170,13 +2176,13 @@ impl Service {
                     .problems
                     .iter()
                     .cloned()
-                    .chain(self.copy_held.iter().flat_map(|(rid, held)| {
-                        held.iter().map(|held| Problem {
+                    .chain(self.copy_kept_out.iter().flat_map(|(rid, kept_out)| {
+                        kept_out.iter().map(|kept| Problem {
                             rid: rid.to_string(),
-                            message: state::HELD_CHANGE.to_owned(),
+                            message: state::KEPT_OUT_CHANGE.to_owned(),
                             said: state::Said {
-                                subject: Some(held.subject.clone()),
-                                detail: Some(held.why.clone()),
+                                subject: Some(kept.subject.clone()),
+                                detail: Some(kept.why.clone()),
                                 is_user_needed: true,
                                 ..state::Said::default()
                             },
@@ -2299,7 +2305,7 @@ fn short_patch(unchosen: &copy::Unchosen) -> String {
     unchosen.patch.to_string()[..7].to_owned()
 }
 
-/// Each patch after the first and what it holds, for the log line, which names every one so
+/// Each patch after the first and what it has, for the log line, which names every one so
 /// the user can find them all. The status row names the first and a count.
 fn other_patches(rest: &[copy::Unchosen]) -> String {
     rest.iter()
@@ -2495,8 +2501,8 @@ fn waiting_key(rid: RepoId, carried: &Carried) -> String {
     carried.key(rid)
 }
 
-/// Whether a merge rule 7 holds until `due` is judged again: its day is over, or the clock was
-/// set back and its day starts now.
+/// Whether a merge rule 7 keeps waiting until `due` is judged again: its day is over, or the
+/// clock was set back and its day starts now.
 fn is_wake_due(due: u64, now: u64) -> bool {
     due <= now || due > now.saturating_add(DAY)
 }
@@ -2577,11 +2583,11 @@ fn followed_wait(rid: RepoId, name: &Name) -> Outcome {
     )
 }
 
-/// What on this computer holds a merge back whatever its code is. The key comes last, as
+/// What on this computer keeps a merge waiting whatever its code is. The key comes last, as
 /// `status` asks this too, before the sweep, and its shell may lack what the service signs with.
 /// A fetch, or a seed that has yet to answer, is no part of it, as it says nothing of
 /// the merge and comes and goes with the network.
-fn hold_on_this_computer(
+fn wait_on_this_computer(
     profile: &Profile,
     sweep: &Sweep,
     rid: RepoId,
@@ -2688,14 +2694,14 @@ fn unchosen_wait(
 }
 
 /// The wait for the start sweep, `None` once it read every repo. Nothing is pushed before
-/// every stop request was read, since one could name this merge's node.
+/// every report was read, since one could name this merge's node.
 fn sweep_wait(sweep: &Sweep, name: &Name) -> Option<Outcome> {
     (*sweep != Sweep::Done).then(|| {
         Outcome::wait(
-            format!("{name}: waiting until the stop requests in every repository are read"),
+            format!("{name}: waiting until the reports in every repository are read"),
             said(
                 name,
-                "Not pushed until rad carry has read the stop requests in every repository",
+                "Not pushed until rad carry has read the reports in every repository",
                 None,
             ),
             None,
@@ -2704,15 +2710,15 @@ fn sweep_wait(sweep: &Sweep, name: &Name) -> Option<Outcome> {
     })
 }
 
-/// Reads `rid`'s stop refs, an error naming the way out, since a fetch cannot mend a repo
+/// Reads `rid`'s reports, an error naming the way out, since a fetch cannot mend a repo
 /// storage cannot read and rad has no command that removes one.
-pub fn read_repo_stops(profile: &Profile, rid: RepoId) -> Result<hold::Read, String> {
+pub fn read_repo_reports(profile: &Profile, rid: RepoId) -> Result<report::Read, String> {
     let user = *profile.id();
     profile
         .storage
         .repository(rid)
         .map_err(|err| err.to_string())
-        .and_then(|repo| hold::read(&repo.backend, &user).map_err(|err| err.to_string()))
+        .and_then(|repo| report::read(&repo.backend, &user).map_err(|err| err.to_string()))
         .map_err(|err| unreadable(profile, rid, &err))
 }
 
@@ -2725,18 +2731,18 @@ pub fn unreadable(profile: &Profile, rid: RepoId, err: &str) -> String {
     )
 }
 
-/// One repo's stop requests.
-type RepoRequests = (RepoId, Vec<hold::Request>);
+/// One repo's reports.
+type RepoReports = (RepoId, Vec<report::Report>);
 
-/// The stop requests of every repo in `rids` by repo, or the first repo `read` fails on.
-fn stored_requests(
+/// The reports of every repo in `rids` by repo, or the first repo `read` fails on.
+fn stored_reports(
     rids: &[RepoId],
-    mut read: impl FnMut(RepoId) -> Result<hold::Read, String>,
-) -> Result<Vec<RepoRequests>, (RepoId, String)> {
+    mut read: impl FnMut(RepoId) -> Result<report::Read, String>,
+) -> Result<Vec<RepoReports>, (RepoId, String)> {
     rids.iter()
         .map(|rid| {
             read(*rid)
-                .map(|read| (*rid, read.requests))
+                .map(|read| (*rid, read.reports))
                 .map_err(|reason| (*rid, reason))
         })
         .collect()
@@ -2764,7 +2770,7 @@ pub fn no_seed_known(unit: Unit, rid: RepoId, dropped: &[NodeId]) -> String {
         no_seed_has(dropped)
     };
     format!(
-        "{none}, so a stop request on an unknown node cannot be read. If another node seeds this repository, fetch it with `{}`. If this repository is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
+        "{none}, so `rad carry` can't tell whether another node has a report there. If another node seeds this repository, fetch it with `{}`. If this repository is only on this computer, stop seeding it with `{}`, which keeps it on disk but hides it from `rad ls`, and seed it again with `{}` before you publish it",
         view::rad_command(unit, &format!("sync --fetch --seed <NID> {rid}")),
         view::rad_command(unit, &format!("unseed {rid}")),
         view::rad_command(unit, &format!("seed {rid}")),
@@ -2788,7 +2794,7 @@ pub fn preferred_unread(unit: Unit, missed: &[(NodeId, String)]) -> String {
         preferred_config(unit)
     );
     format!(
-        "your preferred {} not read ({}), and a stop request may sit only there, so nothing is pushed until each answers. {way_out}",
+        "your preferred {} not read ({}), and a report may sit only there, so nothing is pushed until each answers. {way_out}",
         if missed.len() == 1 {
             "seed was"
         } else {
@@ -2825,7 +2831,7 @@ pub fn preferred_config(unit: Unit) -> &'static str {
     }
 }
 
-/// Whether storage holds no namespace of `rid` but the user's own, or cannot tell, which
+/// Whether storage has no namespace of `rid` but the user's own, or cannot tell, which
 /// reads as `false` so the sweep fails closed.
 pub fn is_only_users(profile: &Profile, rid: RepoId, user: &NodeId) -> bool {
     let Ok(repo) = profile.storage.repository(rid) else {
@@ -2859,7 +2865,7 @@ enum Swept {
 }
 
 /// Whether the start sweep counts `rid` as fetched, from what its fetch reached, else why not and
-/// which of your preferred seeds were not read. `is_only_users` says whether storage holds no
+/// which of your preferred seeds were not read. `is_only_users` says whether storage has no
 /// namespace but yours, asked only for a repo no seed of which is known.
 fn swept(
     fetched: Result<Fetched, String>,
@@ -2875,9 +2881,9 @@ fn swept(
         )),
         Ok(Fetched::Reached) => Ok(Swept::Fetched),
         // No seed keeps it and no other node ever wrote here, as for a repo `rad init` made
-        // and never published, so no request can have reached it unless a carrier could have
+        // and never published, so no report can have reached it unless a carrier could have
         // written there through a seed this node never heard of, or whose routing entry it
-        // dropped past `routing_max_size`. One seeds dropped may have held a request, but with
+        // dropped past `routing_max_size`. One seeds dropped may have had a report, but with
         // no carrier added none can pause a node, and the first carrier added sweeps again
         Ok(Fetched::Unpublished { dropped }) if carriers == Carriers::None && is_only_users() => {
             Ok(Swept::Unpublished { dropped })
@@ -2917,15 +2923,15 @@ impl Carriers {
 }
 
 /// Whether a sweep that is done must run again, as it ran `swept_with` no carrier added and
-/// `now` one is. Such a sweep counts a repo no seed keeps as read without a fetch, which holds
-/// only while no carrier is added.
+/// `now` one is. Such a sweep counts a repo no seed keeps as read without a fetch, which is
+/// right only while no carrier is added.
 fn must_sweep_again(sweep: &Sweep, swept_with: Carriers, now: Carriers) -> bool {
     *sweep == Sweep::Done && swept_with == Carriers::None && now == Carriers::Some
 }
 
-/// Fetches each watched repo with `fetch` and reads its stop requests with `read`, returning
+/// Fetches each watched repo with `fetch` and reads its reports with `read`, returning
 /// the repos it could not read with why. Pushes wait until this comes back empty, so one
-/// unread repo holds every push in every repo, as a stop request in it could name any node.
+/// unread repo stops every push in every repo, as a report in it could name any node.
 fn sweep(
     watched: &[RepoId],
     mut fetch: impl FnMut(RepoId) -> Result<(), String>,
@@ -2940,32 +2946,32 @@ fn sweep(
     unread
 }
 
-/// What `apply_requests` did, for the log.
+/// What `apply_reports` did, for the log.
 #[derive(Debug, Default)]
 struct Applied {
     /// Each node paused, the node that asked, and its `add` name.
     paused: Vec<(NodeId, NodeId, Option<String>)>,
     /// Each node newly taken as reported, from a final report of the user's, and its name.
     reported: Vec<(NodeId, String)>,
-    /// The writers of requests ignored, as they were reported stolen.
+    /// The writers of reports ignored, as they were reported stolen.
     from_reported: Vec<NodeId>,
     /// Whether the config changed, so it is saved.
     has_changed: bool,
 }
 
-/// Applies `requests`, read in `rid`, to `config` as last read, and saves what they change under
-/// the lock. That a report is in one more repo is left for a later read while another command
-/// holds the lock, as `rad carry report` holds it for as long as it publishes, and notes that
-/// itself. A pause or a report the config lacks waits for the lock. `None`, with nothing saved,
-/// where the home `is_replaced` by the time the lock is taken.
-fn record_requests(
+/// Applies `reports`, read in `rid`, to `config` as last read, and saves what they change
+/// under the lock. That a report is in one more repo is left for a later read while another
+/// command holds the lock, as `rad carry report` holds it for as long as it publishes, and
+/// notes that itself. A pause or a report the config lacks waits for the lock. `None`, with
+/// nothing saved, where the home `is_replaced` by the time the lock is taken.
+fn record_reports(
     dir: &Path,
     mut config: Config,
     rid: RepoId,
-    requests: Vec<hold::Request>,
+    reports: Vec<report::Report>,
     is_replaced: impl Fn() -> bool,
 ) -> Result<Option<Applied>, config::Error> {
-    let applied = apply_requests(&mut config, rid, requests.clone(), state::now());
+    let applied = apply_reports(&mut config, rid, reports.clone(), state::now());
     if !applied.has_changed {
         return Ok(Some(applied));
     }
@@ -2988,35 +2994,35 @@ fn record_requests(
         return Ok(None);
     }
     let mut config = config::load(dir)?;
-    let applied = apply_requests(&mut config, rid, requests, state::now());
+    let applied = apply_reports(&mut config, rid, reports, state::now());
     if applied.has_changed {
         config::save(dir, &config)?;
     }
     Ok(Some(applied))
 }
 
-/// Pauses the node each of `requests`, read in `rid`, names, unless its writer or that node was
-/// reported, the node is paused already, or `add` answered the request. Nothing here lifts a
-/// pause, so a request that is dropped or rewound leaves its node paused until `add` or
+/// Pauses the node each of `reports`, read in `rid`, names, unless its writer or that node was
+/// reported, the node is paused already, or `add` answered the report. Nothing here lifts a
+/// pause, so a report that is dropped or rewound leaves its node paused until `add` or
 /// `report`. The user's own final report reports its node again where the config lost it, as
 /// after a restored backup. It is not queued for the repos that lack it, because a restored copy
 /// can be behind and nobody asked for a signature there. `status` counts them for the user.
-fn apply_requests(
+fn apply_reports(
     config: &mut Config,
     rid: RepoId,
-    requests: Vec<hold::Request>,
+    reports: Vec<report::Report>,
     now: u64,
 ) -> Applied {
     let mut applied = Applied::default();
     let here = rid.to_string();
-    for request in requests {
-        if config.reported(&request.by).is_some() {
-            applied.from_reported.push(request.by);
+    for report in reports {
+        if config.reported(&report.by).is_some() {
+            applied.from_reported.push(report.by);
             continue;
         }
-        let id = request.answer_id();
-        if request.is_final {
-            let nid = request.node;
+        let id = report.answer_id();
+        if report.is_final {
+            let nid = report.node;
             if let Some(reported) = config
                 .reported
                 .iter_mut()
@@ -3032,8 +3038,10 @@ fn apply_requests(
                 .name_of(&nid)
                 .map_or_else(|| nid.to_string(), str::to_owned);
             config.carriers.retain(|carrier| carrier.nid != nid);
-            // Its own stop requests are void, as when `report` ran
-            config.held.retain(|held| held.nid != nid && held.by != nid);
+            // Its own reports are void, as when `report` ran
+            config
+                .paused
+                .retain(|paused| paused.nid != nid && paused.by != nid);
             config.pending.retain(|pending| pending.nid != nid);
             config.pending.push(config::Pending {
                 act: Act::Block,
@@ -3044,7 +3052,7 @@ fn apply_requests(
                 nid,
                 name: name.clone(),
                 // The report's own time, so writing it again gives the commit already published
-                at: request.time.unwrap_or(now),
+                at: report.time.unwrap_or(now),
                 id,
                 published: vec![here.clone()],
             });
@@ -3053,41 +3061,39 @@ fn apply_requests(
             continue;
         }
         let answered = Answered {
-            nid: request.node,
+            nid: report.node,
             id: id.clone(),
         };
         if config.answered.contains(&answered)
-            || config.standing(&request.node) == Standing::Reported
-            || config.held(&request.node).is_some()
+            || config.standing(&report.node) == Standing::Reported
+            || config.paused(&report.node).is_some()
         {
             continue;
         }
-        let name = config.name_of(&request.node).map(str::to_owned);
-        applied
-            .paused
-            .push((request.node, request.by, name.clone()));
-        config.held.push(Held {
-            nid: request.node,
+        let name = config.name_of(&report.node).map(str::to_owned);
+        applied.paused.push((report.node, report.by, name.clone()));
+        config.paused.push(Paused {
+            nid: report.node,
             name,
-            by: request.by,
+            by: report.by,
             id,
             seen: now,
-            is_unread: request.is_unread,
+            is_unread: report.is_unread,
         });
         applied.has_changed = true;
     }
     applied
 }
 
-/// Lifts the pause on `nid` and answers the request that paused it and every one of `requests`,
+/// Lifts the pause on `nid` and answers the report that paused it and every one of `reports`,
 /// so none of them pauses it again. Nothing when `nid` is not paused.
-pub fn answer(config: &mut Config, nid: &NodeId, requests: &[hold::Request]) {
-    let Some(held) = config.held(nid).cloned() else {
+pub fn answer(config: &mut Config, nid: &NodeId, reports: &[report::Report]) {
+    let Some(paused) = config.paused(nid).cloned() else {
         return;
     };
-    config.held.retain(|other| other.nid != *nid);
-    let ids = requests.iter().map(hold::Request::answer_id);
-    for id in ids.chain([held.id]) {
+    config.paused.retain(|other| other.nid != *nid);
+    let ids = reports.iter().map(report::Report::answer_id);
+    for id in ids.chain([paused.id]) {
         let answered = Answered { nid: *nid, id };
         if !config.answered.contains(&answered) {
             config.answered.push(answered);
@@ -3096,7 +3102,7 @@ pub fn answer(config: &mut Config, nid: &NodeId, requests: &[hold::Request]) {
 }
 
 /// Unfollows `nid` unless the user blocked it, since an unfollow deletes the row whatever it
-/// holds, a block too.
+/// says, a block too.
 fn unfollow_unless_blocked(
     profile: &Profile,
     node: &mut Node,
@@ -3121,8 +3127,8 @@ fn unfollow_unless_blocked(
 
 /// Whether the start sweep must fetch `rid` before anything is pushed: a repo this node seeds
 /// where the user is a delegate, as rad carry pushes only there and a node of the user's
-/// publishes its stop requests there. An error when that cannot be read, which the caller
-/// takes as unread, since the fetch it would skip could bring a stop request.
+/// publishes its reports there. An error when that cannot be read, which the caller
+/// takes as unread, since the fetch it would skip could bring a report.
 pub fn is_watched(profile: &Profile, rid: RepoId, user: &NodeId) -> Result<bool, String> {
     match node::seeding(profile, &rid).map_err(|err| err.to_string())? {
         Seeding::Seeded(_) => {}
@@ -3138,7 +3144,7 @@ pub fn is_watched(profile: &Profile, rid: RepoId, user: &NodeId) -> Result<bool,
     Ok(doc.doc.is_delegate(&(*user).into()))
 }
 
-/// What storage holds for one repo's user Merges.
+/// What storage has for one repo's user Merges.
 struct Discovered {
     merges: Vec<Found>,
     default_branch: Option<String>,
@@ -3283,7 +3289,7 @@ fn judge_local(
     }
     let name = name(&about, unit, rid, who);
     let wait_about = WaitAbout::of(&facts, &about, waiting_since);
-    // One the delegates made moot since reads as merged and holds up no copy
+    // One the delegates made moot since reads as merged and delays no copy
     let is_merged = matches!(
         facts.status,
         rule::Status::Merged | rule::Status::MergedElsewhere
@@ -3293,7 +3299,7 @@ fn judge_local(
     }
     // Judging on the local view first spares a fetch for a merge that cannot be pushed anyway,
     // and lets a merged one read as done. A stale view under scope followed lacks only
-    // newer facts, so what it settles holds, and what it would push waits on the scope.
+    // newer facts, so what it settles stays true, and what it would push waits on the scope.
     // A missing base waits on the fetch too, as it may bring the canonical head
     match verdict(profile, rid, |objects| rule::judge(&facts, objects)) {
         Ok(verdict @ (Verdict::Push | Verdict::Wait(Wait::MissingCommit | Wait::NoBase))) => {
@@ -3320,7 +3326,7 @@ fn judge_local(
     }
 }
 
-/// The status of every user Merge storage holds, as `rad carry status` shows them while the
+/// The status of every user Merge storage has, as `rad carry status` shows them while the
 /// service is down. It judges with `judge_local` as the service does, so no second rule
 /// decides, and reads standing as it is now. When each merge began to wait and the known
 /// authors come from `status`, the status file.
@@ -3353,9 +3359,9 @@ pub fn stored_merges(
                 Local::Drop => continue,
                 Local::Settled(outcome) => outcome,
                 Local::NeedsSecondNode { outcome, .. } if status.waits.has_begun(&key) => outcome,
-                // Only the service starts a day, once it has read every stop request
+                // Only the service starts a day, once it has read every report
                 Local::NeedsSecondNode { name, outcome } => {
-                    hold_on_this_computer(profile, &Sweep::Reading, rid, carried, &name, config)
+                    wait_on_this_computer(profile, &Sweep::Reading, rid, carried, &name, config)
                         .unwrap_or(outcome)
                 }
                 Local::Open {
@@ -3374,15 +3380,15 @@ pub fn stored_merges(
                     (None, Verdict::Wait(wait)) => {
                         wait_outcome(wait, &name, rid, &about, canonical_error.as_deref(), None)
                     }
-                    // Storage alone says it could be pushed. The service still reads every stop
-                    // request and fetches first, which may find a newer revision or a pause.
+                    // Storage alone says it could be pushed. The service still reads every
+                    // report and fetches first, which may find a newer revision or a pause.
                     (None, _) => Outcome::wait(
                         format!(
-                            "{name}: ready to push once rad carry has read every stop request and fetched"
+                            "{name}: ready to push once rad carry has read every report and fetched"
                         ),
                         said(
                             &name,
-                            "Ready to push once rad carry has read every stop request and fetched",
+                            "Ready to push once rad carry has read every report and fetched",
                             None,
                         ),
                         None,
@@ -3436,7 +3442,7 @@ fn verdict(
     judge(&carried::Objects(&repo))
 }
 
-/// The default branch holds the commit. That is settled only if the user's signed refs say so
+/// The default branch has the commit. That is settled only if the user's signed refs say so
 /// too, because a push stopped half way, or a restore the node's stop prevented, leaves the
 /// branch advanced but unsigned, and the next Radicle write would sign it with nobody choosing
 /// it.
@@ -3522,7 +3528,7 @@ struct Outcome {
     error: Option<String>,
     retry: Retry,
     mark: Mark,
-    /// Whether rule 7 is all that holds the merge.
+    /// Whether the merge waits on rule 7 alone.
     needs_second_node: bool,
 }
 
@@ -3744,7 +3750,7 @@ struct WaitAbout {
     revision_node: Option<NodeId>,
     /// When rule 7's day ends.
     due: u64,
-    /// Whether rule 7 holds the code for its author, whose code this node has yet to push.
+    /// Whether rule 7 makes the code wait, as this node has yet to push code of that author.
     is_author_new: bool,
     is_merge_published: bool,
 }
@@ -3828,7 +3834,7 @@ fn name(about: &carried::About, unit: Unit, rid: RepoId, who: &Who) -> Name {
 }
 
 /// The repos this node seeds where the user is a delegate, where a final report is published,
-/// and why each repo that could not be told was left out, so one broken repo holds back the
+/// and why each repo that could not be told was left out, so one broken repo delays the
 /// report only there. An error when storage cannot be listed.
 pub fn delegate_repos(profile: &Profile) -> Result<(Vec<RepoId>, Vec<String>), Error> {
     let user = *profile.id();
@@ -3926,7 +3932,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
                 Some(&view::carry_command(unit, "add <NID> --name <name>")),
             )
         },
-        Wait::HeldNode => said(
+        Wait::PausedNode => said(
             name,
             &format!(
                 "{} is paused. If it was taken, report it. If it is safe, add it again",
@@ -3934,7 +3940,7 @@ fn wait_said(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Said {
             ),
             Some(&report(about.node)),
         ),
-        Wait::HeldRevision => said(
+        Wait::PausedRevision => said(
             name,
             &format!(
                 "{} is paused. If it was taken, report it. If it is safe, add it again",
@@ -3993,8 +3999,8 @@ fn wait_message(name: &Name, wait: Wait, rid: RepoId, about: &WaitAbout) -> Stri
             about.revision_node_text(),
             view::carry_command(name.unit, "add <NID>")
         ),
-        Wait::HeldNode => format!("waiting, as {} is paused", about.node_text()),
-        Wait::HeldRevision => format!("waiting, as {} is paused", about.revision_node_text()),
+        Wait::PausedNode => format!("waiting, as {} is paused", about.node_text()),
+        Wait::PausedRevision => format!("waiting, as {} is paused", about.revision_node_text()),
         Wait::NewerStamp => "waiting, as a node names itself in a newer way than this rad carry reads. Update rad carry.".to_owned(),
         Wait::SecondNode => format!(
             "waiting for a merge of it from a second node of yours, or until {}{}",
@@ -4127,17 +4133,17 @@ mod tests {
             .expect("a profile")
         };
         let dirs = [(); 3].map(|()| tempfile::tempdir().expect("a temp dir"));
-        let held = profile(7, dirs[0].path());
-        let mut changed = held.clone();
+        let current = profile(7, dirs[0].path());
+        let mut changed = current.clone();
         changed.config.node.alias = "changed".parse().expect("an alias");
-        let taken = reloaded(&held, Ok(changed)).expect("the same home");
+        let taken = reloaded(&current, Ok(changed)).expect("the same home");
         assert_eq!(taken.config.node.alias.as_str(), "changed");
-        assert!(reloaded(&held, Ok(profile(7, dirs[1].path()))).is_err());
-        let mut rekeyed = held.clone();
+        assert!(reloaded(&current, Ok(profile(7, dirs[1].path()))).is_err());
+        let mut rekeyed = current.clone();
         rekeyed.public_key = *profile(8, dirs[2].path()).id();
-        assert!(reloaded(&held, Ok(rekeyed)).is_err());
+        assert!(reloaded(&current, Ok(rekeyed)).is_err());
         let missing = radicle::profile::Error::NotFound(dirs[0].path().to_owned());
-        assert!(reloaded(&held, Err(missing)).is_err());
+        assert!(reloaded(&current, Err(missing)).is_err());
     }
 
     #[test]
@@ -4232,11 +4238,11 @@ mod tests {
         NodeId::from(radicle::crypto::PublicKey::from([byte; 32]))
     }
 
-    /// A v1 request from `by` naming `node`, with its tree and its id each `tree` and `id`
+    /// A v1 report from `by` naming `node`, with its tree and its id each `tree` and `id`
     /// repeated.
-    fn request(by: u8, node: u8, tree: u8, id: u8) -> hold::Request {
+    fn report(by: u8, node: u8, tree: u8, id: u8) -> report::Report {
         let tree = Oid::from_str(&format!("{tree:02x}").repeat(20)).expect("an oid");
-        hold::Request {
+        report::Report {
             by: nid(by),
             node: nid(node),
             tree,
@@ -4252,8 +4258,8 @@ mod tests {
         RepoId::from(Oid::from_str(&format!("{repo:02x}").repeat(20)).expect("an oid"))
     }
 
-    /// A restored home can hold a config from before the report, or none, beside a storage that
-    /// holds the report, and the stolen node would push again.
+    /// A restored home can have a config from before the report, or none, beside a storage
+    /// that has the report, and the stolen node would push again.
     #[test]
     fn your_own_final_report_reports_its_node_again_and_signs_nothing() {
         let mut config = Config::default();
@@ -4264,11 +4270,11 @@ mod tests {
             was_followed_before: false,
             other: BTreeMap::new(),
         });
-        let report = hold::Request {
+        let final_report = report::Report {
             is_final: true,
-            ..request(9, 2, 1, 1)
+            ..report(9, 2, 1, 1)
         };
-        let applied = apply_requests(&mut config, rid(1), vec![report.clone()], 10);
+        let applied = apply_reports(&mut config, rid(1), vec![final_report.clone()], 10);
         assert_eq!(applied.reported, vec![(nid(2), "lost".to_owned())]);
         assert_eq!(config.standing(&nid(2)), Standing::Reported);
         assert!(config.carriers.is_empty());
@@ -4282,30 +4288,30 @@ mod tests {
         // The report's own time, or writing it again would replace the commit published before
         assert_eq!(config.reported[0].at, 5);
         // Found in the next repository, it counts as published there
-        let again = apply_requests(&mut config, rid(2), vec![report.clone()], 20);
+        let again = apply_reports(&mut config, rid(2), vec![final_report.clone()], 20);
         assert!(again.reported.is_empty() && again.has_changed);
         let found = [rid(1), rid(2)].map(|rid| rid.to_string());
         assert_eq!(config.reported[0].published, found);
         assert_eq!(config.pending, queued);
-        assert!(!apply_requests(&mut config, rid(2), vec![report], 30).has_changed);
+        assert!(!apply_reports(&mut config, rid(2), vec![final_report], 30).has_changed);
     }
 
     #[test]
     fn a_held_lock_keeps_a_pause_waiting_but_not_the_note_that_a_report_is_in_one_more_repo() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let report = hold::Request {
+        let final_report = report::Report {
             is_final: true,
-            ..request(9, 2, 1, 1)
+            ..report(9, 2, 1, 1)
         };
         let mut config = Config::default();
-        apply_requests(&mut config, rid(1), vec![report.clone()], 10);
+        apply_reports(&mut config, rid(1), vec![final_report.clone()], 10);
         config::save(dir.path(), &config).expect("it saves");
-        let record = |request: hold::Request| {
+        let record = |report: report::Report| {
             let (sender, receiver) = mpsc::channel();
             let dir = dir.path().to_owned();
             thread::spawn(move || {
                 let config = config::load(&dir).expect("a config");
-                let applied = record_requests(&dir, config, rid(2), vec![request], || false);
+                let applied = record_reports(&dir, config, rid(2), vec![report], || false);
                 sender.send(applied.is_ok())
             });
             receiver
@@ -4313,16 +4319,16 @@ mod tests {
         let read = || config::load(dir.path()).expect("a config");
         let lock = config::try_lock(dir.path()).expect("a lock file");
         assert!(lock.is_some());
-        let noted = record(report.clone()).recv_timeout(Duration::from_secs(10));
+        let noted = record(final_report.clone()).recv_timeout(Duration::from_secs(10));
         assert_eq!(noted, Ok(true));
         assert_eq!(read().reported[0].published, [rid(1).to_string()]);
-        let paused = record(request(3, 4, 2, 2));
+        let paused = record(report(3, 4, 2, 2));
         let early = paused.recv_timeout(Duration::from_millis(500));
         assert_eq!(early, Err(RecvTimeoutError::Timeout));
         drop(lock);
         assert_eq!(paused.recv_timeout(Duration::from_secs(10)), Ok(true));
-        assert_eq!(read().standing(&nid(4)), Standing::Held);
-        let noted = record(report).recv_timeout(Duration::from_secs(10));
+        assert_eq!(read().standing(&nid(4)), Standing::Paused);
+        let noted = record(final_report).recv_timeout(Duration::from_secs(10));
         assert_eq!(noted, Ok(true));
         let both = [rid(1), rid(2)].map(|rid| rid.to_string());
         assert_eq!(read().reported[0].published, both);
@@ -4331,8 +4337,8 @@ mod tests {
     #[test]
     fn a_home_with_a_different_key_once_the_lock_is_taken_gets_no_pause() {
         let dir = tempfile::tempdir().expect("a temp dir");
-        let requests = vec![request(3, 4, 2, 2)];
-        let applied = record_requests(dir.path(), Config::default(), rid(1), requests, || true);
+        let reports = vec![report(3, 4, 2, 2)];
+        let applied = record_reports(dir.path(), Config::default(), rid(1), reports, || true);
         assert!(matches!(applied, Ok(None)));
         let config = config::load(dir.path()).expect("a config");
         assert_eq!(config.standing(&nid(4)), Standing::NotAdded);
@@ -4358,7 +4364,7 @@ mod tests {
         assert!(!has_other_key(&keystore, &nid(1)));
     }
 
-    /// An empty list would read as a storage holding no stop request.
+    /// An empty list would read as a storage that has no report.
     #[test]
     fn storage_that_cannot_be_listed_is_an_error_and_not_an_empty_list() {
         let dir = tempfile::tempdir().expect("a temp dir");
@@ -4372,27 +4378,27 @@ mod tests {
         );
     }
 
-    /// A stop never loosens from the network: only `add` or `report` ends a pause.
+    /// Nothing from the network loosens a pause: only `add` or `report` ends a pause.
     #[test]
-    fn the_push_time_read_takes_every_repos_stop_requests_and_one_unreadable_repo_fails_it() {
+    fn the_push_time_read_takes_every_repos_reports_and_one_unreadable_repo_fails_it() {
         let one: RepoId = "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ".parse().expect("a rid");
         let two: RepoId = "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5".parse().expect("a rid");
         let read = |rid: RepoId| {
-            Ok(hold::Read {
-                requests: if rid == two {
-                    vec![request(1, 2, 1, 1)]
+            Ok(report::Read {
+                reports: if rid == two {
+                    vec![report(1, 2, 1, 1)]
                 } else {
                     Vec::new()
                 },
-                ..hold::Read::default()
+                ..report::Read::default()
             })
         };
-        let requests = stored_requests(&[one, two], read).expect("both read");
+        let reports = stored_reports(&[one, two], read).expect("both read");
         let mut config = Config::default();
-        for (rid, requests) in requests {
-            apply_requests(&mut config, rid, requests, 10);
+        for (rid, reports) in reports {
+            apply_reports(&mut config, rid, reports, 10);
         }
-        assert_eq!(config.standing(&nid(2)), Standing::Held);
+        assert_eq!(config.standing(&nid(2)), Standing::Paused);
 
         let broken = |rid: RepoId| {
             if rid == one {
@@ -4402,39 +4408,39 @@ mod tests {
             }
         };
         assert_eq!(
-            stored_requests(&[one, two], broken).map(|_| ()),
+            stored_reports(&[one, two], broken).map(|_| ()),
             Err((one, "bad".to_owned()))
         );
     }
 
     #[test]
-    fn a_stop_request_pauses_until_add_and_a_reported_writer_or_an_answered_one_pauses_nothing() {
+    fn a_report_pauses_until_add_and_a_reported_writer_or_an_answered_one_pauses_nothing() {
         let mut config = Config::default();
-        let applied = apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 10);
+        let applied = apply_reports(&mut config, rid(1), vec![report(1, 2, 1, 1)], 10);
         assert_eq!(applied.paused.len(), 1);
-        assert_eq!(config.standing(&nid(2)), Standing::Held);
+        assert_eq!(config.standing(&nid(2)), Standing::Paused);
 
-        // The request dropped or rewound: nothing read lifts the pause
-        apply_requests(&mut config, rid(1), Vec::new(), 20);
-        assert_eq!(config.standing(&nid(2)), Standing::Held);
+        // The report dropped or rewound: nothing read lifts the pause
+        apply_reports(&mut config, rid(1), Vec::new(), 20);
+        assert_eq!(config.standing(&nid(2)), Standing::Paused);
 
-        // `add` lifted it and answered it, so the same request replayed pauses nothing, while
+        // `add` lifted it and answered it, so the same report replayed pauses nothing, while
         // a new report of the same node does
         answer(&mut config, &nid(2), &[]);
         assert!(
-            apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 30)
+            apply_reports(&mut config, rid(1), vec![report(1, 2, 1, 1)], 30)
                 .paused
                 .is_empty()
         );
         assert_eq!(
-            apply_requests(&mut config, rid(1), vec![request(1, 2, 2, 2)], 40)
+            apply_reports(&mut config, rid(1), vec![report(1, 2, 2, 2)], 40)
                 .paused
                 .len(),
             1
         );
 
         // A reported writer pauses nothing, and a reported node stays reported
-        config.held.clear();
+        config.paused.clear();
         config.reported.push(config::Reported {
             nid: nid(1),
             name: "lost".to_owned(),
@@ -4442,29 +4448,29 @@ mod tests {
             id: "00".repeat(16),
             published: Vec::new(),
         });
-        let applied = apply_requests(&mut config, rid(1), vec![request(1, 3, 2, 2)], 50);
+        let applied = apply_reports(&mut config, rid(1), vec![report(1, 3, 2, 2)], 50);
         assert!(applied.paused.is_empty());
         assert_eq!(applied.from_reported, vec![nid(1)]);
-        apply_requests(&mut config, rid(1), vec![request(3, 1, 1, 1)], 60);
+        apply_reports(&mut config, rid(1), vec![report(3, 1, 1, 1)], 60);
         assert_eq!(config.standing(&nid(1)), Standing::Reported);
     }
 
-    /// A node of the user's whose key changed writes its request again with the same id in its
+    /// A node of the user's whose key changed writes its report again with the same id in its
     /// new namespace, so under a new tree, and the user answered it already.
     #[test]
-    fn an_answered_request_written_again_by_another_writer_pauses_nothing() {
+    fn an_answered_report_written_again_by_another_writer_pauses_nothing() {
         let mut config = Config::default();
-        apply_requests(&mut config, rid(1), vec![request(1, 2, 1, 1)], 10);
-        answer(&mut config, &nid(2), &[request(1, 2, 1, 1)]);
+        apply_reports(&mut config, rid(1), vec![report(1, 2, 1, 1)], 10);
+        answer(&mut config, &nid(2), &[report(1, 2, 1, 1)]);
         assert!(
-            apply_requests(&mut config, rid(1), vec![request(3, 2, 3, 1)], 20)
+            apply_reports(&mut config, rid(1), vec![report(3, 2, 3, 1)], 20)
                 .paused
                 .is_empty()
         );
-        assert!(config.held.is_empty());
+        assert!(config.paused.is_empty());
         // The answer is the paused node's alone, so the same id naming another node pauses it
         assert_eq!(
-            apply_requests(&mut config, rid(1), vec![request(3, 4, 3, 1)], 30)
+            apply_reports(&mut config, rid(1), vec![report(3, 4, 3, 1)], 30)
                 .paused
                 .len(),
             1
@@ -4490,7 +4496,7 @@ mod tests {
         assert!(sweep_wait(&Sweep::Done, &name).is_none());
     }
 
-    /// A stop request may sit only at one of your preferred seeds, or, once a carrier is added,
+    /// A report may sit only at one of your preferred seeds, or, once a carrier is added,
     /// at a seed this node never heard of, so neither counts a repo as read.
     #[test]
     fn a_repo_is_unread_while_a_preferred_seed_did_not_answer_or_a_carrier_could_have_written() {
@@ -4549,7 +4555,7 @@ mod tests {
     }
 
     #[test]
-    fn one_repo_the_sweep_cannot_fetch_or_read_holds_every_push_until_a_full_sweep_reads_all() {
+    fn one_repo_the_sweep_cannot_fetch_or_read_stops_every_push_until_a_full_sweep_reads_all() {
         let one: RepoId = "rad:z2XsFhTLvCYSEywzvRiUq8wWeggwJ"
             .parse()
             .expect("a repo id");
@@ -4823,7 +4829,7 @@ mod tests {
         assert_eq!(judged(1, &Verdict::Refuse(Refusal::Merged)), None);
         assert_eq!(judged(2, &Verdict::Wait(Wait::NotAdded)), None);
         assert_eq!(judged(3, &second_node), Some(3));
-        assert_eq!(judged(4, &Verdict::Wait(Wait::HeldNode)), Some(3));
+        assert_eq!(judged(4, &Verdict::Wait(Wait::PausedNode)), Some(3));
         assert_eq!(judged(5, &second_node), Some(3));
         assert_eq!(judged(6, &Verdict::Refuse(Refusal::Merged)), None);
         assert_eq!(judged(7, &second_node), Some(7));

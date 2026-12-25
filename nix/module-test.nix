@@ -1,6 +1,6 @@
 # Boots a node run by nixpkgs' `services.radicle` with `services.radicle.carry`, and checks the
 # service is tied to the node, starts and stops with it, and loads the node's profile with the
-# key the node holds only as a systemd credential, with the key plain and with a passphrase.
+# key the node has only as a systemd credential, with the key plain and with a passphrase.
 # With the node down, `rm` and `report` run directly, and the queued block runs once the node
 # starts. The VM's identity is a delegate of no repository, so no report is published and no
 # merge waits here: that the report is published before any push is shown by

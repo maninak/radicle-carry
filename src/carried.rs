@@ -68,7 +68,7 @@ impl Carried {
     }
 }
 
-/// The patch ref a namespace holds for `patch`.
+/// The patch ref a namespace has for `patch`.
 pub fn patch_ref(namespace: &PublicKey, patch: &PatchId) -> String {
     format!("refs/namespaces/{namespace}/{PATCH_REFS}/{patch}")
 }
@@ -108,7 +108,7 @@ fn walk_unseen(
     entries
 }
 
-/// The change ids reachable from `tip`, for excluding what a ref held before a write.
+/// The change ids reachable from `tip`, for excluding what a ref had before a write.
 pub fn reachable(repo: &Repository, tip: Option<Oid>) -> Result<HashSet<Oid>, Error> {
     let Some(tip) = tip else {
         return Ok(HashSet::new());
@@ -173,10 +173,11 @@ pub fn every_patch_ref(repo: &Repository) -> Result<BTreeMap<PatchId, Vec<(NodeI
 
 /// Every Merge `user` signed in the repo, from every namespace's tips of every patch, each
 /// with the stamp of its change. None is folded per author or per node, because the stamp binds
-/// a change's content and not its parents or time, so a holder of the profile's private key can replay a
-/// live node's older Merge with a later time and hide that node's newer one behind it.
+/// a change's content and not its parents or time, so anyone with the profile's private key
+/// can replay a live node's older Merge with a later time and hide that node's newer one
+/// behind it.
 ///
-/// An unstamped Merge the user's own history holds is left out, because the Radicle CLI on
+/// An unstamped Merge the user's own history has is left out, because the Radicle CLI on
 /// this node wrote it, being unable to stamp, or this node already took it in.
 ///
 /// A stamp that cannot be read yet, its object not arrived, is an error for that Merge alone,
@@ -254,7 +255,7 @@ pub fn find_all(
     Ok(found.into_values().collect())
 }
 
-/// Whether the changes `user`'s patch ref gained since `before` hold a Merge by `user` of
+/// Whether the changes `user`'s patch ref gained since `before` include a Merge by `user` of
 /// `revision`, the second check after a push.
 pub fn wrote_merge(
     repo: &Repository,
@@ -286,7 +287,7 @@ pub struct About {
     pub branch: String,
     /// Reads that fell back to the stricter answer, for the log.
     pub notes: Vec<String>,
-    /// Whether the user's own ref holds the Merge, as once the push of a later Merge on the
+    /// Whether the user's own ref has the Merge, as once the push of a later Merge on the
     /// patch published both. It then keeps no later change of the patch out.
     pub is_merge_published: bool,
 }
@@ -299,7 +300,7 @@ pub struct Context<'a> {
     pub merge_nodes: Vec<NodeId>,
     /// Whether the Merge has waited a day for a second node, by this node's own clock.
     pub is_second_node_wait_over: bool,
-    /// The authors whose code this node pushed after rule 7 held it, by `author_key`.
+    /// The authors whose code this node pushed after rule 7 made it wait, by `author_key`.
     pub known_authors: &'a BTreeSet<String>,
 }
 
@@ -456,13 +457,13 @@ fn allowed_on(doc: &Doc, branch: &Qualified<'_>) -> Vec<PublicKey> {
         .unwrap_or_default()
 }
 
-/// Whether the user's branch or the canonical head holds `commit`, so that a Merge of it is
+/// Whether the user's branch or the canonical head has `commit`, so that a Merge of it is
 /// done.
 fn has_commit(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
     is_on_default_branch(repo, user, commit)
         || repo
             .canonical_head()
-            .is_ok_and(|(_, head)| branch_holds(repo, head, commit))
+            .is_ok_and(|(_, head)| branch_has(repo, head, commit))
 }
 
 /// The Merges of `patch` by `allowed` that name the head of the revision they merge, as every
@@ -510,10 +511,10 @@ fn revision_stamp(repo: &Repository, patch: &PatchId, change: Oid) -> Result<sta
     .context("reading a revision's node stamp")
 }
 
-/// Whether `user`'s default branch already holds `commit`, so a Merge of it has nothing left
+/// Whether `user`'s default branch already has `commit`, so a Merge of it has nothing left
 /// to push. Unlike the patch's merged state, which follows every delegate's branch, this
-/// holds for a patch that waits for another delegate, and not for a branch moved back below
-/// `commit` by the time it is asked. A branch that cannot be read holds nothing.
+/// is true of a patch that waits for another delegate, and not of a branch moved back below
+/// `commit` by the time it is asked. A branch that cannot be read has nothing.
 pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
     let Ok(branch) = repo.default_branch() else {
         return false;
@@ -524,12 +525,12 @@ pub fn is_on_default_branch(repo: &Repository, user: &PublicKey, commit: Oid) ->
     else {
         return false;
     };
-    branch_holds(repo, main.into(), commit)
+    branch_has(repo, main.into(), commit)
 }
 
-/// Whether the branch at `main` holds `commit`, as its tip or an ancestor. A graph that
-/// cannot be walked holds nothing.
-pub fn branch_holds(repo: &Repository, main: Oid, commit: Oid) -> bool {
+/// Whether the branch at `main` has `commit`, as its tip or an ancestor. A graph that
+/// cannot be walked has nothing.
+pub fn branch_has(repo: &Repository, main: Oid, commit: Oid) -> bool {
     main == commit
         || repo
             .backend
@@ -811,7 +812,7 @@ mod tests {
         let tree = tree.write().expect("the tree");
         let public = PublicKey::from(key.verifying_key().to_bytes());
         let sig = radicle::crypto::Signature::from(key.sign(tree.as_bytes()).to_bytes());
-        let pem = crate::hold::signature_text(&ExtendedSignature::new(public, sig)).expect("pem");
+        let pem = crate::report::signature_text(&ExtendedSignature::new(public, sig)).expect("pem");
         let sig = pem.replace('\n', "\n ");
         let bytes = headers
             .replace("{tree}", &tree.to_string())
@@ -901,7 +902,7 @@ mod tests {
             .expect("a patch");
         let id = *patch.id();
         if merged {
-            // heartwood counts a merge only once the merger's default branch holds the commit
+            // heartwood counts a merge only once the merger's default branch has the commit
             let user = radicle::crypto::SigningKey::from(key());
             let branch = format!(
                 "refs/namespaces/{}/refs/heads/master",
@@ -961,7 +962,7 @@ mod tests {
         }
     }
 
-    /// The facts of the user's Merge of `revision` on a node that holds `known`.
+    /// The facts of the user's Merge of `revision` on a node that has `known`.
     fn facts_of(
         repo: &Repository,
         patch: PatchId,
@@ -1046,8 +1047,8 @@ mod tests {
         assert!(!may_be_open(&repo, &merge, &mut Vec::new()));
     }
 
-    /// Anyone holding the user's private key can sign a Merge of a commit the branch already
-    /// holds, and the patch is then marked as merged though no code was ever judged. That made
+    /// Anyone with the user's private key can sign a Merge of a commit the branch already
+    /// has, and the patch is then marked as merged though no code was ever judged. That made
     /// its author known at once, so the author's next patch skipped the day.
     #[test]
     fn an_author_is_new_until_this_node_pushed_that_authors_code_whatever_reads_as_merged() {

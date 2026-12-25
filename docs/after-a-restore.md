@@ -6,9 +6,9 @@ Follow [After you restore a backup](../README.md#after-you-restore-a-backup) in 
 
 ## What `rad carry` checks
 
-After each start of the Radicle CLI's node or of `rad carry`, and before its first push, copy or report in a public repository, it asks your seeds which signed changes of yours they have there. It writes nothing in the repository until each seed in `preferredSeeds` of your `config.json` has answered, and each node in `node.connect` that is up or known to have the repository, and none of them has newer work of yours. `rad carry status` names the seed it waits for. For a report, `rad carry log` does. It holds back only what it writes itself, not what the node, `rad` or `git push` sign there.
+After each start of the Radicle CLI's node or of `rad carry`, and before its first push, copy or report in a public repository, it asks your seeds which signed changes of yours they have there. It writes nothing in the repository until each seed in `preferredSeeds` of your `config.json` has answered, and each node in `node.connect` that is up or known to have the repository, and none of them has newer work of yours. `rad carry status` names the seed it waits for. For a report, `rad carry log` does. It delays only what it writes itself, not what the node, `rad` or `git push` sign there.
 
-A preferred seed that doesn't have a repository holds back the first push, copy or report there after each start for 10 to 20 minutes, so keep `rad carry` running, also after `rad carry report`.
+A preferred seed that doesn't have a repository delays the first push, copy or report there after each start for 10 to 20 minutes, so keep `rad carry` running, also after `rad carry report`.
 
 To ask your seeds, `rad carry` runs a second `radicle-node` for a few seconds, which other nodes may list as `rad-carry` for a while.
 
@@ -36,7 +36,7 @@ When `rad carry` waits for a seed that is gone for good, check the repository ag
 
 ## When a fetch from a seed failed
 
-When `rad carry` says a fetch from a seed failed, it writes nothing in that repository until one works, as the seed may have newer work or a stop request it could not read. If the reason says that a delegate's `rad/sigrefs` has diverged, that delegate's own history is split between this computer and the seed, so ask that delegate to repair it. Otherwise run `rad sync --fetch --seed <NID> <RID>` to see whether the failure lasts, and check the seed if it is yours. You cannot leave a seed out for one repository only. Taking it out of `preferredSeeds` and `node.connect` drops it for every repository, so do that only after you checked the repository as in step 2 above.
+When `rad carry` says a fetch from a seed failed, it writes nothing in that repository until one works, as the seed may have newer work or a report it could not read. If the reason says that a delegate's `rad/sigrefs` has diverged, that delegate's own history is split between this computer and the seed, so ask that delegate to repair it. Otherwise run `rad sync --fetch --seed <NID> <RID>` to see whether the failure lasts, and check the seed if it is yours. You cannot leave a seed out for one repository only. Taking it out of `preferredSeeds` and `node.connect` drops it for every repository, so do that only after you checked the repository as in step 2 above.
 
 ## When a seed shows a repository to the Radicle CLI's node only
 

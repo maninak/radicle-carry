@@ -63,7 +63,7 @@ pub fn absolute_path(path: &str) -> String {
         .filter(|dir| dir.is_absolute())
         .collect();
     env::join_paths(dirs)
-        .expect("entries split on the separator hold none, so they join back")
+        .expect("entries split on the separator contain none, so they join back")
         .to_string_lossy()
         .into_owned()
 }
@@ -196,7 +196,7 @@ pub fn unit_from_env() -> Unit {
     unit_of(text.as_deref())
 }
 
-/// Whether the systemd user manager's environment, which the service starts with, holds a way
+/// Whether the systemd user manager's environment, which the service starts with, has a way
 /// to the key. `None` when `systemctl` cannot say. It only reads, never imports anything.
 pub fn has_key_source_from_env() -> Option<bool> {
     let output = Command::new("systemctl")
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn the_user_manager_has_a_key_source_when_it_holds_an_agent_socket_or_a_passphrase() {
+    fn the_user_manager_has_a_key_source_when_it_has_an_agent_socket_or_a_passphrase() {
         assert!(has_key_source(
             "HOME=/h\nSSH_AUTH_SOCK=/run/user/1000/agent\n"
         ));

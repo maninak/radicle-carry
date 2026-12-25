@@ -1,15 +1,17 @@
-//! Stop requests, final reports and takeover notices: the refs under `refs/carry/` a node of
-//! the user's publishes, signed with the profile's private key.
+//! Reports and takeover notices: the refs under `refs/carry/` a node of the user's
+//! publishes, signed with the profile's private key.
 //!
-//! `refs/carry/hold/<NID>` points at a commit with no parent whose tree holds one blob, `hold`:
+//! `refs/carry/reports/<NID>` points at a commit with no parent whose tree has one blob,
+//! `report`:
 //! `{"by":"<namespace NID>","id":"<16 random bytes, hex>","node":"<NID>","v":1}`, canonical JSON,
-//! signed with the profile's private key as a COB change is (one SSH signature over the raw tree oid in
-//! `gpgsig`). In another node's namespace it is a stop request, which pauses the node the ref
-//! name gives. In the user's namespace it is the writing node's final report.
+//! signed with the profile's private key as a COB change is (one SSH signature over the raw
+//! tree oid in `gpgsig`). In another node's namespace it pauses the node the ref name gives,
+//! until the user lifts the pause or makes it final. In the user's namespace it is the final
+//! report.
 //!
 //! `refs/carry/takeover` is the same shape with one blob `takeover`:
 //! `{"act":"writer"|"new-key","by":"<namespace NID>","id":"<hex>","v":1}`. It says the node
-//! whose namespace holds it plans to take over in a day, and rad carry only shows it.
+//! whose namespace has it plans to take over in a day, and rad carry only shows it.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -23,19 +25,19 @@ use serde::Deserialize;
 
 use crate::error::{Context as _, Error};
 
-/// The prefix of a stop ref. The node it names follows it.
-pub const PREFIX: &str = "refs/carry/hold/";
+/// The prefix of a report's ref. The node it names follows it.
+pub const PREFIX: &str = "refs/carry/reports/";
 
 /// A takeover notice's ref.
 pub const TAKEOVER: &str = "refs/carry/takeover";
 
-const HOLD_BLOB: &str = "hold";
+const REPORT_BLOB: &str = "report";
 const TAKEOVER_BLOB: &str = "takeover";
 
-/// A stop request: a valid signature by the user over a tree in the namespace of `by`, naming
+/// A report: a valid signature by the user over a tree in the namespace of `by`, naming
 /// `node` by its ref name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Request {
+pub struct Report {
     pub by: NodeId,
     pub node: NodeId,
     /// The tree the user signed.
@@ -47,14 +49,13 @@ pub struct Request {
     /// must not fail the read, as anyone can write such a commit.
     pub time: Option<u64>,
     /// Whether the body is a v1 body this build reads in full. One it cannot read pauses all
-    /// the same, since a stop that loosens nothing is the safe reading.
+    /// the same, since pausing is the safe reading.
     pub is_unread: bool,
-    /// Whether it stands in the user's own namespace, where it is a final report this node
-    /// published, not a request.
+    /// Whether it stands in the user's own namespace, where it is the final report.
     pub is_final: bool,
 }
 
-impl Request {
+impl Report {
     /// What `add` answers it by, as in [`crate::config::Answered`].
     pub fn answer_id(&self) -> String {
         self.id.clone().unwrap_or_else(|| self.tree.to_string())
@@ -73,9 +74,9 @@ pub struct Notice {
 /// What one repo's `refs/carry/` refs say.
 #[derive(Debug, Default)]
 pub struct Read {
-    pub requests: Vec<Request>,
-    /// Stop refs naming this node, the writing node: ignored, and an alarm,
-    /// since a carrier cannot stop the writing node. Each is the namespace that tried.
+    pub reports: Vec<Report>,
+    /// Reports naming this node, the writing node: ignored, and an alarm, since a carrier
+    /// cannot pause the writing node. Each is the namespace that tried.
     pub alarms: Vec<NodeId>,
     pub notices: Vec<Notice>,
     /// Refs ignored, each with why, for the log.
@@ -88,8 +89,8 @@ struct Version {
 }
 
 #[derive(Deserialize)]
-struct HoldBody {
-    /// Present in a v1 body, and checked against the ref by `hold_body` for every version.
+struct ReportBody {
+    /// Present in a v1 body, and checked against the ref by `report_body` for every version.
     #[serde(rename = "by")]
     _by: String,
     id: String,
@@ -113,7 +114,7 @@ struct NoticeBody {
 }
 
 /// Reads every `refs/carry/` ref in the repo's namespaces. In the user's own it reads only the
-/// final reports, because a restored home can hold them while its config predates them.
+/// final reports, because a restored home can have them while its config predates them.
 pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error> {
     let mut read = Read::default();
     for reference in repo.references_glob("refs/namespaces/*/refs/carry/*")? {
@@ -160,7 +161,7 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             read.ignored.push(format!("{name} names no Node ID"));
             continue;
         };
-        let (tree, body) = match signed_blob(repo, target, user, HOLD_BLOB) {
+        let (tree, body) = match signed_blob(repo, target, user, REPORT_BLOB) {
             Ok(signed) => signed,
             Err(Rejected::Shape(reason)) => {
                 read.ignored.push(format!("{name} at {target}: {reason}"));
@@ -168,7 +169,7 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             }
             Err(Rejected::Storage(err)) => return Err(storage(name, target, &err)),
         };
-        let (id, is_unread) = match hold_body(&body, &by, &node) {
+        let (id, is_unread) = match report_body(&body, &by, &node) {
             Ok(Body::V1 { id }) => (Some(id), false),
             Ok(Body::Unread { id }) => (id, true),
             Err(reason) => {
@@ -182,7 +183,7 @@ pub fn read(repo: &raw::Repository, user: &PublicKey) -> Result<Read, raw::Error
             read.alarms.push(by);
             continue;
         }
-        read.requests.push(Request {
+        read.reports.push(Report {
             by,
             node,
             tree,
@@ -209,10 +210,10 @@ enum Body {
     },
 }
 
-/// Reads a hold body in the namespace of `by` under the ref naming `node`. A body of any version
-/// whose `by` or `node` differs is refused, and any other body pauses as one this build cannot
-/// read.
-fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static str> {
+/// Reads a report's body in the namespace of `by` under the ref naming `node`. A body of any
+/// version whose `by` or `node` differs is refused, and any other body pauses as one this
+/// build cannot read.
+fn report_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static str> {
     let unread = || Body::Unread {
         id: serde_json::from_slice::<IdOnly>(body)
             .ok()
@@ -240,7 +241,7 @@ fn hold_body(body: &[u8], by: &NodeId, node: &NodeId) -> Result<Body, &'static s
     let Ok(Version { v: 1 }) = serde_json::from_slice::<Version>(body) else {
         return Ok(unread());
     };
-    let Ok(fields) = serde_json::from_slice::<HoldBody>(body) else {
+    let Ok(fields) = serde_json::from_slice::<ReportBody>(body) else {
         return Ok(unread());
     };
     if !is_id(&fields.id) {
@@ -285,8 +286,8 @@ fn is_id(id: &str) -> bool {
 enum Rejected {
     /// Its commit is not one a node of the user's writes, so it is logged and ignored.
     Shape(&'static str),
-    /// Storage could not read what it holds, so the repo counts as unread and every push
-    /// waits, as what it holds could be a stop request.
+    /// Storage could not read what it names, so the repo counts as unread and every push
+    /// waits, as that could be a report.
     Storage(raw::Error),
 }
 
@@ -359,7 +360,7 @@ fn signed_blob(
     Ok((tree.into(), body))
 }
 
-/// The most bytes a request's commit, tree or blob is read at. One a node writes is well under
+/// The most bytes a report's commit, tree or blob is read at. One a node writes is well under
 /// a kibibyte, and the cap keeps a stranger's object, which deflates from a small pack to
 /// gibibytes, from failing the read for want of memory.
 const MAX_OBJECT: usize = 64 * 1024;
@@ -368,10 +369,10 @@ const MAX_OBJECT: usize = 64 * 1024;
 /// a `kind`. A stranger chooses the type, size and bytes, so those are shapes, and storage
 /// failing to read is storage's. The type is judged after the read, as the read checks the
 /// hash and the header alone does not, so a fault in a pack entry's type fails the read. An
-/// object storage does not hold is `missing` when a commit names it, as whoever wrote the
-/// commit chose that too. A ref's own target is held, as a fetch refuses a ref to an absent
+/// object storage does not have is `missing` when a commit names it, as whoever wrote the
+/// commit chose that too. A ref's own target is there, as a fetch refuses a ref to an absent
 /// object, so one missing there is storage's. Two faults read as shapes: one that raises the
-/// size past the cap, and a pack storage cannot open, which libgit2 reports as not holding
+/// size past the cap, and a pack storage cannot open, which libgit2 reports as not having
 /// what is in it.
 fn object(
     repo: &raw::Repository,
@@ -446,8 +447,8 @@ fn commit_header(bytes: &[u8]) -> Option<(raw::Oid, usize, Option<Vec<u8>>)> {
     Some((tree?, parents, signature))
 }
 
-/// The canonical v1 hold body.
-pub fn hold_json(by: &NodeId, id: &str, node: &NodeId) -> String {
+/// The canonical v1 body of a report.
+pub fn report_json(by: &NodeId, id: &str, node: &NodeId) -> String {
     format!(
         r#"{{"by":"{}","id":"{id}","node":"{}","v":1}}"#,
         by.to_human(),
@@ -468,7 +469,7 @@ pub fn random_bytes<const COUNT: usize>() -> Result<[u8; COUNT], Error> {
     Ok(bytes)
 }
 
-/// Writes a final report's commit into `repo`: no parent, one blob `hold` naming `node`, the
+/// Writes a final report's commit into `repo`: no parent, one blob `report` naming `node`, the
 /// user's signature over the tree. `signature` signs the tree's raw bytes. The same inputs give
 /// the same commit, so a queued publish writes the commit the report printed.
 pub fn write_report(
@@ -480,10 +481,10 @@ pub fn write_report(
     time: i64,
     signature: impl FnOnce(&[u8]) -> Result<ExtendedSignature, Error>,
 ) -> Result<Oid, Error> {
-    let body = hold_json(user, id, node);
+    let body = report_json(user, id, node);
     write_signed(
         repo,
-        HOLD_BLOB,
+        REPORT_BLOB,
         &body,
         user,
         alias,
@@ -493,7 +494,7 @@ pub fn write_report(
     )
 }
 
-/// A signature as a commit's `gpgsig` holds it, with LF line ends on every platform, because
+/// A signature as a commit's `gpgsig` has it, with LF line ends on every platform, because
 /// `to_pem` ends its lines with CRLF on Windows and the same commit must have the same bytes.
 pub fn signature_text(signature: &ExtendedSignature) -> Result<String, Error> {
     let pem = signature.to_pem().context("encoding the signature")?;
@@ -543,8 +544,8 @@ fn write_signed(
     Ok(commit.into())
 }
 
-/// Publishes `commit`, a final report about `node` held in `scratch`, in the user's namespace
-/// of `rid` through `git push`, so heartwood signs the refs and announces them.
+/// Publishes `commit`, a final report about `node` written in `scratch`, in the user's
+/// namespace of `rid` through `git push`, so heartwood signs the refs and announces them.
 pub fn publish(
     scratch: &Path,
     rid: RepoId,
@@ -553,7 +554,7 @@ pub fn publish(
     commit: Oid,
 ) -> Result<(), Error> {
     let url = format!("{}/{user}", rid.to_string().replacen("rad:", "rad://", 1));
-    // Forced, as the ref is this node's own and a report is final: whatever it held is replaced
+    // Forced, as the ref is this node's own and a report is final: whatever it had is replaced
     let output = crate::push::git_from_env()
         .args([
             "-c",
@@ -621,12 +622,12 @@ pub fn publish_report(
         |bytes| ExtendedSignature::try_sign(&signer, bytes).context("signing the report"),
     )?;
     let name = format!("refs/namespaces/{user}/{PREFIX}{}", reported.nid.to_human());
-    let held = match repo.backend.refname_to_id(&name) {
+    let published = match repo.backend.refname_to_id(&name) {
         Ok(oid) => Some(Oid::from(oid)),
         Err(err) if err.code() == raw::ErrorCode::NotFound => None,
         Err(err) => return Err(err).context("reading the report's ref"),
     };
-    if held == Some(commit) {
+    if published == Some(commit) {
         return Ok(());
     }
     crate::node::refuse_report(profile, config, rid, Some(refusals))?;
@@ -642,7 +643,7 @@ pub fn publish_report(
 mod tests {
     use super::*;
 
-    const VENDORED: &str = include_str!("../tests/fixtures/stop-request-vectors.vendored");
+    const VENDORED: &str = include_str!("../tests/fixtures/report-vectors.vendored");
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -651,6 +652,9 @@ mod tests {
         by: String,
         node: String,
         id: String,
+        #[serde(rename = "ref")]
+        refname: String,
+        blob: String,
         body: String,
         tree: String,
         commit_oid: String,
@@ -659,7 +663,7 @@ mod tests {
 
     fn vector() -> Vector {
         let (_, body) = crate::rule::vendored_body(VENDORED);
-        serde_json::from_str(body).expect("the stop request vector parses")
+        serde_json::from_str(body).expect("the report vector parses")
     }
 
     fn seed(hex: &str) -> [u8; 32] {
@@ -687,8 +691,8 @@ mod tests {
         (dir, repo)
     }
 
-    /// Writes `body` under `blob` as a request commit signed by `key`, as Grove does.
-    fn request(
+    /// Writes `body` under `blob` as a report commit signed by `key`, as Grove does.
+    fn signed_commit(
         repo: &raw::Repository,
         key: &ed25519_dalek::SigningKey,
         blob: &str,
@@ -701,17 +705,19 @@ mod tests {
     }
 
     #[test]
-    fn the_report_commit_is_byte_for_byte_the_request_carrier_nodes_write() {
+    fn the_report_commit_is_byte_for_byte_the_one_carrier_nodes_write() {
         let vector = vector();
         let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
         let user = PublicKey::from(key.verifying_key().to_bytes());
         let by: NodeId = vector.by.parse().expect("by");
         let node: NodeId = vector.node.parse().expect("node");
-        assert_eq!(hold_json(&by, &vector.id, &node), vector.body);
+        assert_eq!(format!("{PREFIX}{}", node.to_human()), vector.refname);
+        assert_eq!(REPORT_BLOB, vector.blob);
+        assert_eq!(report_json(&by, &vector.id, &node), vector.body);
         let (_dir, repo) = repo();
         let commit = write_signed(
             &repo,
-            HOLD_BLOB,
+            REPORT_BLOB,
             &vector.body,
             &user,
             "kostis",
@@ -733,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_ref_pauses_only_what_the_user_signed_and_its_ref_names() {
+    fn a_report_pauses_only_what_the_user_signed_and_its_ref_names() {
         let vector = vector();
         let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
         let user = PublicKey::from(key.verifying_key().to_bytes());
@@ -754,33 +760,37 @@ mod tests {
             .expect("ref");
         };
         let at = |node: &NodeId| format!("{PREFIX}{}", node.to_human());
-        // A v1 request, as written
+        // A v1 report, as written
         set(
             &by,
             &at(&node),
-            request(&repo, &key, HOLD_BLOB, &vector.body),
+            signed_commit(&repo, &key, REPORT_BLOB, &vector.body),
         );
         // The same body under another node's ref: refused, as its body names another node
         set(
             &by,
             &at(&other),
-            request(&repo, &key, HOLD_BLOB, &vector.body),
+            signed_commit(&repo, &key, REPORT_BLOB, &vector.body),
         );
         // Signed by another key: ignored
         set(
             &other,
             &at(&node),
-            request(
+            signed_commit(
                 &repo,
                 &thief,
-                HOLD_BLOB,
-                &hold_json(&other, &vector.id, &node),
+                REPORT_BLOB,
+                &report_json(&other, &vector.id, &node),
             ),
         );
         // A body of a later version pauses the node its ref names, answered by the id it keeps
         let later = format!(r#"{{"id":"{}","v":2}}"#, "ab".repeat(16));
-        set(&other, &at(&other), request(&repo, &key, HOLD_BLOB, &later));
-        // A later version's request of `by`, copied by a stranger under its own namespace and
+        set(
+            &other,
+            &at(&other),
+            signed_commit(&repo, &key, REPORT_BLOB, &later),
+        );
+        // A later version's report of `by`, copied by a stranger under its own namespace and
         // the same node's ref: refused, as only the writer the body names may publish it
         let copied = format!(
             r#"{{"by":"{}","id":"{}","node":"{}","v":2}}"#,
@@ -796,41 +806,41 @@ mod tests {
         set(
             &stranger,
             &at(&node),
-            request(&repo, &key, HOLD_BLOB, &copied),
+            signed_commit(&repo, &key, REPORT_BLOB, &copied),
         );
-        // A request naming this node raises the alarm and pauses nothing
+        // A report naming this node raises the alarm and pauses nothing
         set(
             &other,
             &at(&user),
-            request(
+            signed_commit(
                 &repo,
                 &key,
-                HOLD_BLOB,
-                &hold_json(&other, &vector.id, &user),
+                REPORT_BLOB,
+                &report_json(&other, &vector.id, &user),
             ),
         );
-        // The user's own namespace holds this node's reports, which are final
+        // The user's own namespace has this node's reports, which are final
         set(
             &user,
             &at(&other),
-            request(
+            signed_commit(
                 &repo,
                 &key,
-                HOLD_BLOB,
-                &hold_json(&user, &vector.id, &other),
+                REPORT_BLOB,
+                &report_json(&user, &vector.id, &other),
             ),
         );
         let read = read(&repo, &user).expect("read");
         let mut paused: Vec<(NodeId, NodeId, bool, bool, Option<String>)> = read
-            .requests
+            .reports
             .iter()
-            .map(|request| {
+            .map(|report| {
                 (
-                    request.by,
-                    request.node,
-                    request.is_unread,
-                    request.is_final,
-                    request.id.clone(),
+                    report.by,
+                    report.node,
+                    report.is_unread,
+                    report.is_final,
+                    report.id.clone(),
                 )
             })
             .collect();
@@ -887,7 +897,7 @@ mod tests {
     }
 
     /// A stranger can point a ref of its own at any commit the user signed over its tree, as a
-    /// COB change is, so only the one shape a stop ref has may count.
+    /// COB change is, so only the one shape a report has may count.
     #[test]
     fn a_commit_the_user_signed_of_another_shape_is_ignored_at_every_carry_ref() {
         let vector = vector();
@@ -916,21 +926,21 @@ mod tests {
             ],
             &[],
         );
-        let body = hold_json(&stranger, &vector.id, &node);
-        let well_shaped = shaped(&repo, &key, &[("hold", 0o100644, body.as_bytes())], &[]);
+        let body = report_json(&stranger, &vector.id, &node);
+        let well_shaped = shaped(&repo, &key, &[("report", 0o100644, body.as_bytes())], &[]);
         let parented = shaped(
             &repo,
             &key,
-            &[("hold", 0o100644, body.as_bytes())],
+            &[("report", 0o100644, body.as_bytes())],
             &[well_shaped],
         );
-        let executable = shaped(&repo, &key, &[("hold", 0o100755, body.as_bytes())], &[]);
-        let subtree = shaped(&repo, &key, &[("hold", 0o040000, b"")], &[]);
+        let executable = shaped(&repo, &key, &[("report", 0o100755, body.as_bytes())], &[]);
+        let subtree = shaped(&repo, &key, &[("report", 0o040000, b"")], &[]);
         let beside = shaped(
             &repo,
             &key,
             &[
-                ("hold", 0o100644, body.as_bytes()),
+                ("report", 0o100644, body.as_bytes()),
                 ("manifest", 0o100644, b"{}"),
             ],
             &[],
@@ -962,7 +972,7 @@ mod tests {
         }
         let read_all = |repo: &raw::Repository| read(repo, &user).expect("read");
         let read = read_all(&repo);
-        assert_eq!(read.requests, Vec::new());
+        assert_eq!(read.reports, Vec::new());
         assert_eq!(read.alarms, Vec::<NodeId>::new());
         assert_eq!(read.notices, Vec::new());
         assert_eq!(read.ignored.len(), 7, "{:?}", read.ignored);
@@ -991,7 +1001,7 @@ mod tests {
             .expect("a commit")
     }
 
-    /// A stranger's ref must not fail the read, as that holds every push, and must raise
+    /// A stranger's ref must not fail the read, as that stops every push, and must raise
     /// nothing with what the user signed for another ref.
     #[test]
     fn a_stranger_cannot_fail_the_read_or_raise_anything_with_what_the_user_signed() {
@@ -1027,7 +1037,7 @@ mod tests {
         // The user's signature over a blob, as an identity document carries, named as a tree
         let blob = repo.blob(b"{}").expect("a blob");
         let blob_as_tree = raw_commit(&repo, &blob.to_string(), &gpgsig(blob.as_bytes()));
-        // A tree storage does not hold
+        // A tree storage does not have
         let absent = raw::Oid::from_bytes(&[0x11; 20]).expect("an oid");
         let missing_tree = raw_commit(&repo, &absent.to_string(), &gpgsig(absent.as_bytes()));
         // Objects whose bytes do not parse, which a fetch stores unchecked
@@ -1052,7 +1062,12 @@ mod tests {
             );
         }
         // This node's own final report about `node`, copied to the ref naming the user
-        let report = request(&repo, &key, HOLD_BLOB, &hold_json(&user, &vector.id, &node));
+        let report = signed_commit(
+            &repo,
+            &key,
+            REPORT_BLOB,
+            &report_json(&user, &vector.id, &node),
+        );
         set(&at(&user), report);
         // A carrier's takeover notice, copied
         let notice = format!(
@@ -1060,18 +1075,18 @@ mod tests {
             carrier.to_human(),
             vector.id
         );
-        set(TAKEOVER, request(&repo, &key, TAKEOVER_BLOB, &notice));
+        set(TAKEOVER, signed_commit(&repo, &key, TAKEOVER_BLOB, &notice));
         let read = read(&repo, &user).expect("a stranger's refs do not fail the read");
-        assert_eq!(read.requests, Vec::new());
+        assert_eq!(read.reports, Vec::new());
         assert_eq!(read.alarms, Vec::<NodeId>::new());
         assert_eq!(read.notices, Vec::new());
         assert_eq!(read.ignored.len(), 7, "{:?}", read.ignored);
     }
 
-    /// An object storage cannot read could be the stop request that names the node about to be
+    /// An object storage cannot read could be the report that names the node about to be
     /// pushed for, so the read fails and the push with it.
     #[test]
-    fn a_stop_ref_whose_objects_storage_cannot_read_fails_the_read() {
+    fn a_report_whose_objects_storage_cannot_read_fails_the_read() {
         let vector = vector();
         let key = ed25519_dalek::SigningKey::from_bytes(&seed(&vector.user_secret_key));
         let user = PublicKey::from(key.verifying_key().to_bytes());
@@ -1081,7 +1096,7 @@ mod tests {
         // the tree and the blob in turn
         for which in 0..3 {
             let (dir, repo) = repo();
-            let commit = request(&repo, &key, HOLD_BLOB, &vector.body);
+            let commit = signed_commit(&repo, &key, REPORT_BLOB, &vector.body);
             repo.reference(
                 &format!(
                     "refs/namespaces/{}/{PREFIX}{}",
@@ -1097,7 +1112,11 @@ mod tests {
                 .find_commit(commit)
                 .and_then(|commit| commit.tree())
                 .expect("the tree");
-            let target = [commit, tree.id(), tree.get(0).expect("the hold entry").id()][which];
+            let target = [
+                commit,
+                tree.id(),
+                tree.get(0).expect("the report entry").id(),
+            ][which];
             drop(tree);
             drop(repo);
             let git = |args: &[&str]| {
