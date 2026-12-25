@@ -213,7 +213,7 @@ The report waits while one of your seeds has newer work of yours or has not answ
 
 `rad carry rm <NID>` is for a node you wiped yourself.
 
-Grove on another device can pause a lost one from afar, once its Labs multi-device features are on. `rad carry` will then push and copy nothing that node signed until you report it or `rad carry add` it again. Adding it again copies into your namespace everything it signed while paused, so add back only a node whose changes you have all seen.
+Grove on another device can pause a lost one from afar. `rad carry` will then push and copy nothing that node signed until you report it or `rad carry add` it again. Adding it again copies into your namespace everything it signed while paused, so add back only a node whose changes you have all seen.
 
 ## Formats
 
