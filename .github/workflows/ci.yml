@@ -216,17 +216,17 @@ jobs:
         with:
           # The lockfile check reads Cargo.lock from the base commit, absent in a shallow clone
           fetch-depth: 0
+      # The pins on actions this CI runs, all typed manually (`just deps` lists the stale ones)
+      - name: Action pins
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.github/check-action-pins.sh
       # The cache keeps the installed binary in ~/.cargo/bin, so `cargo install` skips the build
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo install cargo-audit --version 0.22.2 --locked
       # A plain run, because `rustsec/audit-check` files an issue on a scheduled run and this
       # repository has issues off, so the job broke instead of reporting. A red run is the report.
       - run: cargo audit
-      # The pins on actions this CI runs, all typed manually (`just deps` lists the stale ones)
-      - name: Action pins
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./.github/check-action-pins.sh
       # The crates this push or pull request adds, since an existing pin only gets older. With
       # no readable base (a force-push, a new branch) it sweeps every entry, because skipping
       # would pass having examined nothing. The release always runs `--all`.
