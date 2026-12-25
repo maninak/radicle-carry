@@ -191,7 +191,7 @@ An issue or patch whose history has diverged, as when you changed it on a carrie
 
 Restore with [`rad backup`](https://github.com/maninak/radicle-backup) 0.7.0 or newer. It installs the copy that has more of your work and names each repository you still have to check. [Step 4 of its RESTORE.md](https://github.com/maninak/radicle-backup/blob/master/assets/RESTORE.md#4-before-you-start-the-node-or-write-in-a-repository) shows how to check one.
 
-If you restored your home another way, check every repository as in that step before you start its node or `rad carry`. If the restored copy lacks changes you made after the backup, the next change signed there, even by the node itself, splits your history for good, and seeds then refuse your later changes.
+If you restored your home another way, check every repository as in that step before you start its node or `rad carry`. If the restored copy lacks changes you made after the backup, the next change signed there, even by the node itself, forks your sigrefs (the signed list of what you publish) for good, and seeds then refuse your later changes.
 
 If you reported a node after the backup was made, run `rad carry report <NID>` again before you start `rad carry`. The restored copy does not know of that report.
 
