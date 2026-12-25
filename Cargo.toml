@@ -1,6 +1,6 @@
 [package]
 name = "radicle-carry"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 # The oldest Rust `radicle` 0.25.1 compiles on. It declares 1.88, which heartwood does not
 # maintain, and 1.90 fails on its `cob/identity.rs` (found by bisecting 1.89 to 1.97).
