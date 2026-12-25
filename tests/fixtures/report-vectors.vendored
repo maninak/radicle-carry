@@ -1,10 +1,10 @@
-grove-commit: none, a stand-in until Grove's file is vendored
+grove-commit: cdd3d1507bbc33c0f8a4968bc6ecbac30e5a0f4a
 grove-path: packages/core/test/fixtures/report-vectors.json
-sha256: a8d0f6fb3f65053d94c17e18e7721dc27677feb6f4efbdef673a36c46b4de1f3
+sha256: 10b92486f39a02cbd4b402f9a8ba745212fbf4622b17b5d5b637688ea60765e5
 
 {
   "version": 3,
-  "about": "A stand-in for Grove's packages/core/test/fixtures/report-vectors.json, built with plain git and python until Grove's own file is vendored. The commit sits at refs/carry/reports/<node> in the namespace of `by`, has no parent, and its tree has one blob `report` with `body`, canonical JSON. `gpgsig` is an SSH signature over the tree oid with the Ed25519 seed `userSecretKey` (hex), as a COB change is signed. `ident` is author and committer.",
+  "about": "The report every implementation writes byte for byte. The commit sits at `ref`, refs/carry/reports/<node>, in the namespace of `by`, has no parent, and its tree has one blob, `report`, with `body`, canonical JSON. `gpgsig` is an SSH signature over the tree oid with the user key whose Ed25519 seed is `userSecretKey` (hex), as a COB change is signed. `ident` is author and committer. A reader takes the named node from the ref name, never from the body. In another node's namespace the report pauses the node. In the user's own namespace the same ref is the writing node's final report, with the message `Report <node>`.",
   "userSecretKey": "0707070707070707070707070707070707070707070707070707070707070707",
   "by": "z6MkmNL6xksdEJENGk9Z1qqGsY5njKQdjU1UhnUEUvWyQUVX",
   "node": "z6MkwVDfCg9LbbY6xjH3EZk8YSFQZujV5Y4y1ZWeER9tDiN3",
