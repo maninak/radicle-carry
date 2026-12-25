@@ -141,7 +141,7 @@ A bare `rad carry` prints the status and never pushes anything.
 
 `rm`, `report`, `list` and `status` work with the Radicle CLI's node stopped, and `add` needs it running. What needs that node is queued until it starts.
 
-Exit codes: 0 success, 1 failure, 2 usage error, 3 when you are needed, and the output says for what ([every case](docs/formats.md#exit-code-3)).
+Exit codes: 0 success, 1 failure, 2 usage error, 3 when you are needed, and the output says for what.
 
 ### Example output
 
@@ -217,7 +217,7 @@ Grove on another device can pause a lost one from afar. `rad carry` will then pu
 
 ## Formats
 
-[docs/formats.md](docs/formats.md) specifies what `rad carry` publishes and the files it keeps in `<RAD_HOME>/carry/`, for other clients.
+[docs/formats.md](docs/formats.md) specifies the formats other clients can use to work with `rad carry`.
 
 ## Development
 
