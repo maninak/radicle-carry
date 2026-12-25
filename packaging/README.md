@@ -40,7 +40,7 @@ Every release ships `sha256sums.txt` and `sha256sums.txt.sig`, an ssh signature 
 ./packaging/release/verify.sh <directory with both files>          # what a downloader runs
 ```
 
-The signing keys live as CI secrets, and neither is the private key of a Radicle identity: both are read unattended, and a Radicle identity cannot be reissued. A release missing them still builds and publishes every artifact they do not sign or host, and the run says which it skipped.
+The signing keys live as CI secrets, and neither is the private key of a Radicle identity: both are read unattended, and a Radicle identity cannot be reissued. The release workflow publishes nothing while one of them is missing.
 
 ## Reproducible builds
 
