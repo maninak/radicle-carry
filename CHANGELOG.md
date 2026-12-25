@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The first time `rad carry` pushes an author's code in a repository, it waits until you merge it from another node too, or for a day. After that, merges of that author's code don't wait for this, and neither does code by another delegate.
 - That day starts once nothing else on this computer holds the merge back, and starts again if the merge is refused meanwhile.
+- `rad carry status` shows a merge under "Won't be pushed" when the delegates merged the patch at another commit.
 
 ### Fixed
 
@@ -16,7 +17,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
-- When a patch is marked as merged, but fewer delegates than the threshold merged it, `rad carry status` marks your merge of it `!` and says what to do.
+- `rad carry report` and `rad carry status` now also list your newest revision on a patch marked as merged, if the reported node pushed it, your default branch doesn't have it and no other delegate merged a revision of it at its head. `report` exits 3 then, as for open revisions.
+- When a patch is marked as merged, but fewer delegates than the threshold merged the same revision at its head, `rad carry status` marks your merge of it `!` and says what to do.
 - A change of yours whose actions are numbered in a way Radicle 1.10 and 1.11 read differently isn't copied, and a merge that would publish one waits.
 
 ## [0.3.1] - 2026-12-25

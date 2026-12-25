@@ -4041,7 +4041,7 @@ fn refusal_message(refusal: &Refusal<Oid>, branch: &str, about: &WaitAbout) -> S
             "the patch is already merged, and the {branch} branch doesn't have this commit. Later changes to the patch from that node won't be copied"
         ),
         Refusal::MergedUnverified => format!(
-            "the patch is marked as merged, but fewer delegates than the threshold merged it, and the {branch} branch doesn't have its commit. Check the patch. Merging it with the Radicle CLI on this computer would push it, and publish every revision on it as yours"
+            "the patch is marked as merged, but fewer delegates than the threshold merged the same revision at its head, and the {branch} branch doesn't have the commit this merge names. Check the patch. Merging it with the Radicle CLI on this computer would push it, and may publish every revision on it as yours"
         ),
         Refusal::NotDefaultTarget => "the patch targets another branch".to_owned(),
         Refusal::Redacted => "its revision was redacted".to_owned(),

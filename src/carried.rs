@@ -461,16 +461,32 @@ fn has_commit(repo: &Repository, user: &PublicKey, commit: Oid) -> bool {
             .is_ok_and(|(_, head)| branch_holds(repo, head, commit))
 }
 
+/// The Merges of `patch` by `allowed` that name the head of the revision they merge, as every
+/// Merge heartwood's push writes does (radicle-remote-helper push.rs, `patch_merge`). One of
+/// another commit says nothing of the revision's code.
+fn merges_of_heads<'a>(
+    patch: &'a patch::Patch,
+    allowed: &'a [PublicKey],
+) -> impl Iterator<Item = (&'a PublicKey, RevisionId)> {
+    patch
+        .merges()
+        .filter(|(author, merge)| {
+            allowed.contains(author)
+                && patch
+                    .revision(&merge.revision)
+                    .is_some_and(|revision| revision.head() == merge.commit)
+        })
+        .map(|(author, merge)| (author, merge.revision))
+}
+
 /// Whether a threshold of the accepted identity's delegates merged one revision of `patch`.
 /// heartwood 1.10 judges each change by the identity document that change cites, which need
 /// not be an accepted one, so the patch's state alone does not say.
 fn is_merged_by_delegates(doc: &Doc, branch: &Qualified<'_>, patch: &patch::Patch) -> bool {
     let allowed = allowed_on(doc, branch);
     let mut counts = BTreeMap::new();
-    for (author, merge) in patch.merges() {
-        if allowed.contains(author) {
-            *counts.entry((merge.revision, merge.commit)).or_insert(0) += 1;
-        }
+    for (_, revision) in merges_of_heads(patch, &allowed) {
+        *counts.entry(revision).or_insert(0) += 1;
     }
     counts.values().any(|count| *count >= doc.threshold())
 }
@@ -578,7 +594,7 @@ pub fn open_revisions_on(
 /// The user's revisions of `patch` nobody merged, by number. A holder of the user's private
 /// key can mark a patch as merged by a Merge of any commit the branch has. So the user's
 /// latest revision of a merged patch is one too, if the branch lacks its head and no other
-/// delegate merged the patch.
+/// delegate merged a revision of it at its head.
 fn unmerged_revisions(
     repo: &Repository,
     user: &PublicKey,
@@ -595,9 +611,8 @@ fn unmerged_revisions(
         patch::State::Draft | patch::State::Open { .. } => {}
         patch::State::Archived => revisions.clear(),
         patch::State::Merged { .. } => {
-            let is_merged_by_another = patch
-                .merges()
-                .any(|(author, _)| author != user && allowed.contains(author));
+            let is_merged_by_another =
+                merges_of_heads(patch, allowed).any(|(author, _)| author != user);
             let latest = revisions.pop();
             revisions = latest
                 .filter(|(_, _, head)| !is_merged_by_another && !has_commit(repo, user, *head))
@@ -1072,6 +1087,49 @@ mod tests {
             .reference(&branch, head, true, "test")
             .expect("the branch");
         assert_eq!(unmerged(), 0);
+    }
+
+    /// Every Merge heartwood writes names its revision's head, so one of another commit does not
+    /// make the revision merged, and the user's own waiting merge of it is not dropped.
+    #[test]
+    fn a_merge_counts_only_when_it_names_its_revisions_head() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = patch_by(&repo, 9, false);
+        let signer = |seed: u8| {
+            radicle::crypto::SigningKey::from(ed25519_dalek::SigningKey::from_bytes(&[seed; 32]))
+        };
+        let author = signer(9);
+        let mut patches = patch::Cache::no_cache(&repo, &author).expect("patches");
+        let mut opened = patches.get_mut(&patch).expect("the patch");
+        let base = opened.latest().1.head();
+        let parent = repo.backend.find_commit(base.into()).expect("the base");
+        let who = parent.author();
+        let tree = parent.tree().expect("the tree");
+        let head = repo
+            .backend
+            .commit(None, &who, &who, "more", &tree, &[&parent])
+            .expect("a commit");
+        let second = opened.update("more", base, head).expect("a revision");
+        let merged_at = |commit: Oid| {
+            let branch = format!("refs/namespaces/{}/refs/heads/master", public(7));
+            repo.backend
+                .reference(&branch, commit.into(), true, "test")
+                .expect("the branch");
+            let user = signer(7);
+            let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+            let mut mine = patches.get_mut(&patch).expect("the patch");
+            drop(mine.merge(second, commit).expect("merged"));
+            let doc = repo.identity_doc().expect("the doc");
+            let branch = repo.default_branch().expect("the branch").to_owned();
+            let patches = patch::Patches::open(&repo, ReadOnly).expect("patches");
+            let read = patches.get(&patch).expect("read").expect("the patch");
+            is_merged_by_delegates(&doc.doc, &branch, &read)
+        };
+        assert!(!merged_at(base));
+        let status = facts_of(&repo, patch, second, &[]).status;
+        assert_eq!(status, rule::Status::MergedUnverified);
+        assert!(merged_at(head.into()));
     }
 
     #[test]
