@@ -36,7 +36,7 @@ sudo apt update &&
 sudo apt install radicle-carry
 ```
 
-Updates arrive through `apt upgrade`. The package also installs the man page and the bash, zsh and fish completions for `rad-carry`.
+Updates arrive through `apt upgrade`. After one, run `systemctl --user restart rad-carry`, because the service keeps running the old version until then. The package also installs the man page and the bash, zsh and fish completions for `rad-carry`.
 
 </details>
 

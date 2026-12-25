@@ -110,7 +110,7 @@ Written by `rad carry status --clear` under `lock`, and only read by `run` and `
 
 ### `lock`
 
-An advisory file lock (`flock`). `run` holds it from the last read of standing before a push until the push is done, and `add`, `rm` and `report` hold it while they change standing, and `status --clear` while it writes `cleared`, so a stop typed at a given moment is seen by every push that starts after it. While a push holds it the file names that push, so a command that waited prints what finished first.
+An advisory file lock (`flock`). `run` holds it from the last read of standing before a push until the push is done, and `add`, `rm` and `report` hold it while they change standing, and `status --clear` while it writes `cleared`, so an `rm` or `report` typed at a given moment is seen by every push that starts after it. While a push holds it the file names that push, so a command that waited prints what finished first.
 
 ### `ask` and `ask.lock`
 
