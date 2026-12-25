@@ -136,12 +136,12 @@ pub struct Config {
     /// Acts queued while the node was down.
     #[serde(default)]
     pub pending: Vec<Pending>,
-    /// Every Merge a node had stamped on an open patch when `add` took it back from a pause or a
-    /// removal, set aside so they are never pushed, each as
-    /// `<RID>/<patch>/<revision>/<commit>/<node>`. Keyed by
-    /// what the Merge asks, not its change, because a re-commit of the same Merge carries the
-    /// same stamp under a new change id. An entry of any other shape fails the read, because
-    /// one that matches nothing would let the Merge it meant be pushed.
+    /// Every Merge a node had stamped of a commit your default branch lacked when `add` took
+    /// it back from a pause or a removal, whatever the state of its patch, set aside so they
+    /// are never pushed, each as `<RID>/<patch>/<revision>/<commit>/<node>`. Keyed by what the
+    /// Merge asks, not its change, because a re-commit of the same Merge carries the same
+    /// stamp under a new change id. An entry of any other shape fails the read, because one
+    /// that matches nothing would let the Merge it meant be pushed.
     #[serde(default, deserialize_with = "intent_keys")]
     pub refused: Vec<String>,
     /// Fields a later rad carry wrote, kept on a rewrite.
