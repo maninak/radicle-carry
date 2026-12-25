@@ -73,7 +73,7 @@ tar -xzf rad-carry-x86_64-unknown-linux-musl.tar.gz &&
 sudo install -m 755 rad-carry-x86_64-unknown-linux-musl/rad-carry /usr/local/bin/
 ```
 
-For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. The FreeBSD build is untested, and these commands need the `bash`, `curl` and `sudo` packages there. Each tarball also has the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
+For aarch64 Linux, macOS or FreeBSD, put `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`, `aarch64-apple-darwin` or `x86_64-unknown-freebsd` in place of `x86_64-unknown-linux-musl` in each command. On FreeBSD, these commands need the `bash`, `curl` and `sudo` packages. Each tarball also has the man page and the shell completions in `generated/`. [packaging/README.md](packaging/README.md) says how to reproduce the x86_64 Linux binary.
 
 </details>
 
@@ -93,7 +93,6 @@ Copy-Item rad-carry-x86_64-pc-windows-msvc\rad-carry.exe (Split-Path (Get-Comman
 ```
 
 - `rad carry service install` needs systemd, so start it with `rad carry run` in a terminal and leave it open. Stop it before you update.
-- The Windows build passes the unit tests on Windows, but has not run beside a Radicle node there yet.
 - To check the download, do this before the `Copy-Item` line: put `sha256sums.txt` and `sha256sums.txt.sig` from the [release page](https://github.com/maninak/radicle-carry/releases/latest) in the same folder as the `.zip`, then run `verify.sh` in Git Bash, as under Prebuilt binary.
 
 </details>
