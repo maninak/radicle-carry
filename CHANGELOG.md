@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `rad carry` is now tested with Radicle 1.11.0 as well as 1.10.3. Radicle 1.11.0 needs Git 2.47 and OpenSSH 9.5 or newer.
+- The README and [After you restore a backup](./docs/after-a-restore.md) are shorter.
+
 ## [0.3.0] - 2026-12-23
 
 ### Changed
