@@ -54,10 +54,10 @@ Run the second one from a clone, not from the copy beside the download, because 
 
 1. The merge was signed with your Radicle CLI's private key and carries the stamp of a node you added (a stamp is that node's own signature on the change). One from a paused or never added node waits until you add it. One from a node you removed or reported is refused.
 2. The patch is open or a draft, and targets the default branch. If it is marked as merged, but fewer delegates than the threshold merged the same revision at its head and the default branch doesn't have the commit the merge names, the merge is refused and marked `!` in `rad carry status`.
-3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One without a readable stamp counts, since the Radicle CLI does not stamp. So anyone with your Radicle CLI's private key, a lost node included, can get your merge refused by pushing a newer revision. If that node is lost, report it before you merge again. Merging from the Radicle CLI instead would publish every revision on that patch as yours.
+3. The merged revision is the newest one by the patch's author or by you. A revision of yours stamped by a node counts only while that node is added. One without a readable stamp counts, since the Radicle CLI does not stamp. So does one stamped with your own Node ID, as Grove does while it is your writing node. So anyone with your Radicle CLI's private key, a lost node included, can get your merge refused by pushing a newer revision. If that node is lost, report it before you merge again. Merging from the Radicle CLI instead would publish every revision on that patch as yours.
 4. The merge names that revision's head, and your identity is allowed to advance the default branch.
 5. Your default branch is an ancestor of that commit, so the push is a fast-forward.
-6. Code that needs a second node waits until you also merge it from another node of yours, or for a day, whichever is shorter. The day starts once nothing else on this computer keeps the merge waiting, keeps running if something does later, and starts again if the merge is refused meanwhile. Such code is a revision of yours pushed from the node that merged it, one of yours with no node stamp that your own history of the patch lacks, or a revision by an author who is not a delegate and whose code `rad carry` has not yet pushed in this repository after such a wait.
+6. Code that needs a second node waits until you also merge it from another node of yours, or for a day, whichever is shorter. The day starts once nothing else on this computer keeps the merge waiting, keeps running if something does later, and starts again if the merge is refused meanwhile. Such code is a revision of yours pushed from the node that merged it, one of yours with no node stamp, or stamped with your own Node ID, that your own history of the patch lacks, or a revision by an author who is not a delegate and whose code `rad carry` has not yet pushed in this repository after such a wait.
 7. No patch this push touches, in any state, has a change the push would publish as yours that `rad carry` cannot vouch for: one signed by a node you reported, paused, removed or never added, one with no stamp or an unreadable stamp, or one this computer cannot read or verify. heartwood's push makes every node's changes on such a patch part of your history, so the merge waits and `rad carry status` names the patch and the change.
 
 ## When `rad carry` does not copy a change
@@ -70,12 +70,12 @@ None of these is copied, nor is any later change that builds on one:
 
 - A node's redaction or edit of a title, comment, revision or review of yours that another node wrote.
 - A repeat of a change of yours, such as a reaction added, taken back and added again from one node.
-- A change of yours with no stamp that your history lacks, such as one a carrier wrote before it stamped.
+- A change of yours with no stamp, or stamped with your own Node ID, that your history lacks, such as one a carrier wrote before it stamped.
 - A change this computer cannot read, or one that belongs to another kind of object.
 
 Diverged histories are not copied until a carrier that has fetched every side changes the issue or patch (see [Comments, reviews and issues](README.md#comments-reviews-and-issues)).
 
-`rad carry status` marks each of these `!`, except a change with no stamp, one it cannot read or one of another kind, which only `rad carry log` names. Your next change to that issue or patch from the Radicle CLI would publish all of it as yours, even after you report the node. A merge pushed on that patch would also publish an added node's redaction or edit, and a repeat of its changes by anyone.
+`rad carry status` marks each of these `!`, except a change with no stamp or with your own Node ID, one it cannot read or one of another kind, which only `rad carry log` names. Your next change to that issue or patch from the Radicle CLI would publish all of it as yours, even after you report the node. A merge pushed on that patch would also publish an added node's redaction or edit, and a repeat of its changes by anyone.
 
 ## What it does not protect against
 

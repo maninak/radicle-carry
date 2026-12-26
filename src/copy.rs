@@ -30,6 +30,7 @@ use radicle::storage::{ReadRepository as _, ReadStorage as _};
 use crate::carried;
 use crate::config::Config;
 use crate::error::{Context as _, Error};
+use crate::node::RESTORED;
 use crate::rule::Standing;
 use crate::stamp;
 
@@ -423,6 +424,10 @@ fn live_node(
         return Err("its signature does not verify".to_owned());
     }
     let why = match stamp_of(repo, kind, object, change, entry) {
+        // `add` refuses the user's own node, whose stamp the Radicle CLI's private key makes
+        Ok(stamp::Read::Node(nid)) if nid == *entry.author() => {
+            "it has your own Node ID, and your own history here lacks it".to_owned()
+        }
         Ok(stamp::Read::Node(nid)) => match config.standing(&nid) {
             Standing::Live => return Ok(nid),
             standing => format!("node {nid} {}", standing_text(standing)),
@@ -884,6 +889,13 @@ fn unchosen_change(
         return None;
     }
     let (from, next) = match stamp_of(repo, Kind::Patch, patch, change, &entry) {
+        // `add` refuses the user's own node, whose stamp the Radicle CLI's private key makes
+        Ok(stamp::Read::Node(nid)) if nid == *user => (
+            "a node using your own Node ID".to_owned(),
+            Some(format!(
+                "Your own history in this repository lacks it, so this computer's copy may be behind. See {RESTORED}"
+            )),
+        ),
         Ok(stamp::Read::Node(nid)) => {
             let name = config
                 .name_of(&nid)
@@ -1184,10 +1196,11 @@ fn plan(
     })
 }
 
-/// The newest copied tip when the copied tips agree and all your side has beyond it is
-/// unstamped Merges signed with your Radicle CLI's private key of commits your default branch
-/// has, which is what heartwood writes when rad carry pushes a merge, so the side waits for
-/// that node to sync and write again. `None` for anything else, which is a real divergence.
+/// The newest copied tip when the copied tips agree and all your side has beyond it is Merges
+/// signed with your Radicle CLI's private key of commits your default branch has, unstamped
+/// or with your own Node ID. heartwood writes the first when rad carry pushes a merge, and
+/// Grove wrote the second while it was your writing node, so the side waits for that node to
+/// sync and write again. `None` for anything else, which is a real divergence.
 #[allow(clippy::too_many_arguments)]
 fn only_pushed_merges_ahead(
     repo: &Repository,
@@ -1217,10 +1230,11 @@ fn only_pushed_merges_ahead(
                 return false;
             };
             entry.author() == user
-                && matches!(
-                    stamp_of(repo, kind, object, *change, &entry),
-                    Ok(stamp::Read::Unstamped)
-                )
+                && match stamp_of(repo, kind, object, *change, &entry) {
+                    Ok(stamp::Read::Unstamped) => true,
+                    Ok(stamp::Read::Node(nid)) => nid == *user,
+                    _ => false,
+                }
                 && Op::<patch::Action>::try_from(&entry).is_ok_and(|op| {
                     !op.actions.is_empty()
                         && op.actions.iter().all(|action| {
@@ -1465,7 +1479,7 @@ pub fn write(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn oid(byte: u8) -> Oid {
@@ -1636,7 +1650,7 @@ mod tests {
         stamped_as(repo, Kind::Issue, issue, tip, node)
     }
 
-    fn stamped_as(repo: &Repository, kind: Kind, issue: Oid, tip: Oid, node: u8) -> Oid {
+    pub(crate) fn stamped_as(repo: &Repository, kind: Kind, issue: Oid, tip: Oid, node: u8) -> Oid {
         use ed25519_dalek::Signer as _;
         let backend = &repo.backend;
         let commit = backend.find_commit(tip.into()).expect("the change");
@@ -2716,6 +2730,15 @@ mod tests {
             .expect("read"),
             Vec::new()
         );
+        // Your Radicle CLI's private key makes this stamp, so it vouches for no node
+        let forged = stamped_as(&repo, Kind::Patch, *id, comment, 7);
+        repo.backend
+            .reference(&name(8), forged.into(), true, "test")
+            .expect("the ref");
+        let live = config(Standing::Live, 8);
+        let found = unchosen(&repo, &public(7), &live, &pushed, &none).expect("read");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].publishes, Publishes::Yours);
         // A push whose range has no revision head of the patch writes no Merge on it
         assert_eq!(
             unchosen(

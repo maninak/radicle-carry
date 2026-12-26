@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - On Windows, the download is now a `.zip`, which PowerShell unpacks with `Expand-Archive`. It was a `.tar.gz`.
 
+### Fixed
+
+- A patch you pushed while Grove was your writing node can be merged from Grove after you switch to the Radicle CLI. `rad carry` left such a merge waiting for a node that `rad carry add` refuses, since it is your own.
+- A newer revision you pushed that way now stops a merge of an older one.
+
 ## [0.3.2] - 2026-12-25
 
 ### Added

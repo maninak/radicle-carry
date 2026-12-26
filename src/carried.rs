@@ -177,8 +177,10 @@ pub fn every_patch_ref(repo: &Repository) -> Result<BTreeMap<PatchId, Vec<(NodeI
 /// can replay a live node's older Merge with a later time and hide that node's newer one
 /// behind it.
 ///
-/// An unstamped Merge the user's own history has is left out, because the Radicle CLI on
-/// this node wrote it, being unable to stamp, or this node already took it in.
+/// A Merge the user's own history has is left out when it is unstamped, because the Radicle
+/// CLI on this node wrote it, being unable to stamp, or this node already took it in. So is
+/// one stamped with the user's own Node ID, which Grove wrote while it was the user's writing
+/// node.
 ///
 /// A stamp that cannot be read yet, its object not arrived, is an error for that Merge alone,
 /// pushed to `errors`, and the Merge is left out of this pass, never read as unstamped.
@@ -225,7 +227,8 @@ pub fn find_all(
                         continue;
                     }
                 };
-                if stamp.is_none() && own.contains(&entry) {
+                let is_by_carrier = stamp.is_some() && stamp != Some(rule::Stamp::Node(*user));
+                if !is_by_carrier && own.contains(&entry) {
                     continue;
                 }
                 let mut carried = Carried {
@@ -360,6 +363,11 @@ pub fn facts(
         // not the user's to stop. A revision's id is the change that opened it
         let stamp = if author == user {
             match revision_stamp(repo, &carried.patch, change)? {
+                // Grove stamps with the user's own Node ID while it is the user's writing
+                // node. `add` refuses that node, so its revisions count as the Radicle CLI's.
+                // Never a Merge: every node of the user's has the Radicle CLI's private key,
+                // so a stolen one could stamp a Merge this way and vouch for itself
+                stamp::Read::Node(nid) if nid == user => None,
                 stamp::Read::Node(nid) => Some(rule::Stamp::Node(nid)),
                 stamp::Read::Newer => Some(rule::Stamp::Newer),
                 stamp::Read::Unstamped => None,
@@ -1135,6 +1143,70 @@ mod tests {
         let status = facts_of(&repo, patch, second, &[]).status;
         assert_eq!(status, rule::Status::MergedUnverified);
         assert!(merged_at(head.into()));
+    }
+
+    /// Grove, as the user's writing node, stamps what it pushes with the user's own Node ID.
+    /// `add` refuses that node, so a merge of such a revision waited forever, and a newer one
+    /// did not stop a merge of an older one.
+    #[test]
+    fn a_revision_your_own_node_stamped_counts_as_one_the_radicle_cli_pushed() {
+        let (_dir, repo) = storage();
+        let repo = identity(repo);
+        let patch = patch_by(&repo, 7, false);
+        let user = radicle::crypto::SigningKey::from(key());
+        let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+        let mut opened = patches.get_mut(&patch).expect("the patch");
+        let head = opened.latest().1.head();
+        let unstamped = opened.update("more", head, head).expect("a revision");
+        let pushed_by = |node: u8| {
+            let kind = crate::copy::Kind::Patch;
+            let change = unstamped.into_inner();
+            let change = crate::copy::tests::stamped_as(&repo, kind, *patch, change, node);
+            repo.backend
+                .reference(&patch_ref(&public(7), &patch), change.into(), true, "test")
+                .expect("a ref");
+            let facts = facts_of(&repo, patch, RevisionId::from(change), &[]);
+            let revision = facts.revisions.last().expect("a revision");
+            assert_eq!(revision.id, change);
+            assert!(revision.is_in_user_history);
+            let (author, user) = (&facts.patch_author, &facts.user);
+            let latest = rule::latest_revision(
+                &facts.revisions,
+                author,
+                user,
+                &facts.standing,
+                facts.does_writer_stamp,
+            );
+            latest.expect("a revision that counts").id == change
+        };
+        assert!(!pushed_by(8), "a node never added");
+        assert!(pushed_by(7), "the user's own node");
+    }
+
+    /// A Merge Grove signed as the user's writing node has the user's own Node ID. With the
+    /// patch still open, as while a second delegate has yet to merge, status asked for good to
+    /// add that node. Outside the user's own history anyone with the Radicle CLI's private key
+    /// may have stamped it, so there it still waits.
+    #[test]
+    fn a_merge_your_own_node_stamped_is_left_out_once_your_own_history_has_it() {
+        let (_dir, repo) = storage();
+        let (user, patch) = (public(7), PatchId::from(oid(9)));
+        let who = "x <x> 1 +0000";
+        let headers =
+            format!("tree {{tree}}\nauthor {who}\ncommitter {who}\ngpgsig {{sig}}\n\nMerge\n");
+        let change = merge_change(&repo.backend, &key(), &key(), &patch, &headers);
+        let find = || {
+            let mut errors = Vec::new();
+            let found = find_all(&repo, &user, &BTreeSet::new(), &mut errors).expect("read");
+            assert_eq!(errors, Vec::<String>::new());
+            found.len()
+        };
+        set(&repo.backend, &patch, change.into());
+        assert_eq!(find(), 1);
+        repo.backend
+            .reference(&patch_ref(&user, &patch), change.into(), true, "test")
+            .expect("a ref");
+        assert_eq!(find(), 0);
     }
 
     #[test]
