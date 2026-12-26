@@ -77,10 +77,10 @@ The integration tests start real `radicle-node` processes, so `rad`, `radicle-no
 Maintainer only. In this order:
 
 1. Run `just release <version>`.
-2. Push master alone with `git push --no-follow-tags github master`, and wait for green CI on it. The release refuses a commit whose `test` and `integration` jobs have not passed, and a failed build or advisory stops it too, after the tag is already public. Push nothing else to master until CI finishes, because a new push cancels it. Run a cancelled or flaky job again with `gh run rerun <run id> --failed`. If it needs a fix, commit that on master (with its line in that version's changelog section if users can see it), move the still unpushed tag onto it with `git tag -f -a v<version> -m v<version>` and repeat this step.
+2. Push master alone with `git push --no-follow-tags github master`, and wait for green CI on it. The release refuses a commit whose `test`, `integration`, `msrv`, `nix build` and `reproducible build` jobs have not passed, and a failed artifact build or advisory stops it too, after the tag is already public. Push nothing else to master until CI finishes, because a new push cancels it. Run a cancelled or flaky job again with `gh run rerun <run id> --failed`. If it needs a fix, commit that on master (with its line in that version's changelog section if users can see it), move the still unpushed tag onto it with `git tag -f -a v<version> -m v<version>` and repeat this step.
 3. Check that https://github.com/maninak/radicle-carry/blob/master/docs/after-a-restore.md opens, because `rad carry` prints that link.
 4. Push the tag with `git push github v<version>`, which publishes.
-5. Once the release workflow is green, push master to `rad`.
+5. Once the release workflow is green, push master to `rad`. If it fails partway, run `gh run rerun <run id> --failed`. Never rerun all its jobs or dispatch a tag whose release is public, because that replaces published files with different bytes.
 
 The recipe bumps `Cargo.toml` and `Cargo.lock`, turns `CHANGELOG.md`'s `## [Unreleased]` heading into the version and its date, runs `just check`, then commits and tags `v<version>`, all locally. Pushing the tag publishes: `.github/workflows/release.yml` builds every artifact, signs the checksums, refreshes the apt repository and pushes the crate. With `push.followTags` on, a push of master without `--no-follow-tags` pushes the tag too, and so publishes.
 
