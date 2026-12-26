@@ -99,13 +99,14 @@ jobs:
 
       # Only CI runs the suite on Windows and macOS, the integration suite, the oldest Rust and
       # the builds that must match, and crates.io cannot take a publish back. Every other job
-      # waits for this one.
+      # waits for this one. GitHub often has no free macOS machine and then cancels that job
+      # unstarted, so a cancelled one only warns: whoever pushed the tag chose not to wait.
       - name: Tests passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
-            --jq '.check_runs[] | select(.conclusion == "success") | .name')
+          runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
+            --jq '.check_runs[] | "\(.conclusion) \(.name)"')
           # One integration job per Radicle release, read from ci.yml as `ci/pins.sh` reads it
           integration=$(sed -n 's/^ *- radicle: \([0-9.]*\)$/integration (Radicle \1)/p' .github/workflows/ci.yml)
           [ -n "$integration" ] || { echo "::error::ci.yml names no Radicle release"; exit 1; }
@@ -114,8 +115,13 @@ jobs:
             printf '%s\n' msrv 'nix build' 'reproducible build' "$integration"
           } |
             while IFS= read -r job; do
-              printf '%s\n' "$passed" | grep -qxF "$job" \
-                || { echo "::error::$job has not passed on this commit. Once it has, run this job again"; exit 1; }
+              printf '%s\n' "$runs" | grep -qxF "success $job" && continue
+              if [ "$job" = 'test (macos-latest)' ] && printf '%s\n' "$runs" | grep -qxF "cancelled $job"; then
+                echo "::warning::$job was cancelled on this commit, so macOS is not tested"
+                continue
+              fi
+              echo "::error::$job has not passed on this commit. Once it has, run this job again"
+              exit 1
             done
 
       # Every version in the lockfile, because a release ships the whole tree and a tag has no
