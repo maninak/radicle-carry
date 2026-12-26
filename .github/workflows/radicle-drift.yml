@@ -1,0 +1,63 @@
+name: Radicle drift
+
+# tests/two_nodes.sh against the newest Radicle release, not one the workflow in ci.yml names,
+# so a release that drops or changes what rad-carry reads fails here. The newest version counts
+# release candidates, so a red run on one is an early warning before that release is out. A red
+# run is the report, because this repository has issues off. It never changes the versions
+# ci.yml names: supporting a release is its own commit (see CONTRIBUTING.md).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 5 * * 1"
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+permissions:
+  contents: read
+
+# This job runs a binary no hash here names, so it may not write a cache that a job of ci.yml
+# restores, whose result a release relies on
+cache-mode: none
+
+jobs:
+  integration-newest:
+    name: integration (newest Radicle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      # files.radicle.xyz is where the pinned job downloads from. Its releases listing is read
+      # for the highest version, release candidates included. `sort -V` ranks 1.10.0-rc.2 above
+      # 1.10.0, so the `-` becomes `~`, which sorts before everything, for the sort. The
+      # checksum is the one published beside the tarball, so it catches a damaged download
+      # and not a changed release, which this job is here to run.
+      - name: Install the newest Radicle
+        run: |
+          version=$(curl -fsSL https://files.radicle.xyz/releases/ \
+            | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?/"' \
+            | sed -E 's/href="//; s|/"||; s/-/~/' | sort -V | tail -n 1 | sed 's/~/-/')
+          [ -n "$version" ] || { echo "::error::no Radicle version found in the releases listing"; exit 1; }
+          echo "::notice::newest Radicle release is $version"
+          name="radicle-$version-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.xz" "https://files.radicle.xyz/releases/$version/$name.tar.xz"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.xz.sha256" "https://files.radicle.xyz/releases/$version/$name.tar.xz.sha256"
+          # Only this tarball's line, as an rc's .sha256 has been published with a stray first line
+          (cd "$RUNNER_TEMP" && line=$(grep -E "^[0-9a-f]{64}  $name\.tar\.xz\$" "$name.tar.xz.sha256") \
+            && printf '%s\n' "$line" | sha256sum --check --strict)
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - name: Integration
+        run: just integration "$RUNNER_TEMP/two-nodes"
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-nodes
+          path: ${{ runner.temp }}/two-nodes
+          retention-days: 14
