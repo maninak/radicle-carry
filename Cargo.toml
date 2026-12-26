@@ -1,6 +1,6 @@
 [package]
 name = "radicle-carry"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 # `fs::TryLockError` in src/config.rs needs it. The `radicle` crate declares 1.88, which
 # heartwood does not maintain, so each move of its pin has to pass CI's msrv job
