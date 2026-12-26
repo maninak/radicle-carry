@@ -4326,10 +4326,15 @@ mod tests {
         drop(lock);
         assert_eq!(paused.recv_timeout(Duration::from_secs(10)), Ok(true));
         assert_eq!(read().standing(&nid(4)), Standing::Paused);
-        let noted = record(final_report).recv_timeout(Duration::from_secs(10));
-        assert_eq!(noted, Ok(true));
         let both = [rid(1), rid(2)].map(|rid| rid.to_string());
-        assert_eq!(read().reported[0].published, both);
+        // A program another test starts holds a copy of the released lock for a moment
+        let is_noted = (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(20));
+            let noted = record(final_report.clone()).recv_timeout(Duration::from_secs(10));
+            assert_eq!(noted, Ok(true));
+            read().reported[0].published == both
+        });
+        assert!(is_noted);
     }
 
     #[test]
