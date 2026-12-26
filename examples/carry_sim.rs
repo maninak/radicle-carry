@@ -22,8 +22,9 @@
 //!
 //! With `CARRY_SIM_STAMP_HOME` set to a node's `RAD_HOME`, `sign`, `comment`, `revise`,
 //! `redact` and `issue` stamp the change with that node's private key, as a carrier node names
-//! itself in each change it writes, and sign the change again with the profile's key over its
-//! new tree.
+//! itself in each change it writes, and sign the change again with the profile's key. With
+//! `CARRY_SIM_TREE_ONLY` set too, they sign it as Radicle 1.10.3 and an older Grove do, over
+//! its tree alone.
 
 use std::env;
 use std::process::{Command, ExitCode};
@@ -210,8 +211,8 @@ fn issue(rid: &str, title: &str, scratch: &str) -> Result<()> {
 }
 
 /// Adds a `node` entry to the change `tip`, signed by the key under `home` over the repo, the
-/// object, the manifest and the action blobs, then signs the commit again with `signer` over
-/// its new tree, as a carrier node writes a change. Returns the new change.
+/// object, the manifest and the action blobs, then signs the commit again with `signer`, as a
+/// carrier node writes a change. Returns the new change.
 fn stamp(
     repo: &git::raw::Repository,
     rid: RepoId,
@@ -228,10 +229,12 @@ fn stamp(
     let dalek = ed25519_dalek::SigningKey::from_keypair_bytes(&key.to_keypair_bytes())?;
     let commit = repo.find_commit(tip)?;
     let tree = commit.tree()?;
-    let manifest = tree
-        .get_name("manifest")
-        .ok_or("the change has no manifest")?
-        .id();
+    let is_tree_only = env::var_os("CARRY_SIM_TREE_ONLY").is_some();
+    let mut manifest = radicle::cob::Manifest::new(type_name.parse()?, Default::default());
+    if !is_tree_only {
+        manifest = manifest.with_dual_signatures();
+    }
+    let manifest = repo.blob(&serde_json::to_vec(&manifest)?)?;
     let mut actions = std::collections::BTreeMap::new();
     for entry in &tree {
         if let Some(number) = entry.name().ok().and_then(|name| name.parse::<i8>().ok()) {
@@ -256,16 +259,31 @@ fn stamp(
     let blob = repo.blob(body.as_bytes())?;
     let mut builder = repo.treebuilder(Some(&tree))?;
     builder.insert("node", blob, 0o100644)?;
+    builder.insert("manifest", manifest, 0o100644)?;
     let new_tree = builder.write()?;
-    let (_, signed) = repo.extract_signature(&tip, Some("gpgsig"))?;
-    let content = std::str::from_utf8(&signed)?.replacen(
-        &format!("tree {}\n", tree.id()),
-        &format!("tree {new_tree}\n"),
-        1,
-    );
-    let pem =
-        radicle::crypto::ExtendedSignature::try_sign(signer, new_tree.as_bytes())?.to_pem()?;
-    Ok(repo.commit_signed(&content, pem.trim_end(), Some("gpgsig"))?)
+    // Signed over the commit and then over its tree, as Grove and Radicle 1.11.0 sign
+    let odb = repo.odb()?;
+    let change = String::from_utf8(odb.read(tip)?.data().to_vec())?;
+    let (headers, message) = change
+        .split_once("\n\n")
+        .ok_or("the change has no message")?;
+    let (headers, _) = headers
+        .split_once("\ngpgsig ")
+        .ok_or("the change is not signed")?;
+    let headers = headers.replacen(&tree.id().to_string(), &new_tree.to_string(), 1);
+    let sign = |bytes: &[u8]| -> Result<String> {
+        let pem = radicle::crypto::ExtendedSignature::try_sign(signer, bytes)?.to_pem()?;
+        let pem = pem.trim_end().replace("\r\n", "\n");
+        Ok(format!("\ngpgsig {}", pem.replace('\n', "\n ")))
+    };
+    let over_commit = if is_tree_only {
+        String::new()
+    } else {
+        sign(format!("{headers}\n\n{message}").as_bytes())?
+    };
+    let over_tree = sign(new_tree.as_bytes())?;
+    let change = format!("{headers}{over_commit}{over_tree}\n\n{message}");
+    Ok(odb.write(git::raw::ObjectType::Commit, change.as_bytes())?)
 }
 
 /// Writes a report from `by` naming `node`, signed by the profile's key, in the scratch

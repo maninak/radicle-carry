@@ -15,8 +15,8 @@ use radicle::node::seed::Store as _;
 use radicle::node::{
     Address, ConnectOptions, FetchResult, Handle as _, Node, NodeId, Session, State,
 };
+use radicle::storage::ReadStorage as _;
 use radicle::storage::refs::SignedRefs;
-use radicle::storage::{ReadRepository as _, ReadStorage as _};
 
 use crate::config::Config;
 use crate::error::{Context as _, Error};
@@ -572,13 +572,11 @@ fn refuse(
 
 /// Whether the identity in storage says `rid` is public.
 fn is_public(profile: &Profile, rid: RepoId) -> Result<bool, Error> {
-    Ok(profile
+    let repo = profile
         .storage
         .repository(rid)
-        .context("opening the repo")?
-        .identity_doc()
-        .context("reading the repo's identity")?
-        .is_public())
+        .context("opening the repo")?;
+    Ok(crate::carried::identity_doc(&repo)?.is_public())
 }
 
 /// Refuses until the seeds in your config have shown a `Probe` which signed refs of yours they have

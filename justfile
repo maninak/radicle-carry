@@ -106,8 +106,7 @@ integration scratch="":
     tests/two_nodes.sh {{quote(target_dir / "debug" / "rad-carry")}} {{quote(target_dir / "debug" / "examples" / "carry_sim")}} {{ if scratch == "" { "" } else { quote(scratch) } }}
 
 # A blanket `cargo update` is not here, because Cargo.lock was seeded from heartwood's own lock
-# so that the crates under `radicle` match the ones it was built and tested with, and a free
-# bump breaks it (indexmap 2.14 does). Move one crate at a time, with
+# so that the crates under `radicle` match the ones it was built and tested with. Move one crate at a time, with
 # `cargo update -p <crate> --precise <version>`. Fix a refusal below the same way, with an
 # older version.
 

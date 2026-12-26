@@ -149,10 +149,7 @@ pub fn scratch(
 
 /// Whether the user's signed refs name the user's default branch where it is.
 pub fn is_branch_signed(repo: &Repository, user: &PublicKey) -> Result<bool, Error> {
-    let branch = repo
-        .default_branch()
-        .context("reading the default branch")?
-        .to_owned();
+    let branch = carried::default_branch(repo)?;
     let tip = carried::branch_tip(repo, user, &branch)?;
     let sigrefs = ref_oid(repo, &sigrefs_ref(user));
     Ok(signed_tip(repo, user, &branch, sigrefs)? == tip)
@@ -175,10 +172,7 @@ pub fn push(
         .storage
         .repository(rid)
         .context("opening the repo")?;
-    let branch = repo
-        .default_branch()
-        .context("reading the default branch")?
-        .to_owned();
+    let branch = carried::default_branch(&repo)?;
     let short = branch
         .as_str()
         .strip_prefix("refs/heads/")

@@ -24,7 +24,7 @@ found() {
 
 # The `radicle` crate is pinned to one exact release, because this program drives the node's
 # own code paths and a compatible-looking bump can change what a push does. A requirement
-# loosened to `0.25` or `^0.25` would let `cargo update` bump it unseen, and the bump is a
+# loosened to `0.26` or `^0.26` would let `cargo update` bump it unseen, and the bump is a
 # release's decision.
 pins=$((pins + 1))
 radicle=$(found '^radicle = .*' Cargo.toml)
@@ -34,7 +34,7 @@ if [ -z "$radicle" ]; then
 fi
 if ! echo "$radicle" | grep -Eq '^radicle = "=[0-9]+\.[0-9]+\.[0-9]+"$'; then
 	echo "Cargo.toml requires radicle as [$radicle], which is not one exact version like" \
-		"\"=0.25.1\". The pin moves with a Radicle release, in its own commit." | complain
+		"\"=0.26.0\". The pin moves with a Radicle release, in its own commit." | complain
 	wrong=1
 fi
 

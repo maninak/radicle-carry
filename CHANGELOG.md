@@ -7,10 +7,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - On Windows, the download is now a `.zip`, which PowerShell unpacks with `Expand-Archive`. It was a `.tar.gz`.
+- `rad carry` is now built on the library of Radicle 1.11.0, and still runs with Radicle 1.10.3. With either, it no longer counts a copy someone else makes of a change you signed with Radicle 1.11.0 or a current Grove.
+- A merge now waits when `rad carry` can't verify a change that could stop it, such as you archiving the patch. `rad carry log` names the change.
 
 ### Fixed
 
-- A patch you pushed while Grove was your writing node can be merged from Grove after you switch to the Radicle CLI. `rad carry` left such a merge waiting for a node that `rad carry add` refuses, since it is your own.
+- A patch you pushed while Grove was your writing node can be merged from Grove after you switch to the Radicle CLI. `rad carry` left such a merge waiting for a node that `rad carry add` refuses, since it is your own. If nothing else holds such a merge, it goes ahead after this update.
 - A newer revision you pushed that way now stops a merge of an older one.
 
 ## [0.3.2] - 2026-12-25

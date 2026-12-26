@@ -28,7 +28,7 @@ use radicle::Profile;
 use radicle::identity::RepoId;
 use radicle::node::policy::Policy;
 use radicle::node::{AliasStore as _, Handle as _, NodeId};
-use radicle::storage::{ReadRepository as _, ReadStorage as _};
+use radicle::storage::ReadStorage as _;
 
 use crate::config::Carrier;
 use crate::error::{Context as _, Error};
@@ -1609,7 +1609,7 @@ fn allowing(storage: &Path, nid: &NodeId) -> Result<Vec<Allowing>, Error> {
         .filter_map(|rid| {
             let doc = radicle::storage::git::Repository::open(storage.join(rid.canonical()), rid)
                 .map_err(|err| err.to_string())
-                .and_then(|repo| repo.identity_doc().map_err(|err| err.to_string()));
+                .and_then(|repo| carried::identity_doc(&repo).map_err(|err| err.to_string()));
             match doc {
                 Ok(doc) => match doc.doc.visibility() {
                     radicle::identity::doc::Visibility::Private { allow }
@@ -2301,7 +2301,9 @@ mod tests {
                 (*radicle::crypto::Signer::public_key(&user)).into(),
                 visibility,
             );
-            let (_, bytes) = doc.encode().expect("the doc");
+            let (_, bytes) = doc
+                .encode(radicle::git::ObjectFormat::Sha1)
+                .expect("the doc");
             let rid = RepoId::from(radicle::git::Oid::from(
                 radicle::git::raw::Oid::hash_object(radicle::git::raw::ObjectType::Blob, &bytes)
                     .expect("a hash"),

@@ -368,6 +368,12 @@ fi
 wait_for 30 bash -c "RAD_HOME='$ROOT/observer' rad issue show $ISSUE --repo $RID >/dev/null 2>&1" \
     || fail "I: the observer's rad issue show cannot read the phone's issue"
 
+# As Radicle 1.10.3 and an older Grove sign, which the `radicle` crate counts only once the
+# user's own namespace has it
+CARRY_SIM_TREE_ONLY=1 carry_issue i-old
+wait_for 60 has_ref laptop "$(issue_ref "${NID[laptop]}" "$ISSUE")" "$ISSUE" \
+    || fail "I: an issue signed the way of Radicle 1.10.3 was not copied"
+
 # --- B: a newer revision only the fetch before the push brings refuses --------
 
 stop_carry
@@ -432,7 +438,8 @@ wait_for 60 log_has "R1 of \"patch r\" in $RID from phone (node ${NID[phone]: -8
 as laptop rad seed "$RID" --scope followed >/dev/null
 open_patch c
 main_c=$(laptop_main)
-carry_merge c
+# Signed as Radicle 1.10.3 and an older Grove sign
+CARRY_SIM_TREE_ONLY=1 carry_merge c
 wait_for 60 log_has "R1 of \"patch c\" in $RID from phone (node ${NID[phone]: -8}): The Radicle CLI's node seeds" \
     || fail "C: no scope message in the log"
 [ "$(laptop_main)" = "$main_c" ] || fail "C: a merge was pushed in a scope-followed repo"

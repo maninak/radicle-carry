@@ -2,9 +2,9 @@
 name = "radicle-carry"
 version = "0.3.2"
 edition = "2024"
-# The oldest Rust `radicle` 0.25.1 compiles on. It declares 1.88, which heartwood does not
-# maintain, and 1.90 fails on its `cob/identity.rs` (found by bisecting 1.89 to 1.97).
-rust-version = "1.91"
+# `fs::TryLockError` in src/config.rs needs it. The `radicle` crate declares 1.88, which
+# heartwood does not maintain, so each move of its pin has to pass CI's msrv job
+rust-version = "1.89"
 description = "Auto-push carrier-signed changes to the Radicle network from your Radicle CLI's node."
 authors = ["Konstantinos Maninakis <info@radicle.tools>"]
 license = "MIT OR Apache-2.0"
@@ -36,21 +36,18 @@ path = "src/main.rs"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4.6.11"
 clap_mangen = "0.3.3"
-# `radicle` 0.25.1 uses `IndexMap` and `IndexSet` with their default hasher, which needs the `std`
-# feature, and asks `indexmap` for none (`default-features = false`). It compiled only because
-# `serde_json` before 1.0.154 enabled indexmap's default features. This line asks for it, so the 1.0.157 fix for
-# RUSTSEC-2026-0649 and 0650 builds. Delete it when a `radicle` release asks for `std` itself.
-indexmap = { version = "2", default-features = false, features = ["std"] }
 # Already under `radicle` at these versions. Named here for the node stamp: strict Ed25519
 # verification, which carrier nodes use too, and its multibase signature.
 ed25519-dalek = "2.2.0"
 # Random bytes from the system, on Windows too. Already under `radicle` at this version.
 getrandom = "0.2.17"
 multibase = "0.9.2"
-radicle = "=0.25.1"
+radicle = "=0.26.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
+# Reads the patch cache of the Radicle CLI's node. Already under `radicle` at this version.
+sqlite = "0.37.4"
 thiserror = "2.0.18"
 
 # Tells Windows' own console to show colour. Already under `clap` at this version.

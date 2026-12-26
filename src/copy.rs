@@ -219,11 +219,11 @@ fn evaluate(repo: &Repository, kind: Kind, object: Oid) -> Option<Evaluated> {
     let id = ObjectId::from(object);
     let (title, history) = match kind {
         Kind::Issue => {
-            let cob = cob::get::<issue::Issue, _>(repo, kind.type_name(), &id).ok()??;
+            let cob = carried::evaluate::<issue::Issue>(repo, kind.type_name(), &id).ok()??;
             (cob.object.title().to_owned(), cob.history)
         }
         Kind::Patch => {
-            let cob = cob::get::<patch::Patch, _>(repo, kind.type_name(), &id).ok()??;
+            let cob = carried::evaluate::<patch::Patch>(repo, kind.type_name(), &id).ok()??;
             (cob.object.title().to_owned(), cob.history)
         }
     };
@@ -547,12 +547,8 @@ pub fn merge_would_publish(
     config: &Config,
     commit: Oid,
 ) -> Result<Vec<Unchosen>, Error> {
-    use radicle::cob::patch::cache::Patches as _;
     let user = *profile.id();
-    let branch = repo
-        .default_branch()
-        .context("reading the default branch")?
-        .to_owned();
+    let branch = carried::default_branch(repo)?;
     let main = carried::branch_tip(repo, &user, &branch)?;
     let mut walk = repo.backend.revwalk().context("walking the pushed range")?;
     walk.push(commit.into())
@@ -566,24 +562,49 @@ pub fn merge_would_publish(
         .context("walking the pushed range")?;
     // heartwood picks the patches its push merges from its cache, which may differ from
     // what storage evaluates to now
-    let cache = profile
-        .patches(repo)
-        .context("opening the patch cache of the Radicle CLI's node")?;
-    let mut cached: BTreeMap<Oid, BTreeSet<Oid>> = BTreeMap::new();
-    for cached_patch in cache
-        .list()
-        .context("reading the patch cache of the Radicle CLI's node")?
-    {
+    let cache = profile.home().cobs().join(cob::cache::COBS_DB_FILE);
+    let cached = cached_heads(&cache, repo.id)
+        .context("reading the patch cache of the Radicle CLI's node")?;
+    unchosen(repo, &user, config, &range, &cached)
+}
+
+/// The revision heads of each of the repo's patches in heartwood's cache. It reads the cache's
+/// own table, because the `radicle` crate refuses a cache from any Radicle release before its
+/// own (1.10.3 has layout 3, 1.11.0 has layout 4) and these two columns are the same in both.
+fn cached_heads(
+    cache: &Path,
+    rid: RepoId,
+) -> Result<BTreeMap<Oid, BTreeSet<Oid>>, Box<dyn std::error::Error + Send + Sync>> {
+    #[derive(serde::Deserialize)]
+    struct Patch {
+        revisions: BTreeMap<String, Option<Revision>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Revision {
+        oid: Oid,
+    }
+
+    let mut db =
+        sqlite::Connection::open_with_flags(cache, sqlite::OpenFlags::new().with_read_only())?;
+    // The node writes to it at any time, so a read waits as long as heartwood's own does
+    db.set_busy_timeout(3000)?;
+    let mut rows = db.prepare("SELECT id, patch FROM patches WHERE repo = ?1")?;
+    rows.bind((1, rid.to_string().as_str()))?;
+    let mut heads = BTreeMap::new();
+    for row in rows {
+        let row = row?;
+        let id: Oid = row.try_read::<&str, _>("id")?.parse()?;
         // heartwood's push skips a patch its cache cannot load, so it merges nothing there
-        let Ok((id, patch)) = cached_patch else {
+        let Some(patch) = row
+            .try_read::<Option<&str>, _>("patch")?
+            .and_then(|patch| serde_json::from_str::<Patch>(patch).ok())
+        else {
             continue;
         };
-        cached
-            .entry(*id)
-            .or_default()
-            .extend(patch.revisions().map(|(_, revision)| revision.head()));
+        let revisions = patch.revisions.into_values().flatten();
+        heads.insert(id, revisions.map(|revision| revision.oid).collect());
     }
-    unchosen(repo, &user, config, &range, &cached)
+    Ok(heads)
 }
 
 /// `merge_would_publish` past what it reads from the profile: the patches with a revision head
@@ -599,15 +620,13 @@ fn unchosen(
     let mut heads: BTreeMap<Oid, BTreeSet<Oid>> = cached.clone();
     for patch in patch_ids(repo)? {
         // A patch storage cannot evaluate is one heartwood's push cannot write a Merge on
-        let Ok(Some(cob)) =
-            cob::get::<patch::Patch, _>(repo, &patch::TYPENAME, &ObjectId::from(patch))
-        else {
+        let Ok(Some(read)) = carried::read_patch(repo, &patch::PatchId::from(patch)) else {
             continue;
         };
         heads
             .entry(patch)
             .or_default()
-            .extend(cob.object.revisions().map(|(_, revision)| revision.head()));
+            .extend(read.revisions().map(|(_, revision)| revision.head()));
     }
     Ok(yours_first(
         heads
@@ -943,7 +962,7 @@ pub fn read(
     config: &Config,
     others: &mut HashSet<Oid>,
 ) -> Result<Read, Error> {
-    let main = repo.default_branch().ok().and_then(|branch| {
+    let main = carried::default_branch(repo).ok().and_then(|branch| {
         repo.backend
             .refname_to_id(&format!("refs/namespaces/{user}/{branch}"))
             .ok()
@@ -1447,10 +1466,7 @@ pub fn write(
         .storage
         .repository(rid)
         .context("opening the repo")?;
-    let branch = repo
-        .default_branch()
-        .context("reading the default branch")?
-        .to_owned();
+    let branch = carried::default_branch(&repo)?;
     let short = branch
         .as_str()
         .strip_prefix("refs/heads/")
@@ -1623,12 +1639,11 @@ pub(crate) mod tests {
         let doc = RawDoc::new(project, vec![public(7).into()], 1, Visibility::Public)
             .verified()
             .expect("a doc");
-        let (blob, bytes) = doc.encode().expect("the doc");
+        let (blob, bytes) = doc
+            .encode(radicle::git::ObjectFormat::Sha1)
+            .expect("the doc");
         backend.blob(&bytes).expect("a blob");
-        let repo = Repository {
-            id: blob.into(),
-            backend,
-        };
+        let repo = Repository::open(dir.path(), blob.into()).expect("the repo");
         let head = doc
             .init(&repo, &radicle::crypto::SigningKey::from(key(7)))
             .expect("an identity");
@@ -1644,18 +1659,37 @@ pub(crate) mod tests {
         )
     }
 
-    /// The change `tip` with a `node` entry that `node` signs, signed again by the user over its
-    /// new tree, as a carrier node writes a change.
+    /// The change `tip` with a `node` entry that `node` signs, signed again by the user over
+    /// the new commit and its tree, as Grove and Radicle since 1.11.0 sign.
     fn stamped(repo: &Repository, issue: Oid, tip: Oid, node: u8) -> Oid {
         stamped_as(repo, Kind::Issue, issue, tip, node)
     }
 
     pub(crate) fn stamped_as(repo: &Repository, kind: Kind, issue: Oid, tip: Oid, node: u8) -> Oid {
+        stamped_in_form(repo, kind, issue, tip, node, true)
+    }
+
+    /// As `stamped`, or signed over the tree alone unless `is_dual`, as Radicle signed before
+    /// 1.11.0, so it verifies under any parents.
+    fn stamped_in_form(
+        repo: &Repository,
+        kind: Kind,
+        issue: Oid,
+        tip: Oid,
+        node: u8,
+        is_dual: bool,
+    ) -> Oid {
         use ed25519_dalek::Signer as _;
         let backend = &repo.backend;
         let commit = backend.find_commit(tip.into()).expect("the change");
         let tree = commit.tree().expect("the tree");
-        let manifest = tree.get_name("manifest").expect("a manifest").id();
+        let mut manifest = cob::Manifest::new(kind.type_name().clone(), Default::default());
+        if is_dual {
+            manifest = manifest.with_dual_signatures();
+        }
+        let manifest = backend
+            .blob(&serde_json::to_vec(&manifest).expect("json"))
+            .expect("a blob");
         let mut actions = BTreeMap::new();
         for entry in &tree {
             if let Some(number) = entry.name().ok().and_then(|name| name.parse::<u8>().ok()) {
@@ -1682,23 +1716,51 @@ pub(crate) mod tests {
         builder
             .insert(stamp::ENTRY, blob, 0o100644)
             .expect("an entry");
+        builder
+            .insert("manifest", manifest, 0o100644)
+            .expect("an entry");
         let new_tree = builder.write().expect("the tree");
-        let (_, signed) = backend
-            .extract_signature(&tip.into(), Some("gpgsig"))
-            .expect("a signed change");
-        let content = std::str::from_utf8(&signed).expect("utf-8").replacen(
-            &format!("tree {}\n", tree.id()),
-            &format!("tree {new_tree}\n"),
-            1,
-        );
+        signed_again(repo, tip, is_dual, |headers| {
+            headers.replacen(&tree.id().to_string(), &new_tree.to_string(), 1)
+        })
+    }
+
+    /// The change `tip` with its headers changed by `edit`, signed again by the user, as
+    /// whoever has the user's private key can.
+    fn signed_again(
+        repo: &Repository,
+        tip: Oid,
+        is_dual: bool,
+        edit: impl FnOnce(&str) -> String,
+    ) -> Oid {
+        let odb = repo.backend.odb().expect("odb");
+        let bytes = odb.read(tip.into()).expect("the change").data().to_vec();
+        let bytes = String::from_utf8(bytes).expect("utf-8");
+        let (headers, message) = bytes.split_once("\n\n").expect("a message");
+        let headers = edit(headers.split_once("\ngpgsig ").expect("a signature").0);
         let user = radicle::crypto::SigningKey::from(key(7));
-        let signature = radicle::crypto::ExtendedSignature::try_sign(&user, new_tree.as_bytes())
-            .expect("signed");
-        let gpgsig = crate::report::signature_text(&signature).expect("pem");
-        backend
-            .commit_signed(&content, &gpgsig, Some("gpgsig"))
+        let sign = |bytes: &[u8]| {
+            let signature =
+                radicle::crypto::ExtendedSignature::try_sign(&user, bytes).expect("signed");
+            let pem = crate::report::signature_text(&signature).expect("pem");
+            format!("\ngpgsig {}", pem.replace('\n', "\n "))
+        };
+        let over_commit = if is_dual {
+            sign(format!("{headers}\n\n{message}").as_bytes())
+        } else {
+            String::new()
+        };
+        let tree = headers.lines().next().expect("a tree line");
+        let tree: raw::Oid = tree.trim_start_matches("tree ").parse().expect("an oid");
+        let over_tree = sign(tree.as_bytes());
+        let change = format!("{headers}{over_commit}{over_tree}\n\n{message}");
+        let change: Oid = odb
+            .write(raw::ObjectType::Commit, change.as_bytes())
             .expect("a commit")
-            .into()
+            .into();
+        let read = repo.load(change).expect("a change that verifies");
+        assert_eq!(read.has_commit_signature(), is_dual);
+        change
     }
 
     /// Opens an issue as the user, then comments on it as the user, and returns the issue and
@@ -1980,10 +2042,9 @@ pub(crate) mod tests {
         );
     }
 
-    /// Neither a change's signature nor its stamp covers its parents, so anyone can commit the
-    /// live phone's change again on top of the reported tablet's. That tip carries the phone's
-    /// stamp, and is still not copied, even in the phone's own namespace, as when the phone
-    /// built on it.
+    /// A stamp does not cover a change's parents, so whoever has your Radicle CLI's private
+    /// key can commit the live phone's change again on top of the reported tablet's. That tip
+    /// carries the phone's stamp, and is still not copied, even in the phone's own namespace.
     #[test]
     fn a_live_change_committed_again_on_a_reported_one_is_not_copied() {
         let (_dir, repo, issue, _, phone, tablet) = diverged();
@@ -1991,17 +2052,9 @@ pub(crate) mod tests {
         repo.backend
             .reference(&issue_ref(&public(7), issue), issue.into(), true, "test")
             .expect("the ref");
-        let odb = repo.backend.odb().expect("odb");
-        let bytes = odb.read(phone.into()).expect("the change").data().to_vec();
-        let bytes = String::from_utf8(bytes).expect("utf-8").replacen(
-            &format!("parent {issue}\n"),
-            &format!("parent {tablet}\n"),
-            1,
-        );
-        let graft: Oid = odb
-            .write(raw::ObjectType::Commit, bytes.as_bytes())
-            .expect("a commit")
-            .into();
+        let graft = signed_again(&repo, phone, true, |headers| {
+            headers.replacen(&format!("parent {issue}"), &format!("parent {tablet}"), 1)
+        });
         for namespace in [public(8), public(6)] {
             repo.backend
                 .find_reference(&issue_ref(&namespace, issue))
@@ -2023,11 +2076,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// Anyone can commit a live phone's old change again with other parents, and it still
-    /// verifies, as neither signature covers parents. Over your newer change it would apply as
-    /// your newest action. In a stranger's namespace it is no candidate and keeps nothing out,
-    /// and in the phone's own, as when the phone built on it, it is kept out and status lists
-    /// it.
+    /// A stolen node can commit a live phone's old change again with other parents and sign it
+    /// again as you, and the phone's stamp on it still verifies, as a stamp covers no parents.
+    /// Over your newer change it would apply as your newest action. In a stranger's namespace
+    /// it is no candidate and keeps nothing out, and in the phone's own, as when the phone
+    /// built on it, it is kept out and status lists it.
     #[test]
     fn a_change_committed_again_under_other_parents_is_not_copied() {
         let (_dir, repo) = storage();
@@ -2053,23 +2106,16 @@ pub(crate) mod tests {
             .comment("from the laptop", issue, [])
             .expect("a comment");
         set(7, laptop);
-        let odb = repo.backend.odb().expect("odb");
-        let bytes = String::from_utf8(odb.read(phone.into()).expect("the change").data().to_vec())
-            .expect("utf-8");
-        let over_laptop = bytes.replacen(
-            &format!("parent {issue}\n"),
-            &format!("parent {laptop}\n"),
-            1,
-        );
-        // The same parent with another time is another commit over the root
-        let over_root = bytes.replacen("committer ", "committer x", 1);
+        let over_laptop = signed_again(&repo, phone, true, |headers| {
+            headers.replacen(&format!("parent {issue}"), &format!("parent {laptop}"), 1)
+        });
+        // The same parent with another committer is another commit over the root
+        let over_root = signed_again(&repo, phone, true, |headers| {
+            headers.replacen("committer ", "committer x", 1)
+        });
         let config = config(Standing::Live, 8);
         let mut grafts = Vec::new();
         for graft in [over_laptop, over_root] {
-            let graft: Oid = odb
-                .write(raw::ObjectType::Commit, graft.as_bytes())
-                .expect("a commit")
-                .into();
             assert_ne!(graft, phone);
             grafts.push(graft);
             set(8, phone);
@@ -2116,6 +2162,110 @@ pub(crate) mod tests {
         assert_eq!(read.kept_out, Vec::new());
         assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
         assert_eq!(read.copies[0].to, next);
+    }
+
+    /// Radicle 1.10.3 and an older Grove sign a change over its tree alone, and the `radicle`
+    /// crate drops one its author's own ref does not reach. A live phone's is still copied.
+    #[test]
+    fn a_change_signed_over_its_tree_alone_is_copied() {
+        let (_dir, repo) = storage();
+        let (issue, comment) = issue_with_comment(&repo);
+        for is_dual in [true, false] {
+            let phone = stamped_in_form(&repo, Kind::Issue, issue, comment, 8, is_dual);
+            repo.backend
+                .reference(&issue_ref(&public(8), issue), phone.into(), true, "test")
+                .expect("the ref");
+            let config = config(Standing::Live, 8);
+            let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
+            assert_eq!(read.copies.len(), 1, "{:?}", read.skipped);
+        }
+    }
+
+    /// The same of a patch: a report still names one a stolen phone opened that way, and so
+    /// reads a merge of one, also when a stranger's ref for it names another patch.
+    #[test]
+    fn a_patch_signed_over_its_tree_alone_is_read() {
+        let (_dir, repo) = storage();
+        let user = radicle::crypto::SigningKey::from(key(7));
+        let who = raw::Signature::now("x", "x@x").expect("a signature");
+        let tree = repo.backend.treebuilder(None).expect("a tree");
+        let tree = repo.backend.find_tree(tree.write().expect("a tree"));
+        let head = repo
+            .backend
+            .commit(None, &who, &who, "x", &tree.expect("a tree"), &[])
+            .expect("a commit");
+        let mut patches = patch::Cache::no_cache(&repo, &user).expect("patches");
+        let title = cob::Title::new("p").expect("a title");
+        let target = patch::MergeTarget::Delegates;
+        let opened = patches
+            .create(title, "", target.clone(), head, head, &[])
+            .expect("a patch");
+        let opened: Oid = **opened.id();
+        let mine = carried::patch_ref(&public(7), &opened.into());
+        let phone_patches = [true, false]
+            .map(|is_dual| stamped_in_form(&repo, Kind::Patch, opened, opened, 8, is_dual));
+        for patch in phone_patches {
+            let phones = carried::patch_ref(&public(8), &patch.into());
+            repo.backend
+                .reference(&phones, patch.into(), true, "test")
+                .expect("the ref");
+        }
+        let mut mine = repo.backend.find_reference(&mine).expect("the ref");
+        mine.delete().expect("deleted");
+        let open = || carried::open_revisions_on(&repo, &public(7), &public(8)).expect("read");
+        assert_eq!(open(), ["R1 \"p\"", "R1 \"p\""]);
+        let stranger = radicle::crypto::SigningKey::from(key(9));
+        let title = cob::Title::new("q").expect("a title");
+        let mut others = patch::Cache::no_cache(&repo, &stranger).expect("patches");
+        let other = others
+            .create(title, "", target, head, head, &[])
+            .expect("a patch");
+        let other: Oid = **other.id();
+        for patch in phone_patches {
+            repo.backend
+                .reference(
+                    &carried::patch_ref(&public(9), &patch.into()),
+                    other.into(),
+                    true,
+                    "test",
+                )
+                .expect("the ref");
+        }
+        assert_eq!(open(), ["R1 \"p\"", "R1 \"p\""]);
+    }
+
+    /// The node's cache as Radicle 1.10.3 lays it out and as 1.11.0 does. The `radicle` crate
+    /// refuses the older one, and every push failed on it.
+    #[test]
+    fn the_patch_cache_of_either_radicle_release_is_read() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let rid: RepoId = "rad:z2vj8AW1HqtMjqPBxTT85NJHKys1P".parse().expect("a RID");
+        let oid = |byte: &str| byte.repeat(20);
+        let patch = format!(
+            r#"{{"title":"x","revisions":{{"{}":{{"oid":"{}","base":"{}"}},"{}":null}}}}"#,
+            oid("01"),
+            oid("02"),
+            oid("03"),
+            oid("04"),
+        );
+        let last = ["", ", unreachable_authors text not null default '[]'"];
+        for (layout, last) in last.into_iter().enumerate() {
+            let path = dir.path().join(layout.to_string());
+            let db = sqlite::open(&path).expect("a database");
+            db.execute(format!(
+                "create table patches (id text primary key, repo text not null, patch text{last});
+                 insert into patches (id, repo, patch) values
+                   ('{}', '{rid}', '{patch}'), ('{}', '{rid}', null), ('{}', 'rad:z3', '{patch}')",
+                oid("01"),
+                oid("05"),
+                oid("06"),
+            ))
+            .expect("rows");
+            let heads = cached_heads(&path, rid).expect("read");
+            let head = oid("02").parse().expect("an oid");
+            let id = oid("01").parse().expect("an oid");
+            assert_eq!(heads, BTreeMap::from([(id, BTreeSet::from([head]))]));
+        }
     }
 
     /// A live node can redact or edit only your work that it made itself. Its redaction or
@@ -2246,9 +2396,8 @@ pub(crate) mod tests {
         assert_eq!(read.copies[0].to, edit);
     }
 
-    /// heartwood walks every parent of a change whatever object it names, so a change of
-    /// another kind under a live node's tip hides nothing: the reported tablet's change under
-    /// it still keeps the tip out.
+    /// A change of another kind under a live node's tip hides nothing: the reported tablet's
+    /// change under it still keeps the tip out, and heartwood applies no such tip either.
     #[test]
     fn a_change_of_another_kind_under_a_tip_hides_nothing_under_it() {
         let (_dir, repo, issue, _, phone, tablet) = diverged();
@@ -2264,6 +2413,7 @@ pub(crate) mod tests {
                 Vec::new(),
                 &user,
                 cob::change::Template {
+                    version: Default::default(),
                     type_name: patch::TYPENAME.clone(),
                     tips: vec![tablet],
                     message: "another kind".to_owned(),
@@ -2278,17 +2428,13 @@ pub(crate) mod tests {
             )
             .expect("a change")
             .id;
-        let odb = repo.backend.odb().expect("odb");
-        let bytes = odb.read(phone.into()).expect("the change").data().to_vec();
-        let bytes = String::from_utf8(bytes).expect("utf-8").replacen(
-            &format!("parent {issue}\n"),
-            &format!("parent {issue}\nparent {other}\n"),
-            1,
-        );
-        let graft: Oid = odb
-            .write(raw::ObjectType::Commit, bytes.as_bytes())
-            .expect("a commit")
-            .into();
+        let graft = signed_again(&repo, phone, true, |headers| {
+            headers.replacen(
+                &format!("parent {issue}"),
+                &format!("parent {issue}\nparent {other}"),
+                1,
+            )
+        });
         for namespace in [public(8), public(6)] {
             repo.backend
                 .find_reference(&issue_ref(&namespace, issue))
@@ -2307,29 +2453,26 @@ pub(crate) mod tests {
         let read = super::read(&repo, &public(7), &config, &mut HashSet::new()).expect("read");
         assert_eq!(read.copies, Vec::new());
         assert!(
-            read.skipped.iter().any(|line| line.contains(&format!(
-                "the change {other} under it belongs to another kind of object"
-            ))),
+            read.skipped[0].contains("heartwood does not apply it"),
             "{:?}",
             read.skipped
         );
     }
 
     /// A change this node cannot read under a live node's tip cannot be judged, so the tip is not
-    /// copied, though its history still reaches the object's first change by another parent and
-    /// heartwood, which skips a change it cannot load, still applies it.
+    /// copied, though its history still reaches the object's first change by another parent.
+    /// heartwood does not apply it either.
     #[test]
     fn a_tip_over_a_change_that_cannot_be_read_is_not_copied() {
         let (_dir, repo) = storage();
         let (issue, comment) = issue_with_comment(&repo);
         let phone = stamped(&repo, issue, comment, 8);
-        let odb = repo.backend.odb().expect("odb");
-        let empty = repo
-            .backend
-            .treebuilder(None)
-            .expect("a tree")
-            .write()
-            .expect("the tree");
+        // With a manifest, because heartwood takes a parent without one for a commit of code
+        let manifest = repo.backend.blob(b"{}").expect("a blob");
+        let mut tree = repo.backend.treebuilder(None).expect("a tree");
+        tree.insert("manifest", manifest, 0o100644)
+            .expect("an entry");
+        let tree = tree.write().expect("the tree");
         let who = raw::Signature::new("x", "x", &raw::Time::new(1, 0)).expect("a signature");
         let unreadable: Oid = repo
             .backend
@@ -2338,22 +2481,16 @@ pub(crate) mod tests {
                 &who,
                 &who,
                 "no change",
-                &repo.backend.find_tree(empty).expect("the tree"),
+                &repo.backend.find_tree(tree).expect("the tree"),
                 &[],
             )
             .expect("a commit")
             .into();
         assert!(repo.load(unreadable).is_err());
-        let bytes = odb.read(phone.into()).expect("the change").data().to_vec();
-        let bytes = String::from_utf8(bytes).expect("utf-8").replacen(
-            &format!("parent {issue}\n"),
-            &format!("parent {issue}\nparent {unreadable}\n"),
-            1,
-        );
-        let tip: Oid = odb
-            .write(raw::ObjectType::Commit, bytes.as_bytes())
-            .expect("a commit")
-            .into();
+        let tip = signed_again(&repo, phone, true, |headers| {
+            let parent = format!("parent {issue}");
+            headers.replacen(&parent, &format!("{parent}\nparent {unreadable}"), 1)
+        });
         repo.backend
             .reference(&issue_ref(&public(8), issue), tip.into(), true, "test")
             .expect("the ref");
@@ -2366,10 +2503,7 @@ pub(crate) mod tests {
         .expect("read");
         assert_eq!(read.copies, Vec::new());
         assert!(
-            read.skipped
-                .iter()
-                .any(|line| line
-                    .contains(&format!("the change {unreadable} under it cannot be read"))),
+            read.skipped[0].contains("heartwood does not apply it"),
             "{:?}",
             read.skipped
         );

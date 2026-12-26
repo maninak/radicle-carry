@@ -33,13 +33,13 @@ radicle-node-stamp/1
 
 Each action must be a blob named by its index: 0, 1, 2 and up with no gap, at most 127, with no sign and no leading zero. A stamp doesn't count on a change numbered in any other way, because it doesn't cover the names.
 
-The signature binds the repository, the object and the content, so a stamp copied onto a change that differs in any of them does not verify. The signature made with your Radicle CLI's private key over the change's tree covers the stamp in turn. Neither signature covers the change's parents, so the same change committed again under other parents still verifies. Verification is strict Ed25519 (RFC 8032).
+The signature binds the repository, the object and the content, so a stamp copied onto a change that differs in any of them does not verify. The signature made with your Radicle CLI's private key over the change's tree covers the stamp in turn. The stamp does not cover the change's parents. Radicle 1.11.0 also signs the whole commit, parents included, so sign a change that way. One signed over its tree alone still verifies when anyone commits it again under other parents. Verification is strict Ed25519 (RFC 8032).
 
 A stamp of a higher version makes a merge it decides wait. One that does not parse, is spelled another way than above, or does not verify counts as no stamp.
 
 ## Report, version 1
 
-`refs/namespaces/<namespace>/refs/carry/reports/<NID>` points at a commit with no parent, signed with your Radicle CLI's private key the way a COB change is (one SSH signature over the raw 20-byte tree oid, in `gpgsig`). Its tree is one regular blob (mode `100644`) and nothing else, `report`:
+`refs/namespaces/<namespace>/refs/carry/reports/<NID>` points at a commit with no parent, signed with your Radicle CLI's private key, with exactly one SSH signature over the raw 20-byte tree oid, in `gpgsig`. Its tree is one regular blob (mode `100644`) and nothing else, `report`:
 
 ```json
 {"by":"z6Mk…","id":"<32 hex digits>","node":"z6Mk…","v":1}

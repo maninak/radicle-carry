@@ -23,6 +23,7 @@ use radicle::identity::RepoId;
 use radicle::node::NodeId;
 use serde::Deserialize;
 
+use crate::carried;
 use crate::error::{Context as _, Error};
 
 /// The prefix of a report's ref. The node it names follows it.
@@ -597,10 +598,7 @@ pub fn publish_report(
         .storage
         .repository(rid)
         .context("opening the repo")?;
-    let branch = repo
-        .default_branch()
-        .context("reading the default branch")?
-        .to_owned();
+    let branch = carried::default_branch(&repo)?;
     let short = branch
         .as_str()
         .strip_prefix("refs/heads/")

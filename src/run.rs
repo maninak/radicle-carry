@@ -14,8 +14,9 @@ use radicle::cob::patch::PatchId;
 use radicle::crypto::ssh::Keystore;
 use radicle::git::Oid;
 use radicle::identity::RepoId;
+use radicle::identity::doc::GetPayload as _;
 use radicle::node::{Event, Handle as _, Node, NodeId};
-use radicle::storage::{ReadRepository as _, ReadStorage as _};
+use radicle::storage::ReadStorage as _;
 
 use crate::carried::{self, Carried};
 use crate::config::{self, Act, Answered, Config, Paused};
@@ -3138,9 +3139,7 @@ pub fn is_watched(profile: &Profile, rid: RepoId, user: &NodeId) -> Result<bool,
         .storage
         .repository(rid)
         .map_err(|err| format!("cannot open it: {err}"))?;
-    let doc = repo
-        .identity_doc()
-        .map_err(|err| format!("cannot read its identity: {err}"))?;
+    let doc = carried::identity_doc(&repo).map_err(|err| err.to_string())?;
     Ok(doc.doc.is_delegate(&(*user).into()))
 }
 
@@ -3192,8 +3191,7 @@ fn discover(
             }
         })
         .collect();
-    let default_branch = repo
-        .default_branch()
+    let default_branch = carried::default_branch(&repo)
         .map(|branch| format!("refs/namespaces/{user}/{branch}"))
         .ok();
     Some(Discovered {
@@ -3856,8 +3854,8 @@ pub fn delegate_repos(profile: &Profile) -> Result<(Vec<RepoId>, Vec<String>), E
 /// A repo's name as its identity says, `None` when it cannot be read.
 pub fn repo_name(profile: &Profile, rid: RepoId) -> Option<String> {
     let repo = profile.storage.repository(rid).ok()?;
-    let doc = repo.identity_doc().ok()?.doc;
-    let project = doc.project().ok()?;
+    let doc = carried::identity_doc(&repo).ok()?.doc;
+    let project = doc.project()?.ok()?;
     Some(state::printable(project.name()))
 }
 
