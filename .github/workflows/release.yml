@@ -187,23 +187,9 @@ jobs:
           # A release page resolves a relative link against /releases/tag/, so point each at the tag
           sed -i "s#](\./#](https://github.com/maninak/radicle-carry/blob/v$VERSION/#g" notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
-      # The signing key reaches only this check and the step that signs. Never move it to a
-      # job-level `env:`, which hands it to every step. A step's `env:` is out of scope for its
-      # own `if:`, so this step answers whether a key exists into an output.
-      - name: Is a signing key configured
-        id: signing
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: |
-          if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # One signature over the checksum file covers every file it names
+      # One signature over the checksum file covers every file it names. Never move the key to a
+      # job-level `env:`, which hands it to every step.
       - name: Sign the checksums
-        if: ${{ steps.signing.outputs.available == 'true' }}
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: ./packaging/release/sign.sh release
@@ -212,16 +198,7 @@ jobs:
       # a downloader runs against `allowed_signers`, so a rotated key or a namespace typo
       # fails the release.
       - name: Verify the release the way a downloader does
-        if: ${{ steps.signing.outputs.available == 'true' }}
         run: ./packaging/release/verify.sh release
-
-      # A tag pushed by accident (push.followTags carries one along with a branch push) must
-      # not become an unsigned release, so a missing key stops it before anything is published
-      - name: Refuse to release unsigned
-        if: ${{ steps.signing.outputs.available != 'true' }}
-        run: |
-          echo "::error::RELEASE_SIGNING_KEY is not set, so no release is published"
-          exit 1
 
       # Added after signing, so the checksums cover neither file. A verifier cannot vouch for
       # itself, and a downloader obtains `allowed_signers` from the repository.
@@ -254,25 +231,10 @@ jobs:
         with:
           pattern: deb-*
           path: incoming
-      # The apt secrets reach only this check and the publish step. Never move them to a
-      # job-level `env:`, which hands them to every step. A step's `env:` is out of scope for
-      # its own `if:`, so this step answers whether they exist into an output.
-      - name: Is the apt repository configured
-        id: apt
-        env:
-          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
-          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-        run: |
-          if [ -n "${R2_ENDPOINT:-}" ] && [ -n "${APT_GPG_PRIVATE_KEY:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Install rclone
-        if: ${{ steps.apt.outputs.available == 'true' }}
         run: sudo apt-get update && sudo apt-get install -y rclone apt-utils
+      # Never move the secrets to a job-level `env:`, which hands them to every step
       - name: Publish
-        if: ${{ steps.apt.outputs.available == 'true' }}
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
@@ -280,14 +242,6 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: ./packaging/apt/publish.sh incoming
-      # A missing credential fails the job, because a release that skips the apt repository
-      # leaves `apt install` on the last version while the tag says otherwise. A dispatch builds
-      # and publishes a real release too, so it fails the same way.
-      - name: Fail when the apt repository cannot be refreshed
-        if: ${{ steps.apt.outputs.available != 'true' }}
-        run: |
-          echo "::error::apt repository not refreshed: R2_ENDPOINT or APT_GPG_PRIVATE_KEY is not set"
-          exit 1
 
   crate:
     name: publish to crates.io
@@ -302,30 +256,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-      # The registry token reaches only this check and the publish step. Never move it to a
-      # job-level `env:`, which hands it to every step. A step's `env:` is out of scope for its
-      # own `if:`, so this step answers whether a token exists into an output.
-      - name: Is a registry token configured
-        id: registry
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -n "${CARGO_REGISTRY_TOKEN:-}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-          fi
       # `--no-verify`, because the dry run in `version` built the crate already, and a build here
       # would run build scripts in the job that has the token. A build script can put a fake
       # `cargo` on the PATH of a later step, so keeping the token off its own step is not enough.
+      # Never move it to a job-level `env:` either.
       - name: Publish
-        if: ${{ steps.registry.outputs.available == 'true' }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: cargo publish --locked --no-verify
-      # A missing credential fails the job, because the tag says a version that crates.io lacks
-      - name: Fail when the crate cannot be published
-        if: ${{ steps.registry.outputs.available != 'true' }}
-        run: |
-          echo "::error::crate not published: CARGO_REGISTRY_TOKEN is not set"
-          exit 1
