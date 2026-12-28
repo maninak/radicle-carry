@@ -244,8 +244,14 @@ laptop_fetched_phone() {
 }
 status_lacks() { ! status_has "$1"; }
 
+# The node rad carry asks seeds with keeps its log here, as rad carry deletes that node's own
+mkdir -p "$ROOT/ask-bin"
+printf '#!/usr/bin/env bash\nexec %q --log-level debug "$@" >>%q 2>&1\n' \
+    "$(command -v radicle-node)" "$ROOT/ask.log" >"$ROOT/ask-bin/radicle-node"
+chmod +x "$ROOT/ask-bin/radicle-node"
+
 start_carry() {
-    RAD_HOME="$ROOT/laptop" "$CARRY" run >>"$ROOT/carry.out" 2>&1 &
+    PATH="$ROOT/ask-bin:$PATH" RAD_HOME="$ROOT/laptop" "$CARRY" run >>"$ROOT/carry.out" 2>&1 &
     CARRY_PID=$!
 }
 
@@ -1180,6 +1186,20 @@ unnamed_said 1 || fail "N: the first subscribe said again what the start said"
 stop_node laptop
 start_node laptop
 wait_for 60 unnamed_said 2 || fail "N: the log does not say it anew once the node started again"
+
+# --- How far back the node rad carry asks seeds with wants announcements ---------------------------
+
+# Heartwood goes 3 minutes before the last one, which rad carry dates 3 minutes ahead, and a whole
+# day where there is none
+asked=0
+while read -r at _ _ _ _ _ _ _ since; do
+    asked=$((asked + 1))
+    back=$(($(date -d "$at" +%s) - ${since%%[!0-9]*} / 1000))
+    if [ "$back" -lt 0 ] || [ "$back" -gt 60 ]; then
+        fail "a node rad carry asks seeds with wanted announcements from $back s back"
+    fi
+done < <(grep -F "Subscribing to messages since timestamp" "$ROOT/ask.log")
+[ "$asked" -gt 0 ] || fail "no node rad carry asks seeds with said how far back it wants announcements"
 
 check_isolation
 if [ -n "$CARRY_PID" ]; then stop_carry; fi

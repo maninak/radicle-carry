@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Pushes, copies and reports in a public repository no longer keep waiting when one of your seeds is as busy as `seed.radicle.at`. `rad carry` first asks your seeds for newer work of yours, and that now takes seconds instead of running out of time. If you run the service, restart it after you update: `systemctl --user restart rad-carry`.
+
 ## [0.4.0] - 2026-12-26
 
 ### Changed

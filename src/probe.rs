@@ -12,6 +12,7 @@ use radicle::Profile;
 use radicle::crypto::Seed;
 use radicle::crypto::ssh::Keystore;
 use radicle::git::{Oid, raw};
+use radicle::node::db::config::Config;
 use radicle::node::policy::Scope;
 use radicle::node::{
     Address, ConnectOptions, ConnectResult, FetchResult, Handle as _, Node, NodeId,
@@ -271,6 +272,22 @@ fn copy_refs(storage: &raw::Repository, at: &Path, left_out: Option<NodeId>) -> 
     .context(COPYING)
 }
 
+/// Gives a node that never ran an announcement dated 3 minutes ahead. Heartwood asks a seed
+/// for announcements from 3 minutes before the last one it has, so this one asks for none
+/// from the past. Without one it asks for a whole day of them, and heartwood computes a
+/// slow proof-of-work for each node in there before it answers rad carry again, which can
+/// take longer than [`FETCH_TIMEOUT`].
+fn skip_past_announcements(home: &Home, config: Config) -> Result<(), Error> {
+    const SKIPPING: &str = "making the database of a node to ask your seeds with";
+    home.database_mut(config)
+        .context(SKIPPING)?
+        .execute(
+            "INSERT INTO announcements (node, repo, type, message, signature, timestamp)
+             VALUES ('', '', 'node', x'', x'', strftime('%s', 'now', '+3 minutes') * 1000)",
+        )
+        .context(SKIPPING)
+}
+
 impl Probe {
     /// Starts a node that has no repo and is connected to no one.
     pub fn start(profile: &Profile) -> Result<Self, Error> {
@@ -288,6 +305,7 @@ impl Probe {
             .context(STARTING)?;
         let users = fs::read_to_string(profile.home.config()).context(STARTING)?;
         fs::write(home.config(), config_from(&users)?.to_string()).context(STARTING)?;
+        skip_past_announcements(&home, profile.config.node.database)?;
         let log = fs::File::create(path.join("node.log")).context(STARTING)?;
         // Its environment could name the user's private key, passphrase or control socket
         let child = Command::new("radicle-node")
