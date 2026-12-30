@@ -12,6 +12,8 @@
 
 A carrier node, such as [Grove](https://radicle.tools/grove) on your phone or laptop, can sign changes with your Radicle CLI's private key, but that alone does not advance your default branch. `rad carry` runs beside the Radicle CLI's node, e.g. on your laptop, sees a change a carrier signed once the Radicle CLI's node has fetched it, checks it, and pushes it with heartwood's own `git push rad`, all without you having to do it manually.
 
+📖 **[Multi-Device Identities for Radicle](https://maninak.com/blog/multi-device-identities-for-radicle/)** explains how your phone and computers become one identity, what happens when you merge from any of them, and what to do if one is stolen.
+
 ```sh
 rad carry add <your carrier NID> --name chrome-phone # add the carrier and follow its NID
 rad carry service install                                # run it as a systemd user unit
