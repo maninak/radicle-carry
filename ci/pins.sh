@@ -74,26 +74,9 @@ if [ "$recipe_gates" != "$workflow_gates" ]; then
 	wrong=1
 fi
 
-# The Radicle releases the integration job installs, which README's install section names for
-# the user, because a user who installs a version README names must get one CI tested
-pins=$((pins + 1))
-ci_radicle=$(found '^ *- radicle: [0-9.]+$' .github/workflows/ci.yml | sed 's/.*: //')
-readme_radicle=$(found 'at Radicle [0-9]+\.[0-9]+\.[0-9]+( or [0-9]+\.[0-9]+\.[0-9]+)*' README.md |
-	sed 's/at Radicle //; s/ or /\n/g')
-if [ -z "$ci_radicle" ] || [ -z "$readme_radicle" ]; then
-	echo "the workflow's 'radicle: <version>' or README's 'at Radicle <version>' is no longer where" \
-		"this check reads it" | complain
-	exit 1
-fi
-if [ "$ci_radicle" != "$readme_radicle" ]; then
-	echo "CI tests Radicle [$(echo "$ci_radicle" | tr '\n' ' ')] and README names" \
-		"[$(echo "$readme_radicle" | tr '\n' ' ')]" | complain
-	wrong=1
-fi
-
 # A pin that stopped running reports nothing, so the count of pins run is checked too
-if [ "$pins" -ne 4 ]; then
-	echo "$pins pins ran, not the 4 this check has. One was lost rather than deleted." | complain
+if [ "$pins" -ne 3 ]; then
+	echo "$pins pins ran, not the 3 this check has. One was lost rather than deleted." | complain
 	wrong=1
 fi
 exit "$wrong"

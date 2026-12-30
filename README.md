@@ -22,7 +22,7 @@ rad carry                                                # what was pushed, what
 
 ## Install
 
-Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`, at Radicle 1.10.3 or 1.11.0. Radicle 1.11.0 needs Git 2.47 and OpenSSH 9.5 or newer. Other Radicle releases are untested.
+Put `rad-carry` on your `PATH` so `rad carry` finds it. It also needs `rad`, `radicle-node` and `git-remote-rad` on `PATH`.
 
 <details>
 <summary><b>Debian, Ubuntu and derivatives</b></summary>
@@ -86,7 +86,7 @@ Install it on the side where your Radicle CLI is, because it runs beside the Rad
 
 **In WSL**, install it as on Linux.
 
-**On Windows itself**, build Radicle 1.11.0 from source first, because it has no Windows release yet, only test installers from its CI. Then run this in PowerShell. It puts `rad-carry.exe` beside your `rad.exe`:
+**On Windows itself**, build Radicle from source first, because it has no Windows release yet, only test installers from its CI. Then run this in PowerShell. It puts `rad-carry.exe` beside your `rad.exe`:
 
 ```powershell
 Invoke-WebRequest https://github.com/maninak/radicle-carry/releases/latest/download/rad-carry-x86_64-pc-windows-msvc.zip -UseBasicParsing -OutFile rad-carry-x86_64-pc-windows-msvc.zip

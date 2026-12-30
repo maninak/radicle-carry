@@ -21,7 +21,7 @@
 # the node starts again.
 #
 # Usage: tests/two_nodes.sh <rad-carry binary> <carry_sim example binary> [scratch dir]
-# Needs rad, radicle-node and git-remote-rad of a Radicle release README names, on PATH.
+# Needs rad, radicle-node and git-remote-rad of a Radicle release ci.yml lists, on PATH.
 set -euo pipefail
 
 CARRY=$(realpath "$1")
